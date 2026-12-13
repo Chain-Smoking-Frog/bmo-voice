@@ -18,8 +18,8 @@ in the same commit; it moves no version (「Versions」).
 The common wire format and the API design rules are bmo-chat's `docs/conventions.md`; this engine keeps them.
 
 - **Every route, `GET /health` among them, needs `Authorization: Bearer <token>`,** the token of the
-  settings' token file; a missing or wrong token is answered 401 `unauthorized`. A token file that holds
-  nothing lets no caller in.
+  settings' token file or a unit's own key (「Who calls」); a missing bearer is answered 401 `unauthorized`,
+  and a bearer the routes do not take 403 `forbidden`. A token file that holds nothing lets no caller in by it.
 - **Bodies are JSON, both ways, with field names in camelCase.**
 - **Times are integers of epoch milliseconds,** each field ending in `At`; spans end in `Ms` and counts in
   `Count`.
@@ -30,11 +30,35 @@ The common wire format and the API design rules are bmo-chat's `docs/conventions
   absent.
 - **A byte answer** is a member's `sound`, carries OGG/Opus, and honours `Range`.
 - **The engine knows no agent, no owner and no worker.** Who a caller speaks for is its own business, and nothing
-  the engine does turns on it. A briefing carries the room and the line its caller names, as the numbers the
+  the engine does turns on it past the door (「Who calls」). A briefing carries the room and the line its caller names, as the numbers the
   caller gives, which the engine keeps and matches on and never reads into. A line may carry `askedBy`, who its
   caller says asks it, an opaque name the engine keeps as given and hands on unread as the asker of the slot its
   spoken words are derived on (「How the engine derives the spoken words」), so the pool's role may follow that
   asker; the engine never matches on it, checks it or reads it into anything else.
+
+## Who calls
+
+The service's token is let in to every route. Any other bearer is taken as a unit's own key and judged by the
+account service `[units.web]` names (bmo-web's `docs/accounts.md`, 「Relations」), on the first segment of the
+path:
+
+| Asked | Route |
+|---|---|
+| `viewer` on `voice/health:root` | `GET /health` |
+| `viewer` on `voice/route:<segment>` | every other `GET` and `HEAD` |
+| `editor` on `voice/route:<segment>` | every other method |
+
+A call that names a person in `Owner-Key` also asks that the unit holds `act_for` on `voice/user:<id>`; no
+person holds a route. A key that holds less, or that the account service does not know, is 403 `forbidden`, and
+a check the account service does not answer is 502 `access-unchecked`.
+
+What the units may do is `relations.toml`, declared under the voice's own key,
+`env/identity/voice.token`, at every start; the list replaces what the voice declared before. The script
+studio's screen is served to anyone by its `public:anyone` line there.
+
+The calls the voice makes of other units carry its key first. One refused with 401 or 403 is made once more
+with the unit's token from the settings, and a call of the account service carries that token as its bearer and
+the key in `Caller-Key`.
 
 ## Health
 
@@ -547,7 +571,9 @@ It asks no model, takes no card turn and keeps nothing. A language other than `k
 | Code | Status | Meaning |
 |---|---|---|
 | `bad-request` | 400 | the body or the query is not the shape the route takes; the sentence names what is wrong |
-| `unauthorized` | 401 | the token is missing or wrong |
+| `unauthorized` | 401 | the bearer is missing |
+| `forbidden` | 403 | the bearer is neither the service's token nor a key holding what the route asks |
+| `access-unchecked` | 502 | the account service did not answer the key's check |
 | `no-route` | 404 | no route answers the method and path |
 | `not-found` | 404 | nothing stands at the key the path names |
 | `conflict` | 409 | the change asked for does not fit the member as it stands |

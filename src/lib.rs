@@ -1,6 +1,7 @@
 //! The voice engine: trained voices, speech synthesis on the voice servers of the voice nodes, transcription,
 //! speaker encodings, script readings, and the script studio (`docs/layout.md`).
 
+pub mod callers;
 pub mod client;
 pub mod context;
 pub mod declared;

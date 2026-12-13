@@ -23,6 +23,8 @@ use super::export::studio_csv;
 use super::records::{RecordError, Records};
 use super::review::{Fault, validate_review};
 use super::subtitles::{Speech, align_review, subtitle_file, subtitle_tracks};
+use crate::callers::{STUDIO, VIEWER};
+use crate::declared;
 use crate::policy::POLICY;
 use crate::units::web::Web;
 
@@ -52,6 +54,8 @@ pub struct Script {
   pub speech: Speech,
   /// The address an export names as its source.
   pub source_url: Option<String>,
+  /// Whether the screen's files are served to anyone, as the unit's own `relations.toml` declares.
+  pub public: bool,
   attempts: Mutex<HashMap<String, Attempt>>,
   now: Box<dyn Fn() -> i64 + Send + Sync>,
 }
@@ -71,6 +75,7 @@ impl Script {
       static_dir,
       speech,
       source_url,
+      public: declared::lines().is_ok_and(|lines| bmo_chain::opens_to_anyone(&lines, VIEWER, STUDIO)),
       attempts: Mutex::new(HashMap::new()),
       now: Box::new(now),
     }
@@ -383,6 +388,10 @@ async fn answer(
   }
 
   if (method == Method::GET || head) && !server_route(route) {
+    if !script.public {
+      return refusal(StatusCode::FORBIDDEN, "screen_closed", "The screen is not open to anyone.");
+    }
+
     return screen(&script.static_dir, route, head).await;
   }
 

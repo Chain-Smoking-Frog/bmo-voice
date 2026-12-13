@@ -7,6 +7,7 @@ mod declared;
 mod demands;
 mod english_style;
 mod import;
+mod keys;
 mod mouth_gives_way;
 mod mouth_long_line;
 mod mouth_stages;

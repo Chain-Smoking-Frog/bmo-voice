@@ -142,7 +142,8 @@ fn operation(
       status.to_string(): { "description": summary, "content": content },
       "default": { "$ref": "#/components/responses/Error" },
     },
-    "x-codes": codes,
+    // Every route refuses a unit's key the same two ways beside its own codes.
+    "x-codes": codes.iter().copied().chain(["forbidden", "access-unchecked"]).collect::<Vec<_>>(),
   });
 
   if !parameters.is_empty() {
@@ -540,7 +541,8 @@ pub fn openapi() -> Value {
         "bearer": {
           "type": "http",
           "scheme": "bearer",
-          "description": "The service's token, from the caller's own configuration.",
+          "description":
+            "The service's token, from the caller's own configuration, or a unit's own key holding what the route asks.",
         },
       },
     },

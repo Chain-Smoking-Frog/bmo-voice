@@ -27,7 +27,8 @@ A studio for checking the provided source material and recording the line spans 
   `studio-notes.json`.
 - **A refusal of the API** answers `error`, an English sentence, and `code`, which the screen words for its reader:
   `signed_out`, `sign_in_throttled`, `bad_sign_in`, `wrong_sign_in`, `sign_in_unavailable`, `foreign_origin`,
-  `not_found`, `no_file`, `unsupported`, `bad_track`, `no_subtitle`, `not_downloaded`, `no_local_file`, and for a
+  `not_found`, `no_file`, `unsupported`, `bad_track`, `no_subtitle`, `not_downloaded`, `no_local_file`, `screen_closed` (the screen's files, served by the `public:anyone` line of
+  `relations.toml` alone), and for a
   review that does not read the review's own codes: `bad_time`, `time_form`, `time_sixty`, `time_range`,
   `text_length`, `duplicate_line`, `review_status`, `span`, `record_form` and, answered 409, `edited_elsewhere`.
   The import script's reading of a record refuses with the same codes and sentences.

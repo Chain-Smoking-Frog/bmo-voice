@@ -25,7 +25,7 @@ The voice engine, as one service of its own:
   which voice nodes are listed and whether their servers answer.
 
 Every other unit is reached through standard APIs alone (`docs/boundary-api.md`), and of other repositories
-only the base libraries `bmo-chat`, `bmo-chat-client`, `bmo-ui` and `bmo-text` may be depended on.
+only the base libraries `bmo-chain`, `bmo-chat`, `bmo-chat-client`, `bmo-ui` and `bmo-text` may be depended on.
 
 ## Models
 

@@ -1,14 +1,22 @@
-//! bmo-web, as its `docs/boundary.md` states it (「sumida's own routes」): a name and a password checked by signing in
-//! with them, and the session the sign-in answered let go at once.
+//! bmo-web, the account service: a name and a password checked by signing in with them (its `docs/boundary.md`,
+//! 「sumida's own routes」), the session the sign-in answered let go at once; and whether a unit's key holds a
+//! relation (its `docs/accounts.md`, 「Relations」).
 
 use reqwest::Method;
 use reqwest::header::{COOKIE, SET_COOKIE};
+use serde::Deserialize;
 use serde_json::json;
 
 use super::{Caller, UnitError};
 
 /// The cookie the web unit's session is carried by.
 const SESSION_COOKIE: &str = "bmo.sid";
+
+/// What `POST /callers/check` answers, of what the voice reads.
+#[derive(Deserialize)]
+struct Verdict {
+  holds: bool,
+}
 
 /// The web unit.
 #[derive(Clone, Debug)]
@@ -19,6 +27,24 @@ pub struct Web {
 impl Web {
   pub fn new(caller: Caller) -> Self {
     Self { caller }
+  }
+
+  /// Whether the unit behind `key` holds `relation` on `object`; a key the service does not know holds nothing.
+  pub async fn caller_holds(&self, key: &str, relation: &str, object: &str) -> Result<bool, UnitError> {
+    let request = self
+      .caller
+      .request(Method::POST, &["callers", "check"])
+      .json(&json!({ "key": key, "relation": relation, "object": object }));
+    let answer = self.caller.send_beside(request).await?;
+
+    answer
+      .json::<Verdict>()
+      .await
+      .map(|verdict| verdict.holds)
+      .map_err(|why| UnitError::Unreached {
+        unit: "web",
+        why: why.to_string(),
+      })
   }
 
   /// Whether the account service takes a name and a password: a sign-in it answers is a yes, and the session it

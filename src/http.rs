@@ -21,6 +21,7 @@ use tokio_util::sync::CancellationToken;
 use tower::ServiceExt;
 use tower_http::services::ServeFile;
 
+use crate::callers;
 use crate::context::{Context, Wait};
 use crate::events::{
   BRIEFING_CHANGED, BRIEFING_CREATED, BRIEFING_ENDED, BRIEFINGS_STOPPED, Events, SYNTHESIS_CREATED,
@@ -106,17 +107,31 @@ impl IntoResponse for Refused {
   }
 }
 
-// Every route, the health among them, wants the settings' token as its bearer; an empty token lets nobody in.
+// Every route, the health among them, wants the settings' token as its bearer, or a unit's key holding what the
+// route asks (`crate::callers`); a call with no bearer is let in by nothing, and an empty token is no bearer.
 async fn authorised(State(served): State<Served>, request: Request, next: Next) -> Response {
   let presented = request
     .headers()
     .get(header::AUTHORIZATION)
     .and_then(|value| value.to_str().ok())
-    .and_then(|value| value.strip_prefix("Bearer "));
+    .and_then(|value| value.strip_prefix("Bearer "))
+    .filter(|presented| !presented.is_empty())
+    .map(str::to_owned);
+  let Some(presented) = presented else {
+    return Refused::new(StatusCode::UNAUTHORIZED, "unauthorized", "a missing or wrong token")
+      .into_response();
+  };
 
-  match (&served.token, presented) {
-    (Some(expected), Some(token)) if token == expected.as_str() => next.run(request).await,
-    _ => Refused::new(StatusCode::UNAUTHORIZED, "unauthorized", "a missing or wrong token").into_response(),
+  if served.token.as_deref() == Some(&presented) {
+    return next.run(request).await;
+  }
+
+  let (method, path) = (request.method().clone(), request.uri().path().to_owned());
+  let headers = request.headers().clone();
+
+  match callers::admit(&served.context.units.web, &presented, &method, &path, &headers).await {
+    Ok(()) => next.run(request).await,
+    Err(refused) => refused.into_response(),
   }
 }
 

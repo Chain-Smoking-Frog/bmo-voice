@@ -88,6 +88,14 @@ impl Drop for DataRoot {
 
 /// The studio, its sessions opened beforehand for each of `sessions`, a token as the browser holds it.
 async fn studio(web_at: SocketAddr, sessions: &[&str]) -> (DataRoot, SocketAddr) {
+  studio_with(web_at, sessions, |_| {}).await
+}
+
+async fn studio_with(
+  web_at: SocketAddr,
+  sessions: &[&str],
+  set: impl FnOnce(&mut Script),
+) -> (DataRoot, SocketAddr) {
   let made = MADE.fetch_add(1, Ordering::SeqCst);
   let root = std::env::temp_dir().join(format!("bmo_voice_sign_in_test_{}_{made}", std::process::id()));
 
@@ -129,7 +137,9 @@ address = "http://{web_at}"
     let hashed = format!("{:x}", Sha256::digest(token.as_bytes()));
     records.open_session(&hashed, NAME, 0, i64::MAX).await.expect("the session opens");
   }
-  let script = Script::new(records, Web::new(caller), root.join("screen"), Speech::new(&[]), None, || 0);
+  let mut script =
+    Script::new(records, Web::new(caller), root.join("screen"), Speech::new(&[]), None, || 0);
+  set(&mut script);
   let at = listen(router(Arc::new(script))).await;
 
   (DataRoot(root), at)
@@ -206,5 +216,24 @@ async fn a_session_is_taken_bare_as_made_before_the_prefix_and_with_it() {
 
     assert_eq!(listed.status(), StatusCode::OK, "{token}");
     assert_eq!(listed.json::<Value>().await.expect("a body")["name"], NAME);
+  }
+}
+
+#[tokio::test]
+async fn the_screen_is_served_to_anyone_by_the_declared_line_and_to_nobody_without_it() {
+  let nobody: SocketAddr = "[::1]:9".parse().expect("an address");
+
+  for (public, status) in [(true, 200), (false, 403)] {
+    let (root, at) = studio_with(nobody, &[], |script| {
+      assert!(script.public, "relations.toml holds the studio's public line");
+      script.public = public;
+    })
+    .await;
+    std::fs::create_dir_all(root.0.join("screen")).expect("the screen's folder is made");
+    std::fs::write(root.0.join("screen/index.html"), "<p>studio</p>").expect("the screen is written");
+
+    let answer = reqwest::get(format!("http://{at}/voice-studio/")).await.expect("an answer");
+
+    assert_eq!(answer.status().as_u16(), status);
   }
 }

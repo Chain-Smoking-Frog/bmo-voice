@@ -9,10 +9,15 @@ pub mod hub;
 pub mod node;
 pub mod web;
 
+use std::collections::BTreeSet;
+use std::path::PathBuf;
+use std::sync::Mutex;
 use std::time::Duration;
 
+use bmo_chain::CALLER_KEY;
 use serde::de::DeserializeOwned;
 
+use crate::declared;
 use crate::settings::{Settings, Unit};
 
 /// How many idle connections the one client keeps to each unit.
@@ -104,13 +109,14 @@ impl std::fmt::Display for UnitError {
 
 impl std::error::Error for UnitError {}
 
-/// One unit's base address and the token it is called with.
+/// One unit's base address, the token it is called with and where the voice's own key stands.
 #[derive(Clone, Debug)]
 pub struct Caller {
   unit: &'static str,
   address: String,
   token: Option<String>,
   http: reqwest::Client,
+  data_root: PathBuf,
 }
 
 #[derive(serde::Deserialize)]
@@ -137,6 +143,7 @@ impl Caller {
       address: of.address.trim_end_matches('/').to_owned(),
       token,
       http,
+      data_root: settings.data_root.clone(),
     })
   }
 
@@ -186,7 +193,44 @@ impl Caller {
 
   /// A request sent; its answer where it is a success, else the unit's refusal.
   pub async fn send(&self, request: reqwest::RequestBuilder) -> Result<reqwest::Response, UnitError> {
+    self.sent(None, request).await
+  }
+
+  /// A request of the account service's: its token the bearer and the voice's key beside it in `Caller-Key`, the
+  /// same request made once more without the key where it is refused.
+  pub async fn send_beside(
+    &self,
+    request: reqwest::RequestBuilder,
+  ) -> Result<reqwest::Response, UnitError> {
+    let keyed = declared::key(&self.data_root)
+      .and_then(|key| request.try_clone().map(|request| request.header(CALLER_KEY, key)));
+
+    self.sent(keyed, request).await
+  }
+
+  // `keyed` sent first where there is one, and `request` where the unit refused it or there is none.
+  async fn sent(
+    &self,
+    keyed: Option<reqwest::RequestBuilder>,
+    request: reqwest::RequestBuilder,
+  ) -> Result<reqwest::Response, UnitError> {
+    if let Some(keyed) = keyed {
+      let answer = keyed.send().await.map_err(|why| self.unreached(why))?;
+
+      if !matches!(answer.status().as_u16(), 401 | 403) {
+        return self.taken(answer).await;
+      }
+
+      say_refused(&self.address);
+    }
+
     let answer = request.send().await.map_err(|why| self.unreached(why))?;
+
+    self.taken(answer).await
+  }
+
+  // The answer where it is a success, else the unit's refusal.
+  async fn taken(&self, answer: reqwest::Response) -> Result<reqwest::Response, UnitError> {
     let status = answer.status();
 
     if status.is_success() {
@@ -211,5 +255,14 @@ impl Caller {
   /// A request sent and its JSON answer read.
   pub async fn json<T: DeserializeOwned>(&self, request: reqwest::RequestBuilder) -> Result<T, UnitError> {
     self.send(request).await?.json::<T>().await.map_err(|why| self.unreached(why))
+  }
+}
+
+// Says once for each address that it refused the voice's key.
+fn say_refused(address: &str) {
+  static SAID: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+
+  if SAID.lock().is_ok_and(|mut said| said.insert(address.to_owned())) {
+    eprintln!("voice: {address} refused the unit's key; asked without it");
   }
 }

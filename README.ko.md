@@ -23,7 +23,7 @@
   노드가 등록되어 있고 각 서버가 응답하는지 알려 줍니다.
 
 다른 모든 유닛과는 표준 API로만 통신하며(`docs/boundary-api.md`), 다른 저장소 가운데 의존할 수 있는 것은 기반
-라이브러리인 `bmo-chat`, `bmo-chat-client`, `bmo-ui`, `bmo-text`뿐입니다.
+라이브러리인 `bmo-chain`, `bmo-chat`, `bmo-chat-client`, `bmo-ui`, `bmo-text`뿐입니다.
 
 ## 모델
 
