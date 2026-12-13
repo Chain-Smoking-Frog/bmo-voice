@@ -4,6 +4,7 @@
 use std::sync::Arc;
 
 use crate::context::Context;
+use crate::declared;
 use crate::events::Events;
 use crate::http::{Served, router};
 use crate::speech::{card, node, spoken};
@@ -29,6 +30,8 @@ pub async fn serve() -> Result<(), String> {
       eprintln!("voice-server: gave back {left} slots an earlier process left");
     }
   }
+
+  tokio::spawn(declared::keep_declared(context.settings.clone(), declared::PAUSE));
 
   let token = context.settings.token(&context.settings.token_file).map_err(|why| why.to_string())?;
   let events = Events::new(context.db.clone());

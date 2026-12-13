@@ -27,7 +27,7 @@ personal_data_allowed = ["dev@ahas.io"]
 korean_ledger = "korean-ledger.json"
 # The base libraries every unit may build on. The voice reaches every other unit through the routes and commands
 # `docs/boundary-api.md` states.
-base_libraries = ["bmo-app-transport", "bmo-chat", "bmo-chat-client", "bmo-ui", "bmo-text"]
+base_libraries = ["bmo-app-transport", "bmo-chain", "bmo-chat", "bmo-chat-client", "bmo-ui", "bmo-text"]
 
 # The repository whose root holds the shared versions the manifests and the lock hold to.
 [check.shared_versions]
@@ -77,6 +77,21 @@ command = '''
 set -eu
 bmo_dir="$(dirname "$(command -v bmo)")"
 ln -sfn "$HOME/.local/share/bmo-voice/deploy/bin/bmo-voice" "$bmo_dir/bmo-voice"
+'''
+
+# The key the service calls under, made once and left as it stands. The step is its own script, as the testbed's
+# `identity` verb writes the same key, so a deployment never waits on the testbed's own release to have the verb.
+[[deploy.step]]
+id = "identity"
+phase = "before-flip"
+command = '''
+set -eu
+key="${BMO_DATA_DIR:-$HOME/.local/share/bmo/data}/env/identity/voice.token"
+if [ ! -s "$key" ]; then
+  mkdir -p "${key%/*}"
+  ( umask 077; printf 'sk-bmo-%s\n' "$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')" > "$key.writing" )
+  mv "$key.writing" "$key"
+fi
 '''
 
 # The hosted tool is placed in its folder's .placed/, the folder the tool host reads (docs/deploy.md, 「The hosted

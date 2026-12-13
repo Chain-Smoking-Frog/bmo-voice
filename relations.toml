@@ -1,0 +1,117 @@
+# What this unit's own design allows, declared to the account service under the unit's key every time it starts
+# (docs/boundary-api.md, 「Who calls」). Each line's object stands in this unit's own namespace. A call under a key
+# is judged on the first segment of its path, `voice/route:<segment>`, a read asking `viewer` and any other method
+# `editor`; `GET /health` is `voice/health:root`, and the script studio's screen `voice/studio:screen`.
+
+# The tool host runs the voice's hosted tool under the agency's key, and agency's own services reach every route.
+[[relation]]
+subject = "service:agency"
+relation = "editor"
+object = "voice/route:voices"
+why = "The voice tool reads the served voices."
+
+[[relation]]
+subject = "service:agency"
+relation = "editor"
+object = "voice/route:syntheses"
+why = "The voice tool makes a sound of any words and writes a finished synthesis's sound."
+
+[[relation]]
+subject = "service:agency"
+relation = "editor"
+object = "voice/route:briefings"
+why = "The tool host's calls speak and read a room's briefings."
+
+[[relation]]
+subject = "service:agency"
+relation = "editor"
+object = "voice/route:transcriptions"
+why = "The tool host's calls take a spoken file down."
+
+[[relation]]
+subject = "service:agency"
+relation = "editor"
+object = "voice/route:encodings"
+why = "The tool host's calls encode a reference recording."
+
+[[relation]]
+subject = "service:agency"
+relation = "editor"
+object = "voice/route:script-readings"
+why = "The tool host's calls read a text into a script for the ear."
+
+[[relation]]
+subject = "service:agency"
+relation = "editor"
+object = "voice/route:voice-servers"
+why = "The voice tool lists the voice servers."
+
+# The receiver speaks the rooms' briefings.
+[[relation]]
+subject = "service:receiver"
+relation = "editor"
+object = "voice/route:briefings"
+why = "The receiver has a room's line spoken, names its line, reads it and stops it."
+
+# The console and the face play the briefings.
+[[relation]]
+subject = "service:web"
+relation = "viewer"
+object = "voice/route:briefings"
+why = "The console reads a room's briefings and plays their sound."
+
+[[relation]]
+subject = "service:web"
+relation = "viewer"
+object = "voice/route:events"
+why = "The console hears a briefing change and end."
+
+[[relation]]
+subject = "service:face"
+relation = "viewer"
+object = "voice/route:briefings"
+why = "The face plays a briefing's sound."
+
+[[relation]]
+subject = "service:face"
+relation = "viewer"
+object = "voice/route:events"
+why = "The face hears which briefing to play."
+
+# The research unit has a finished run's words spoken.
+[[relation]]
+subject = "service:research"
+relation = "viewer"
+object = "voice/route:voices"
+why = "The research unit picks a served voice."
+
+[[relation]]
+subject = "service:research"
+relation = "editor"
+object = "voice/route:syntheses"
+why = "The research unit has a text spoken and reads how it stands."
+
+# The script studio's screen holds the sign-in, so anyone is served it; its API asks for a session.
+[[relation]]
+subject = "public:anyone"
+relation = "viewer"
+object = "voice/studio:screen"
+why = "The studio's screen shows the sign-in to a person not yet signed in."
+
+# The deployment's health probe.
+[[relation]]
+subject = "service:testbed"
+relation = "viewer"
+object = "voice/health:root"
+why = "The testbed probes the unit's health."
+
+# no relation: the unit command's words (`listen`, `brief`, `brief-attach`, `mcp`) and the deployment's `health`
+#   command run on this machine and use the voice's own token.
+# no relation: a voice node's server is the voice's own program on that node and takes the node token
+#   (`voice/voice.token`), which no other unit holds.
+# no relation: a jake hub is a program outside the platform that judges no caller, so its control token is no
+#   relation.
+# no relation: the script studio's sign-in posts a person's own name and password under the account service's
+#   token; a refusal there is the answer to the password, so no second try is made under a key.
+# no relation: the voice's calls of the node, arbiter, agency, gate and artifact services are calls on those
+#   units' objects, which they declare and judge.

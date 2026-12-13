@@ -3,6 +3,7 @@
 
 mod baseline;
 mod briefings;
+mod declared;
 mod demands;
 mod english_style;
 mod import;
@@ -23,6 +24,7 @@ mod spoken_numbers;
 mod spoken_words;
 mod studio_address;
 mod studio_sign_in;
+mod support;
 mod synth_entry;
 mod synthesis_clocks;
 mod synthesis_record;
