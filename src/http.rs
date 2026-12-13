@@ -49,7 +49,7 @@ const PAGE: usize = 100;
 /// The most a list's page holds.
 const MOST_PAGE: usize = 1_000;
 
-/// What every route stands on: the voice's context, its event log, and the token callers present.
+/// What every route stands on: the voice's context, its event log, and the service's token.
 #[derive(Clone)]
 pub struct Served {
   pub context: Arc<Context>,
@@ -118,8 +118,7 @@ async fn authorised(State(served): State<Served>, request: Request, next: Next) 
     .filter(|presented| !presented.is_empty())
     .map(str::to_owned);
   let Some(presented) = presented else {
-    return Refused::new(StatusCode::UNAUTHORIZED, "unauthorized", "a missing or wrong token")
-      .into_response();
+    return Refused::new(StatusCode::UNAUTHORIZED, "unauthorized", "a missing bearer").into_response();
   };
 
   if served.token.as_deref() == Some(&presented) {

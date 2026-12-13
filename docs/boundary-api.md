@@ -872,7 +872,7 @@ tool」).
 |---|---|
 | `listen` | where the service listens |
 | `address` | the service's own address, as the command and the plugin call it |
-| `token_file` | the file under the data root's `env/` holding the token callers present |
+| `token_file` | the file under the data root's `env/` holding the service's token, taken beside each unit's own key |
 | `database` | the address of the engine's own database (`docs/store.md`) |
 | `data_root` | the runtime data root; everything the engine keeps stands under its `voice/` folder |
 | `synth` | optional, the folder of the engine's Python side, `synth/` where it is not in the release |
@@ -895,7 +895,7 @@ Every token the voice's side makes as a credential is the policy's `token_prefix
 so a secret-shape sweep finds it by its prefix alone. One made before as bare hex keeps working: every reader
 compares the whole value or checks only that the file is private and not empty.
 
-- **The bearer callers present,** the installer's token `voice.service` (`env/voice.token`), is rotated to the new
+- **The service's bearer,** the installer's token `voice.service` (`env/voice.token`), is rotated to the new
   form by `bmo install --rotate voice.service`, which makes it anew, carries it into the settings files holding the
   old value (the console's among them) and restarts the services reading it.
 - **The voice nodes' token,** `voice/voice.token` under the data root (`docs/voice-plan.md`, 「What it answers」), is

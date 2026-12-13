@@ -3,7 +3,7 @@
 # is judged on the first segment of its path, `voice/route:<segment>`, a read asking `viewer` and any other method
 # `editor`; `GET /health` is `voice/health:root`, and the script studio's screen `voice/studio:screen`.
 
-# The tool host runs the voice's hosted tool under the agency's key, and agency's own services reach every route.
+# The tool host runs the voice's hosted tool under the agency's key.
 [[relation]]
 subject = "service:agency"
 relation = "editor"
@@ -15,30 +15,6 @@ subject = "service:agency"
 relation = "editor"
 object = "voice/route:syntheses"
 why = "The voice tool makes a sound of any words and writes a finished synthesis's sound."
-
-[[relation]]
-subject = "service:agency"
-relation = "editor"
-object = "voice/route:briefings"
-why = "The tool host's calls speak and read a room's briefings."
-
-[[relation]]
-subject = "service:agency"
-relation = "editor"
-object = "voice/route:transcriptions"
-why = "The tool host's calls take a spoken file down."
-
-[[relation]]
-subject = "service:agency"
-relation = "editor"
-object = "voice/route:encodings"
-why = "The tool host's calls encode a reference recording."
-
-[[relation]]
-subject = "service:agency"
-relation = "editor"
-object = "voice/route:script-readings"
-why = "The tool host's calls read a text into a script for the ear."
 
 [[relation]]
 subject = "service:agency"
@@ -111,13 +87,17 @@ relation = "viewer"
 object = "voice/health:root"
 why = "The testbed probes the unit's health."
 
+# no relation: no unit calls `POST /transcriptions`, `/encodings` or `/script-readings` under a key, and the agency's
+#   calls no briefing: the command, the harness plugin and a person's operator reach them with the voice's own token.
 # no relation: the unit command's words (`listen`, `brief`, `brief-attach`, `mcp`) and the deployment's `health`
-#   command run on this machine and use the voice's own token.
+#   command run on this machine and reach the voice itself with its own token; `brief-attach` calls the artifact
+#   service under the voice's key first.
 # no relation: a voice node's server is the voice's own program on that node and takes the node token
 #   (`voice/voice.token`), which no other unit holds.
 # no relation: a jake hub is a program outside the platform that judges no caller, so its control token is no
 #   relation.
 # no relation: the script studio's sign-in posts a person's own name and password under the account service's
-#   token; a refusal there is the answer to the password, so no second try is made under a key.
+#   token, and its sign-out ends that session the same way; a refusal there is the answer to the password, so no
+#   second try is made under a key.
 # no relation: the voice's calls of the node, arbiter, agency, gate and artifact services are calls on those
 #   units' objects, which they declare and judge.

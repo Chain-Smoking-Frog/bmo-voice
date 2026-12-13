@@ -90,7 +90,7 @@ A refusal's text is JSON with `status`, `code` and `error`, the engine's sentenc
 | `unknown-emotion` | Pick one of the voice's `emotions` from `voice_voices`, or leave `emotion` out. |
 | `unconverted-run` | The words you gave in `spoken` hold a word no voice says, which the sentence names. Call again with `spoken` left out, or with that word written as a voice says it. |
 | `unreadable-source` | The file is not one the engine can read. Pass a readable sound file. |
-| `unauthorized` | The server's token is missing or wrong. Report it; do not read the token yourself. |
+| `unauthorized`, `forbidden` | The server took no key or token the call carried. Report it; do not read a key or a token yourself. |
 | `failed` | The engine failed; act on the sentence, or report it. |
 
 JSON with `error` and no `code` means the engine could not be reached. Try once more; if it still fails, report

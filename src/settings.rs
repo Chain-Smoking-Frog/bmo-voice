@@ -46,7 +46,7 @@ pub struct Settings {
   pub listen: String,
   /// The service's own address, as the units it hands work to call it back.
   pub address: String,
-  /// The file under the data root's `env/` holding the token callers present.
+  /// The file under the data root's `env/` holding the service's token, taken beside each unit's own key.
   pub token_file: String,
   /// The address of the voice's own database.
   pub database: String,

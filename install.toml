@@ -42,7 +42,8 @@ number = 13108
 name = "voice.studio"
 number = 3214
 
-# The bearer every caller presents, the console among them; the settings name it by its file.
+# The service's bearer, the console's among its holders, taken beside each unit's own key; the settings name it by
+# its file.
 [[token]]
 name = "voice.service"
 file = "env/voice.token"
