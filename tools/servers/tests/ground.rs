@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use axum::extract::State;
-use axum::http::{HeaderMap, Uri};
+use axum::http::{HeaderMap, StatusCode, Uri};
 use axum::response::IntoResponse;
 use axum::routing::get;
 use axum::{Json, Router};
@@ -108,16 +108,22 @@ struct Stand {
 }
 
 async fn acting(State(stand): State<Arc<Stand>>, uri: Uri, headers: HeaderMap) -> impl IntoResponse {
+  let bearer = headers
+    .get("authorization")
+    .and_then(|one| one.to_str().ok())
+    .unwrap_or_default()
+    .to_owned();
+  // A key the test names as refused is turned away as the receiver turns away one it does not allow.
+  let refused = bearer == "Bearer key-refused";
+
   stand.seen.lock().unwrap().push((
     format!("{}{}", uri.path(), uri.query().map_or_else(String::new, |query| format!("?{query}"))),
-    headers
-      .get("authorization")
-      .and_then(|one| one.to_str().ok())
-      .unwrap_or_default()
-      .to_owned(),
+    bearer,
   ));
 
-  Json(stand.answer.clone())
+  let status = if refused { StatusCode::UNAUTHORIZED } else { StatusCode::OK };
+
+  (status, Json(stand.answer.clone()))
 }
 
 /// A receiver standing in on the loopback: every call answers `answer` and is kept.
@@ -465,5 +471,30 @@ async fn a_ground_that_cannot_be_read_refuses_the_call() {
     };
 
     assert!(why.starts_with("ground-unknown:"), "{why}");
+  }
+}
+
+/// The receiver is asked under agency's key, the tool host running the tool, and with its own token where the
+/// receiver refuses the key.
+#[tokio::test]
+async fn the_receiver_is_asked_under_agencys_key_and_with_its_token_where_the_key_is_refused() {
+  for (key, heard) in [
+    ("key-agency", vec!["Bearer key-agency"]),
+    ("key-refused", vec!["Bearer key-refused", "Bearer stand-in-token"]),
+  ] {
+    let scratch = Scratch::new(key);
+    let answer =
+      json!({ "supervisor": "agent-a", "account": 7, "folders": [scratch.work_folder("agent-a")] });
+    let (seen, address) = receiver(answer).await;
+    scratch.keeps_receiver(&address, "stand-in-token");
+    std::fs::create_dir_all(scratch.data().join("env/identity")).expect("the keys' folder");
+    std::fs::write(scratch.data().join("env/identity/agency.token"), format!("{key}\n")).expect("the key");
+
+    read_of(&record(Some("7"), Some("agent-a"), None, false), &scratch)
+      .await
+      .expect("the ground reads");
+
+    let bearers: Vec<String> = seen.lock().unwrap().iter().map(|(_, bearer)| bearer.clone()).collect();
+    assert_eq!(bearers, heard, "{key}");
   }
 }

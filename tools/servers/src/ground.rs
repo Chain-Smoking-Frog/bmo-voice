@@ -16,6 +16,7 @@ use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use bmo_voice::declared;
 use serde_json::Value;
 
 /// The turn variable naming the room the turn answers.
@@ -100,7 +101,8 @@ impl Ground {
       )
     })?;
 
-    let answered = acting_account(&address, &token, agent.as_deref()).await?;
+    let key = declared::key_of(&data_root, "agency");
+    let answered = acting_account(&address, key.as_deref(), &token, agent.as_deref()).await?;
 
     let folders: Vec<PathBuf> = answered
       .get("folders")
@@ -275,20 +277,35 @@ fn env_file(path: &Path) -> BTreeMap<String, String> {
 /// The receiver's answer for one hand: whose account it acts as and which folders are that account's own, on
 /// the road the transport gives the unit's address. A hand naming a turn's agent is answered for that agent;
 /// a hand naming none is answered for no supervisor, the account the receiver stands the deployment's own
-/// hand under. Nothing of the answer is read but the folders: no field of it opens a path of its own.
-async fn acting_account(address: &str, token: &str, agent: Option<&str>) -> Result<Value, String> {
+/// hand under. Nothing of the answer is read but the folders: no field of it opens a path of its own. The call
+/// is made under `key` first, and with `token` where the receiver refuses the key.
+async fn acting_account(
+  address: &str,
+  key: Option<&str>,
+  token: &str,
+  agent: Option<&str>,
+) -> Result<Value, String> {
   let client = bmo_app_transport::client(address)
     .map_err(|why| format!("ground-unknown: the road to the receiver does not build: {why}"))?;
   let asked = match agent {
     Some(name) => format!("{address}/acting-account?supervisor={}", url_escape(name)),
     None => format!("{address}/acting-account"),
   };
-  let answer = client
-    .get(asked)
-    .bearer_auth(token)
-    .send()
-    .await
-    .map_err(|why| format!("ground-unknown: the receiver did not answer: {why}"))?;
+  let ask = async |bearer: &str| {
+    client
+      .get(&asked)
+      .bearer_auth(bearer)
+      .send()
+      .await
+      .map_err(|why| format!("ground-unknown: the receiver did not answer: {why}"))
+  };
+  let mut answer = ask(key.unwrap_or(token)).await?;
+
+  if key.is_some() && matches!(answer.status().as_u16(), 401 | 403) {
+    eprintln!("voice: the receiver refused the unit's key; asked with its token");
+    answer = ask(token).await?;
+  }
+
   let status = answer.status();
   let answered: Value = answer
     .json()

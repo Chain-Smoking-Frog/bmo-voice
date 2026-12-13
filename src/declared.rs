@@ -25,9 +25,14 @@ pub fn lines() -> Result<Vec<Designed>, String> {
   read_designed(RELATIONS)
 }
 
-/// The unit's own key under `data_root`, read afresh for each call; none where no key stands.
+/// The voice's own key under `data_root`; none where no key stands.
 pub fn key(data_root: &Path) -> Option<String> {
-  identity_key(data_root, NAMESPACE).ok()
+  key_of(data_root, NAMESPACE)
+}
+
+/// The key of the unit `unit` under `data_root`; none where no key stands.
+pub fn key_of(data_root: &Path, unit: &str) -> Option<String> {
+  identity_key(data_root, unit).ok()
 }
 
 /// The relations declared as soon as the account service answers, asked again after `pause` while it does not. An

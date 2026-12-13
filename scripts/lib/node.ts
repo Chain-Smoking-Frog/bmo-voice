@@ -1,4 +1,4 @@
-import { settings, unitToken } from "./settings";
+import { settings, unitToken, voiceKey } from "./settings";
 
 // bmo-node, as its `docs/api.md` states it (「Agency's calls」, 「Node reads」, 「Registry routes」): the node list, how
 // a node is reached by its name, and the arguments of a batch SSH login to it. Bodies are camelCase, and a refusal is an answer of its own.
@@ -21,20 +21,37 @@ export class NodeServiceError extends Error {
   }
 }
 
+let keyRefusalSaid = false;
+
+function sayKeyRefused(): void {
+  if (!keyRefusalSaid) {
+    keyRefusalSaid = true;
+    console.error("the node service refused the voice's key; asked with its token");
+  }
+}
+
 async function ask<T>(method: "GET" | "POST", path: string, body?: unknown): Promise<T> {
   const unit = settings().units.node;
   const token = unitToken(unit);
-  let answer: Response;
-
-  try {
-    answer = await fetch(`${unit.address.replace(/\/+$/, "")}${path}`, {
+  const key = voiceKey();
+  const send = async (bearer: string | null): Promise<Response> =>
+    await fetch(`${unit.address.replace(/\/+$/, "")}${path}`, {
       method,
       headers: {
-        ...(token === null ? {} : { authorization: `Bearer ${token}` }),
+        ...(bearer === null ? {} : { authorization: `Bearer ${bearer}` }),
         ...(body === undefined ? {} : { "content-type": "application/json" }),
       },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
+  let answer: Response;
+
+  try {
+    answer = await send(key ?? token);
+
+    if (key !== null && (answer.status === 401 || answer.status === 403)) {
+      sayKeyRefused();
+      answer = await send(token);
+    }
   } catch (error) {
     throw new NodeServiceError(`the node service did not answer: ${error instanceof Error ? error.message : String(error)}`);
   }

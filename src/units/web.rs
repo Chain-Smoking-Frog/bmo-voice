@@ -54,7 +54,8 @@ impl Web {
       .caller
       .request(Method::POST, &["sumida", "auth", "session"])
       .json(&json!({ "username": name, "password": password }));
-    let answer = match self.caller.send(request).await {
+    // The sign-in judges the name and the password it carries, so a refusal is never the caller's.
+    let answer = match self.caller.send_tokened(request).await {
       Ok(answer) => answer,
       Err(UnitError::Refused { status: 401, .. }) => return Ok(false),
       Err(why) => return Err(why),
@@ -74,7 +75,7 @@ impl Web {
         .header(COOKIE, format!("{SESSION_COOKIE}={}", session.value()));
 
       // A session that would not go ends on its own; the sign-in stands either way.
-      let _ = self.caller.send(request).await;
+      let _ = self.caller.send_tokened(request).await;
     }
 
     Ok(true)

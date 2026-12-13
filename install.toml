@@ -192,26 +192,29 @@ inputs = ["voice.node-ssh", "voice.node-name"]
 run = """
 py="$(command -v python3.13 || command -v python3.12 || command -v python3.11 || command -v python3)"
 "$py" - "$BMO_INPUT_VOICE_NODE_NAME" "$BMO_INPUT_VOICE_NODE_SSH" <<'PY'
-import json, os, sys, tomllib, urllib.request
+import json, os, sys, tomllib
+sys.path.insert(0, "scripts/lib")
+from keyed import opened
 env = os.path.join(os.environ["BMO_DATA_DIR"], "env")
 node = tomllib.load(open(os.path.join(env, "voice.toml"), "rb"))["units"]["node"]
 token = open(os.path.join(env, node["token_file"])).read().strip()
 name = open(sys.argv[1]).read().strip()
 user, host = open(sys.argv[2]).read().strip().split("@", 1)
 body = json.dumps({"name": name, "host": host, "user": user}).encode()
-headers = {"Authorization": "Bearer " + token, "Content-Type": "application/json"}
-urllib.request.urlopen(urllib.request.Request(node["address"] + "/nodes", data=body, headers=headers, method="POST"))
+opened(node["address"] + "/nodes", token, data=body, headers={"Content-Type": "application/json"}, method="POST")
 PY
 """
 done = """
 py="$(command -v python3.13 || command -v python3.12 || command -v python3.11 || command -v python3)"
 "$py" - "$BMO_INPUT_VOICE_NODE_NAME" <<'PY'
-import os, sys, tomllib, urllib.parse, urllib.request
+import os, sys, tomllib, urllib.parse
+sys.path.insert(0, "scripts/lib")
+from keyed import opened
 env = os.path.join(os.environ["BMO_DATA_DIR"], "env")
 node = tomllib.load(open(os.path.join(env, "voice.toml"), "rb"))["units"]["node"]
 token = open(os.path.join(env, node["token_file"])).read().strip()
 name = urllib.parse.quote(open(sys.argv[1]).read().strip())
-urllib.request.urlopen(urllib.request.Request(node["address"] + "/nodes/" + name, headers={"Authorization": "Bearer " + token}))
+opened(node["address"] + "/nodes/" + name, token)
 PY
 """
 
@@ -225,14 +228,15 @@ inputs = ["voice.node-name"]
 run = """
 py="$(command -v python3.13 || command -v python3.12 || command -v python3.11 || command -v python3)"
 "$py" - "$BMO_INPUT_VOICE_NODE_NAME" <<'PY'
-import json, os, sys, time, tomllib, urllib.request
+import json, os, sys, time, tomllib
+sys.path.insert(0, "scripts/lib")
+from keyed import opened
 env = os.path.join(os.environ["BMO_DATA_DIR"], "env")
 master = tomllib.load(open(os.path.join(env, "voice.toml"), "rb"))["units"]["arbiter"]
-headers = {"Authorization": "Bearer " + open(os.path.join(env, master["token_file"])).read().strip(), "Content-Type": "application/json"}
+token = open(os.path.join(env, master["token_file"])).read().strip()
 def ask(path, body=None):
     data = None if body is None else json.dumps(body).encode()
-    request = urllib.request.Request(master["address"] + path, data=data, headers=headers, method="GET" if body is None else "POST")
-    return json.load(urllib.request.urlopen(request))
+    return json.load(opened(master["address"] + path, token, data=data, headers={"Content-Type": "application/json"}, method="GET" if body is None else "POST"))
 placement = ask("/placements", {"kind": "place", "serviceName": "voice", "nodeName": open(sys.argv[1]).read().strip()})
 told = 0
 while True:
@@ -250,11 +254,13 @@ PY
 done = """
 py="$(command -v python3.13 || command -v python3.12 || command -v python3.11 || command -v python3)"
 "$py" - "$BMO_INPUT_VOICE_NODE_NAME" <<'PY'
-import json, os, sys, tomllib, urllib.request
+import json, os, sys, tomllib
+sys.path.insert(0, "scripts/lib")
+from keyed import opened
 env = os.path.join(os.environ["BMO_DATA_DIR"], "env")
 master = tomllib.load(open(os.path.join(env, "voice.toml"), "rb"))["units"]["arbiter"]
 token = open(os.path.join(env, master["token_file"])).read().strip()
-cluster = json.load(urllib.request.urlopen(urllib.request.Request(master["address"] + "/cluster", headers={"Authorization": "Bearer " + token})))
+cluster = json.load(opened(master["address"] + "/cluster", token))
 name = open(sys.argv[1]).read().strip()
 sys.exit(0 if any(one["serviceName"] == "voice" and name in one["nodeNames"] for one in cluster["services"]) else 1)
 PY

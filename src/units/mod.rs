@@ -181,19 +181,34 @@ impl Caller {
     }
   }
 
-  /// A request to a path, the token added where the unit takes one.
+  /// A request to a path; who it is sent as is settled as it is sent.
   pub fn request(&self, method: reqwest::Method, path: &[&str]) -> reqwest::RequestBuilder {
-    let request = self.http.request(method, self.url(path));
+    self.http.request(method, self.url(path))
+  }
 
+  // The request with the unit's token as its bearer, where the unit takes one.
+  fn tokened(&self, request: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
     match &self.token {
       Some(token) => request.bearer_auth(token),
       None => request,
     }
   }
 
-  /// A request sent; its answer where it is a success, else the unit's refusal.
+  /// A request sent under the voice's key, and made once more with the unit's token where the key is refused; its
+  /// answer where it is a success, else the unit's refusal.
   pub async fn send(&self, request: reqwest::RequestBuilder) -> Result<reqwest::Response, UnitError> {
-    self.sent(None, request).await
+    let keyed = declared::key(&self.data_root)
+      .and_then(|key| request.try_clone().map(|request| request.bearer_auth(key)));
+
+    self.sent(keyed, self.tokened(request)).await
+  }
+
+  /// A request sent with the unit's token alone, for a route that judges what the request itself carries.
+  pub async fn send_tokened(
+    &self,
+    request: reqwest::RequestBuilder,
+  ) -> Result<reqwest::Response, UnitError> {
+    self.sent(None, self.tokened(request)).await
   }
 
   /// A request of the account service's: its token the bearer and the voice's key beside it in `Caller-Key`, the
@@ -202,6 +217,7 @@ impl Caller {
     &self,
     request: reqwest::RequestBuilder,
   ) -> Result<reqwest::Response, UnitError> {
+    let request = self.tokened(request);
     let keyed = declared::key(&self.data_root)
       .and_then(|key| request.try_clone().map(|request| request.header(CALLER_KEY, key)));
 

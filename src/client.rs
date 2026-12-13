@@ -2,6 +2,7 @@
 //! the bodies of [`crate::wire`], and a failure read back as its status, code and sentence. It carries the
 //! contract and no caller's policy.
 
+use std::sync::Once;
 use std::time::Duration;
 
 use reqwest::header::{ACCEPT, AUTHORIZATION, RANGE};
@@ -43,10 +44,11 @@ pub enum ClientFailure {
 
 type Called<T> = Result<T, ClientFailure>;
 
-/// The client of one voice service: its address and its bearer token.
+/// The client of one voice service: its address, its bearer token and the unit's key sent before it.
 #[derive(Clone, Debug)]
 pub struct VoiceClient {
   base: Url,
+  key: Option<String>,
   token: Option<String>,
   http: reqwest::Client,
 }
@@ -65,9 +67,18 @@ impl VoiceClient {
 
     Ok(Self {
       base,
+      key: None,
       token: token.filter(|token| !token.is_empty()),
       http,
     })
+  }
+
+  /// The same client calling under `key`, a unit's own, first: a call the service refuses with 401 or 403 under
+  /// it is made once more with the token.
+  #[must_use]
+  pub fn keyed(mut self, key: Option<String>) -> Self {
+    self.key = key;
+    self
   }
 
   // The address of a route's path, each segment given encoded as a path segment.
@@ -82,17 +93,36 @@ impl VoiceClient {
   }
 
   fn request(&self, method: Method, segments: &[&str]) -> RequestBuilder {
-    let request = self.http.request(method, self.address(segments)).header(ACCEPT, "application/json");
+    self.http.request(method, self.address(segments)).header(ACCEPT, "application/json")
+  }
 
-    match &self.token {
-      Some(token) => request.header(AUTHORIZATION, format!("Bearer {token}")),
+  // One request sent under the key where the client holds one, and with the token where the key is refused.
+  async fn answered(&self, request: RequestBuilder) -> Called<reqwest::Response> {
+    let unreached = |why: reqwest::Error| ClientFailure::Unreached(why.to_string());
+    let bearing = |request: RequestBuilder, bearer: &Option<String>| match bearer {
+      Some(bearer) => request.header(AUTHORIZATION, format!("Bearer {bearer}")),
       None => request,
+    };
+
+    if self.key.is_some()
+      && let Some(keyed) = request.try_clone()
+    {
+      let answered = bearing(keyed, &self.key).send().await.map_err(unreached)?;
+
+      if !matches!(answered.status().as_u16(), 401 | 403) {
+        return Ok(answered);
+      }
+
+      static REFUSED: Once = Once::new();
+      REFUSED.call_once(|| eprintln!("voice: {} refused the unit's key; asked with the token", self.base));
     }
+
+    bearing(request, &self.token).send().await.map_err(unreached)
   }
 
   // One call sent; its answer read as the route's shape.
-  async fn read<T: DeserializeOwned>(request: RequestBuilder) -> Called<T> {
-    let answered = request.send().await.map_err(|why| ClientFailure::Unreached(why.to_string()))?;
+  async fn read<T: DeserializeOwned>(&self, request: RequestBuilder) -> Called<T> {
+    let answered = self.answered(request).await?;
     let status = answered.status().as_u16();
     let body = answered.text().await.map_err(|why| ClientFailure::Unreadable(why.to_string()))?;
 
@@ -108,7 +138,7 @@ impl VoiceClient {
   }
 
   async fn get<T: DeserializeOwned>(&self, segments: &[&str], query: &impl Serialize) -> Called<T> {
-    Self::read(self.request(Method::GET, segments).query(query)).await
+    self.read(self.request(Method::GET, segments).query(query)).await
   }
 
   async fn send<T: DeserializeOwned>(
@@ -117,7 +147,7 @@ impl VoiceClient {
     segments: &[&str],
     body: &impl Serialize,
   ) -> Called<T> {
-    Self::read(self.request(method, segments).json(body)).await
+    self.read(self.request(method, segments).json(body)).await
   }
 
   /// `GET /health`.
@@ -158,7 +188,7 @@ impl VoiceClient {
       request = request.header(RANGE, range);
     }
 
-    let answered = request.send().await.map_err(|why| ClientFailure::Unreached(why.to_string()))?;
+    let answered = self.answered(request).await?;
     let status = answered.status().as_u16();
 
     if !(200..300).contains(&status) {

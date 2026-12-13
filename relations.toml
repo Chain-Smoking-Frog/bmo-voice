@@ -56,6 +56,12 @@ why = "The receiver has a room's line spoken, names its line, reads it and stops
 # The console and the face play the briefings.
 [[relation]]
 subject = "service:web"
+relation = "act_for"
+object = "voice/user:*"
+why = "The console's relay names the signed-in person on the reads it hands on."
+
+[[relation]]
+subject = "service:web"
 relation = "viewer"
 object = "voice/route:briefings"
 why = "The console reads a room's briefings and plays their sound."

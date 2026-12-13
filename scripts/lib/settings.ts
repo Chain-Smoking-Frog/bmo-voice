@@ -109,6 +109,11 @@ export function readTokenFile(path: string): string | null {
   }
 }
 
+// The voice's own key, which a call of another unit carries first; null where none stands.
+export function voiceKey(): string | null {
+  return readTokenFile(join(settings().data_root, "env/identity/voice.token"));
+}
+
 // The token a unit is called with, where it names a file under the data root's `env/`.
 export function unitToken(unit: Unit): string | null {
   if (unit.token_file === undefined) {

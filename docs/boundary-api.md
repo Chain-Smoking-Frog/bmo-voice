@@ -58,7 +58,9 @@ studio's screen is served to anyone by its `public:anyone` line there.
 
 The calls the voice makes of other units carry its key first. One refused with 401 or 403 is made once more
 with the unit's token from the settings, and a call of the account service carries that token as its bearer and
-the key in `Caller-Key`.
+the key in `Caller-Key`. The studio's sign-in carries the token alone, its route judging the name and the password
+it is sent. The hosted tool is run by the tool host, so its calls, of the engine and of the receiver, carry
+`env/identity/agency.token` first in the same way.
 
 ## Health
 
@@ -706,7 +708,7 @@ The gate's translator (its `docs/api.md`, 「Translations」), for a delivery in
 
 The archive (its `docs/api.md`, 「Attachments」), called by the command alone, never by the service. The command
 runs in the program that asks for it, a job or a supervisor, and every call names the owner that program acts for,
-on the archive's token: `Owner-Key` with the account `BMO_OWNER_ACCOUNT` holds in its environment, or `Owner-Unit`
+under the voice's key first, then the archive's token (「Who calls」): `Owner-Key` with the account `BMO_OWNER_ACCOUNT` holds in its environment, or `Owner-Unit`
 with the organisation unit `BMO_OWNER_UNIT` holds, never both and never neither.
 
 | Call | Route | Used for |
@@ -777,7 +779,7 @@ with the organisation unit `BMO_OWNER_UNIT` holds, never both and never neither.
   climbs nothing; the part file the sound is written into and the file it is moved over are names of that one
   folder. Whom a call acts for is read from the session record the tool host hands it, and whose folders those
   are the receiver answers (`GET /acting-account`, under `RECEIVER_ADDRESS` and `RECEIVER_TOKEN` from the call's
-  environment or `env/receiver.env` under the data root, as bmo-receiver's `docs/chat-mcp.md` states where a
+  environment or `env/receiver.env` under the data root, agency's key sent before that token, as bmo-receiver's `docs/chat-mcp.md` states where a
   placed tool finds it). No hand keeps the machine whole by an identity or a marker of its own: a hand naming a turn's agent
   is answered for that agent, a hand naming none is answered for no supervisor, the account the receiver stands the
   deployment's own hand under, and a job's run is asked for the agent its seat names with no word of the job mark. Every
@@ -794,7 +796,7 @@ with the organisation unit `BMO_OWNER_UNIT` holds, never both and never neither.
   already does, and every file below it is opened beneath it.
 - **Its settings** are the file `BMO_VOICE_SETTINGS` names, else `settings.toml` under the link of the voice's
   deploy tree, `~/.local/share/bmo-voice/deploy`: the tool host runs the registry's copy of the placed folder,
-  which stands in no release. Every entry calls the settings' address with the settings' token, and its entries
+  which stands in no release. Every entry calls the settings' address under agency's key, then with the settings' token (「Who calls」), and its entries
   that write take the data root the same file names, which is where the rooms' outboxes, the agents' work folders
   and the receiver's env file stand. The receiver is named no setting of the tool's.
 - **What it refuses,** each as an answer marked as an error: settings or a token that do not read, with the

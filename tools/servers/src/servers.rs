@@ -6,6 +6,7 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use bmo_voice::client::{ClientFailure, VoiceClient};
+use bmo_voice::declared;
 use bmo_voice::mcp::ToolFailure;
 use bmo_voice::settings::{SETTINGS_VARIABLE, Settings};
 use bmo_voice::wire::{PageQuery, VoiceServer};
@@ -101,10 +102,14 @@ pub fn client_of(settings: &Path) -> Result<VoiceClient, String> {
   let settings =
     Settings::read(settings).map_err(|why| format!("the voice's settings do not read: {why}"))?;
 
+  // The tool host runs the tool, so the call is agency's, under its key first.
+  let key = declared::key_of(&settings.data_root, "agency");
+
   settings
     .token(&settings.token_file)
     .map_err(|why| format!("the voice's token does not read: {why}"))
     .and_then(|token| VoiceClient::new(&settings.address, token).map_err(|why| failure_text(&why)))
+    .map(|client| client.keyed(key))
 }
 
 /// The voice servers read with the settings at `settings`, as the call's answer.

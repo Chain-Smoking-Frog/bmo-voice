@@ -2,10 +2,15 @@
 //! list's order, then where a line is spoken now (docs/voice-plan.md, 「Which road speaks a line」), and a
 //! failure said as the harness plugin says it; each built from a page standing in for the engine's answer.
 
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+
+use axum::http::{HeaderMap, StatusCode};
+use axum::{Json, Router};
 use bmo_voice::client::ClientFailure;
-use bmo_voice::wire::{Page, VoiceServer, WireError};
+use bmo_voice::wire::{Page, PageQuery, VoiceServer, WireError};
 use serde_json::{Value, json};
-use voice_servers_tool::{failure_text, servers_text};
+use voice_servers_tool::{client_of, failure_text, servers_text};
 
 fn server(node_name: &str, state: &str, voice_names: &[&str]) -> VoiceServer {
   VoiceServer {
@@ -88,4 +93,59 @@ fn a_failure_is_said_as_the_plugins_are() {
   assert!(read(&bare)["error"].as_str().unwrap().contains("Bad Gateway"));
   assert!(read(&unreached)["error"].as_str().unwrap().contains("could not be reached"));
   assert!(read(&unreached).get("status").is_none());
+}
+
+/// The tool host runs the tool, so the engine is asked under agency's key first and with the voice's token where
+/// the key is refused.
+#[tokio::test]
+async fn the_engine_is_asked_under_agencys_key_and_with_its_token_where_the_key_is_refused() {
+  let heard: Arc<Mutex<Vec<String>>> = Arc::default();
+  let ledger = heard.clone();
+  let engine = Router::new().fallback(move |headers: HeaderMap| async move {
+    let bearer = headers.get("authorization").and_then(|one| one.to_str().ok()).unwrap_or_default();
+    ledger.lock().unwrap().push(bearer.to_owned());
+    let status = if bearer == "Bearer key-agency" { StatusCode::FORBIDDEN } else { StatusCode::OK };
+
+    (status, Json(json!({ "items": [], "more": false })))
+  });
+  let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+  let address = format!("http://{}", listener.local_addr().unwrap());
+  tokio::spawn(async move { axum::serve(listener, engine).await });
+  let root =
+    Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("voice-servers-key-{}", std::process::id()));
+  std::fs::create_dir_all(root.join("env/identity")).expect("the data root");
+  std::fs::write(root.join("env/voice.token"), "a-token\n").expect("the voice token");
+  std::fs::write(root.join("env/identity/agency.token"), "key-agency\n").expect("the key");
+  let settings = root.join("settings.toml");
+  std::fs::write(
+    &settings,
+    format!(
+      r#"listen = "127.0.0.1:0"
+address = "{address}"
+token_file = "voice.token"
+database = "postgres:///unused"
+data_root = "{}"
+
+[units.node]
+address = "http://[::1]:9"
+
+[units.arbiter]
+address = "http://[::1]:9"
+
+[units.web]
+address = "http://[::1]:9"
+"#,
+      root.display()
+    ),
+  )
+  .expect("the settings are written");
+
+  client_of(&settings)
+    .expect("a client")
+    .voices(&PageQuery::default())
+    .await
+    .expect("a page");
+  std::fs::remove_dir_all(&root).expect("the data root goes");
+
+  assert_eq!(heard.lock().unwrap().clone(), ["Bearer key-agency", "Bearer a-token"]);
 }

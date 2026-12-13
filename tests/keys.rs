@@ -29,18 +29,20 @@ struct Stand {
   down: Mutex<bool>,
 }
 
-/// Whether the unit holds the relation: its own lines, and the acting for people the test gives `service:acting`
-/// and `service:research`.
+/// Whether the unit holds the relation: the voice's own lines, and the acting for people the test gives
+/// `service:acting` and `service:research`.
 fn holds(unit: &str, relation: &str, object: &str) -> bool {
   let subject = format!("service:{unit}");
 
-  if relation == "act_for" {
-    return ["acting", "research"].contains(&unit) && object.starts_with("voice/user:");
+  if relation == "act_for" && ["acting", "research"].contains(&unit) {
+    return object.starts_with("voice/user:");
   }
+  // A line on a whole kind covers each of its objects.
+  let kind = object.rsplit_once(':').map(|(kind, _)| format!("{kind}:*")).unwrap_or_default();
 
   lines().expect("relations.toml reads").iter().any(|line| {
     line.subject == subject
-      && line.object == object
+      && (line.object == object || line.object == kind)
       && (line.relation == relation || (line.relation == "editor" && relation == "viewer"))
   })
 }
@@ -185,6 +187,8 @@ async fn a_key_naming_a_person_holds_both_the_route_and_the_acting_for_them() {
   };
 
   assert_eq!(asked("research", "7").await, StatusCode::OK);
+  // The console's relay names the reader on a briefing it hands on.
+  assert_eq!(ask(&engine, "GET", "/briefings", "key-web", Some("7")).await.0, StatusCode::OK);
   // Acting for the person with no line on the route, and the line with no acting for them.
   assert_eq!(asked("acting", "7").await, StatusCode::FORBIDDEN);
   assert_eq!(asked("agency", "7").await, StatusCode::FORBIDDEN);
