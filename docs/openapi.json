@@ -79,7 +79,9 @@
           }
         },
         "x-codes": [
-          "unauthorized"
+          "unauthorized",
+          "forbidden",
+          "access-unchecked"
         ]
       }
     },
@@ -114,7 +116,9 @@
         "x-codes": [
           "unauthorized",
           "bad-request",
-          "gone"
+          "gone",
+          "forbidden",
+          "access-unchecked"
         ],
         "parameters": [
           {
@@ -186,7 +190,9 @@
         },
         "x-codes": [
           "unauthorized",
-          "bad-request"
+          "bad-request",
+          "forbidden",
+          "access-unchecked"
         ],
         "parameters": [
           {
@@ -234,7 +240,9 @@
         },
         "x-codes": [
           "unauthorized",
-          "not-found"
+          "not-found",
+          "forbidden",
+          "access-unchecked"
         ],
         "parameters": [
           {
@@ -277,7 +285,9 @@
           "not-found",
           "retired-voice",
           "unknown-emotion",
-          "unconverted-run"
+          "unconverted-run",
+          "forbidden",
+          "access-unchecked"
         ],
         "requestBody": {
           "required": true,
@@ -315,7 +325,9 @@
         },
         "x-codes": [
           "unauthorized",
-          "not-found"
+          "not-found",
+          "forbidden",
+          "access-unchecked"
         ],
         "parameters": [
           {
@@ -356,7 +368,9 @@
         },
         "x-codes": [
           "unauthorized",
-          "not-found"
+          "not-found",
+          "forbidden",
+          "access-unchecked"
         ],
         "parameters": [
           {
@@ -401,7 +415,9 @@
           "conflict",
           "retired-voice",
           "unknown-emotion",
-          "unconverted-run"
+          "unconverted-run",
+          "forbidden",
+          "access-unchecked"
         ],
         "requestBody": {
           "required": true,
@@ -437,7 +453,9 @@
         },
         "x-codes": [
           "unauthorized",
-          "bad-request"
+          "bad-request",
+          "forbidden",
+          "access-unchecked"
         ],
         "parameters": [
           {
@@ -554,7 +572,9 @@
         },
         "x-codes": [
           "unauthorized",
-          "bad-request"
+          "bad-request",
+          "forbidden",
+          "access-unchecked"
         ],
         "requestBody": {
           "required": true,
@@ -592,7 +612,9 @@
         },
         "x-codes": [
           "unauthorized",
-          "not-found"
+          "not-found",
+          "forbidden",
+          "access-unchecked"
         ],
         "parameters": [
           {
@@ -634,7 +656,9 @@
           "unauthorized",
           "bad-request",
           "not-found",
-          "conflict"
+          "conflict",
+          "forbidden",
+          "access-unchecked"
         ],
         "parameters": [
           {
@@ -685,7 +709,9 @@
         },
         "x-codes": [
           "unauthorized",
-          "not-found"
+          "not-found",
+          "forbidden",
+          "access-unchecked"
         ],
         "parameters": [
           {
@@ -725,7 +751,9 @@
         },
         "x-codes": [
           "unauthorized",
-          "bad-request"
+          "bad-request",
+          "forbidden",
+          "access-unchecked"
         ],
         "requestBody": {
           "required": true,
@@ -763,7 +791,9 @@
         },
         "x-codes": [
           "unauthorized",
-          "not-found"
+          "not-found",
+          "forbidden",
+          "access-unchecked"
         ],
         "parameters": [
           {
@@ -804,7 +834,9 @@
         "x-codes": [
           "unauthorized",
           "bad-request",
-          "unreadable-source"
+          "unreadable-source",
+          "forbidden",
+          "access-unchecked"
         ],
         "requestBody": {
           "required": true,
@@ -842,7 +874,9 @@
         },
         "x-codes": [
           "unauthorized",
-          "bad-request"
+          "bad-request",
+          "forbidden",
+          "access-unchecked"
         ],
         "requestBody": {
           "required": true,
@@ -880,7 +914,9 @@
         },
         "x-codes": [
           "unauthorized",
-          "bad-request"
+          "bad-request",
+          "forbidden",
+          "access-unchecked"
         ],
         "parameters": [
           {
@@ -2029,7 +2065,7 @@
       "bearer": {
         "type": "http",
         "scheme": "bearer",
-        "description": "The service's token, from the caller's own configuration."
+        "description": "The service's token, from the caller's own configuration, or a unit's own key holding what the route asks."
       }
     }
   }
