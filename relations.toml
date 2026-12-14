@@ -6,7 +6,7 @@
 # The tool host runs the voice's hosted tool under the agency's key.
 [[relation]]
 subject = "service:agency"
-relation = "editor"
+relation = "viewer"
 object = "voice/route:voices"
 why = "The voice tool reads the served voices."
 
@@ -18,7 +18,7 @@ why = "The voice tool makes a sound of any words and writes a finished synthesis
 
 [[relation]]
 subject = "service:agency"
-relation = "editor"
+relation = "viewer"
 object = "voice/route:voice-servers"
 why = "The voice tool lists the voice servers."
 
