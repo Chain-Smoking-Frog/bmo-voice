@@ -186,7 +186,7 @@ cp "$from"/reference*.wav "$BMO_DATA_DIR/voice/voices/bmo/"
 done = 'test -f "$BMO_DATA_DIR/voice/voices/bmo/lora.pt" && test -f "$BMO_DATA_DIR/voice/voices/bmo/reference.wav"'
 
 # The machine the person gave, listed in the node service as an ssh node through its registry route, at the
-# address and with the token file the voice's own settings name.
+# address the voice's own settings name: under the voice's key, and with their token file where that is refused.
 [[after]]
 id = "voice-node"
 inputs = ["voice.node-ssh", "voice.node-name"]
