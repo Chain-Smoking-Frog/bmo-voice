@@ -13,7 +13,7 @@
 use std::time::Duration;
 
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::json;
 
 use crate::context::{Clocks, Context};
 use crate::script::convert::{self, Converted, Reason};
@@ -23,7 +23,7 @@ use crate::script::words::Unfilled;
 use crate::store::syntheses::{Correction, SpokenFrom};
 use crate::store::voices;
 use crate::units::UnitError;
-use crate::units::agency::{Agency, Sent, Slot, SlotAsk};
+use crate::units::agency::{Agency, ResumeAsk, SendAsk, Sent, Slot, SlotAsk};
 
 /// What the derivation's model is told, its system prompt.
 const INSTRUCTIONS: &str = include_str!("../../prompts/spoken-words.md");
@@ -967,9 +967,9 @@ pub async fn give_back_left(agency: &Agency, db: &sea_orm::DatabaseConnection) -
 // One try: one send in the derivation's session. The answer where the model gave one, else agency's refusal or
 // silence.
 async fn one_try(agency: &Agency, held: &Held, send: &Try<'_>) -> Result<Tried, UnitError> {
-  let body = send_body(&send.name, &send_prompt(send.language, send.script, send.conversion, send.failed));
+  let ask = send_ask(&send.name, &send_prompt(send.language, send.script, send.conversion, send.failed));
 
-  Ok(match agency.send(&held.session, &body).await? {
+  Ok(match agency.send(&held.session, &ask).await? {
     Sent::Wrote(written) => Tried::Answered(read_answer(&written).and_then(|answer| {
       let words = mended(send.conversion, &answer.corrections, send.language)?;
 
@@ -1053,17 +1053,19 @@ async fn held_for(agency: &Agency, token: &str) -> String {
 }
 
 // The one send's body: the send's own parts alone, its road the session's.
-fn send_body(name: &str, prompt: &str) -> Value {
-  json!({
-    "prompt": prompt,
-    "resume": { "kind": "fresh" },
-    "name": name,
-    "title": "The spoken words of a line",
+fn send_ask(name: &str, prompt: &str) -> SendAsk {
+  SendAsk {
+    prompt: prompt.to_owned(),
+    resume: ResumeAsk {
+      kind: "fresh".to_owned(),
+    },
+    name: name.to_owned(),
+    title: "The spoken words of a line".to_owned(),
     // The derivation stands under no room.
-    "chat": 0,
-    "hearsWords": false,
-    "variables": {},
-  })
+    chat: 0,
+    hears_words: false,
+    variables: json!({}),
+  }
 }
 
 // A session ended once the spoken words stand, a busy one asked again until it is gone; one agency would not end is left

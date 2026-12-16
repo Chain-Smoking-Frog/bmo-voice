@@ -100,6 +100,37 @@ struct Admission {
   outcome: Option<String>,
 }
 
+/// The body that sends a send into a session (docs/api.md, 「Sessions」): its prompt, the session it starts from,
+/// and what it names of the agent it goes to.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SendAsk {
+  pub prompt: String,
+  pub resume: ResumeAsk,
+  pub name: String,
+  pub title: String,
+  /// The room the send belongs to; the derivation stands under no room.
+  pub chat: i64,
+  pub hears_words: bool,
+  pub variables: Value,
+}
+
+/// How a send resumes a session: `fresh` starts a new one.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ResumeAsk {
+  pub kind: String,
+}
+
+/// A send's end as agency answers it (docs/api.md, 「Sessions」, a send's end): what it wrote, how it ended and why.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct SendEnd {
+  pub outcome: Option<String>,
+  pub answer: Option<String>,
+  pub reason: Option<String>,
+}
+
 /// What an owner's release gave back.
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -184,21 +215,22 @@ impl Agency {
 
   /// One send sent into a session, answered once it ends: what it wrote, or, where it wrote nothing and did not end
   /// answered, how it ended.
-  pub async fn send(&self, session: &str, body: &Value) -> Result<Sent, UnitError> {
-    let request = self.caller.request(Method::POST, &["sessions", session, "messages"]).json(body);
-    let sent: Value = self.caller.json(request).await?;
-    let written = sent["answer"].as_str().unwrap_or_default();
+  pub async fn send(&self, session: &str, ask: &SendAsk) -> Result<Sent, UnitError> {
+    let request = self.caller.request(Method::POST, &["sessions", session, "messages"]).json(ask);
+    let sent: SendEnd = self.caller.json(request).await?;
+    let written = sent.answer.unwrap_or_default();
 
-    match sent["outcome"].as_str().filter(|outcome| *outcome != "answered") {
+    match sent.outcome.as_deref().filter(|outcome| *outcome != "answered") {
       Some(outcome) if written.trim().is_empty() => Ok(Sent::Ended {
         outcome: outcome.to_owned(),
-        reason: sent["reason"]
-          .as_str()
+        reason: sent
+          .reason
+          .as_deref()
           .map(str::trim)
           .filter(|reason| !reason.is_empty())
           .map(str::to_owned),
       }),
-      _ => Ok(Sent::Wrote(written.to_owned())),
+      _ => Ok(Sent::Wrote(written)),
     }
   }
 
