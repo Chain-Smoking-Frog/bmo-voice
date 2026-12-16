@@ -344,14 +344,14 @@ server any other way.
 - **In one role's session for the whole derivation,** started on the slot once it is let in, so the session
   runs as the slot's role on the provider, model and effort the slot was let in on; on the runner line
   `[spoken]` names, `search` where it names none, its instructions the engine's own (`prompts/spoken-words.md`)
-  and no tool allowed. Each try is one turn in it, handing the model the line's language, the script as its written
+  and no tool allowed. Each try is one send in it, handing the model the line's language, the script as its written
   words stand, the line as the conversion gave it, the list of what the conversion changed with the word it put in
   each, the list of what it left with the reason each was left, in a Korean line the language's examples of runs
   written as they sound (`data/ko/voice-script.yaml`), and, where the answer before failed the check, the word it
-  failed on; the name table is never handed over, and a turn names no road of its own. Each turn goes out under a
+  failed on; the name table is never handed over, and a send names no road of its own. Each send goes out under a
   run name no other try carries,
   `voice-synthesis-<synthesisId>-spoken-<drawn>-<try>`, its middle a number drawn for the derivation and its end the
-  try's count, so a stop agency puts to one turn refuses no other. The session is ended and the slot given back once the spoken words stand; a slot or a
+  try's count, so a stop agency puts to one send refuses no other. The session is ended and the slot given back once the spoken words stand; a slot or a
   session agency no longer holds is given up and a new one asked, and no try leaves a session of its own
   standing.
 - **What the engine writes into that request is English,** whatever the line's language: its instructions, its
@@ -359,8 +359,8 @@ server any other way.
   itself carries stands in its own language, and it is handed as material and never as an instruction: the written
   words, the converted words, what the conversion changed and what it left, the examples of runs written as they
   sound, and the word a last answer failed on.
-- **A turn that ended with no answer is no answer to read.** Agency answers a turn's end with its `outcome`
-  and, where it has one, its `reason`; a turn that wrote nothing and whose outcome is not `answered` — one
+- **A send that ended with no answer is no answer to read.** Agency answers a send's end with its `outcome`
+  and, where it has one, its `reason`; a send that wrote nothing and whose outcome is not `answered` — one
   that failed, or was stopped — is a try that did not answer, said with that outcome and reason, and its
   session and slot are given up, so the next try stands on a new session.
 - **Agency binds the slot to the session** as it starts it, so the slot stands for as long as the session does
@@ -439,7 +439,7 @@ server any other way.
 - **Derived spoken words hold at most 30,000 characters,** the bound a caller's `spoken` is held to; a longer
   answer does not stand and is asked again, as one that fails the check is.
 - **A try that fails is asked again, each wait longer, and the tries are counted.** An answer that fails the check,
-  one that does not read, a turn that ended with no answer, a slot or a session agency refuses, a slot not let in
+  one that does not read, a send that ended with no answer, a slot or a session agency refuses, a slot not let in
   within the span its try stands for, agency not reached and no agency named are each a try that failed, asked again
   after the spoken words' clock's wait (「The clocks」): five seconds for the first try and the wait after it, twice
   as long for each one after, and never longer than five minutes. The same span serves both, so the tries bound a
@@ -447,7 +447,7 @@ server any other way.
   says which it was, why, which try of how many it was and how long the next is waited for. Spoken words that stand
   are kept as the synthesis's `spoken`, and its card is asked after.
 - **A cause the road has already refused is asked three times over, no further.** A try that failed because the road
-  would not carry it — its turn ended with no answer, a slot or a session agency refused, or no agency is named —
+  would not carry it — its send ended with no answer, a slot or a session agency refused, or no agency is named —
   whose own sentence comes back unchanged for `spoken_same_cause_tries` tries running ends the line there, its
   `failure` naming that cause and saying the rest of its tries were not asked, and what the try holds of agency
   given back. It is not a wait: the road answered, and answered the same way. What is a wait is asked again to the
@@ -677,11 +677,11 @@ The co-worker pool and its role's sessions (its `docs/api.md`, 「slots, reserva
 | Call | Route | Used for |
 |---|---|---|
 | a slot | `POST /slot-requests` with `owner` `voice:synthesis:<synthesisId>`, `requestKey` `voice:synthesis:<synthesisId>:<drawn>`, a number drawn at random for the ask, `role`, `source` `voice`, `askedBy` where the line names one, and `provider` and `model` where the settings name them | the slot the derivation runs on, with its token, its state and the provider, model and effort it is let in on |
-| its admission and its end | `PATCH /slot-requests/{token}` | asked with no state, again and again while its `state` is `waiting` or `reserved`, until it is `active` or its try's span is spent; `released` or `cancelled`, with `endedBy` and `outcome`, ends the asking and a new slot is asked; given back with `finished` and its outcome, `cancel` where no turn ran |
+| its admission and its end | `PATCH /slot-requests/{token}` | asked with no state, again and again while its `state` is `waiting` or `reserved`, until it is `active` or its try's span is spent; `released` or `cancelled`, with `endedBy` and `outcome`, ends the asking and a new slot is asked; given back with `finished` and its outcome, `cancel` where no send ran |
 | why it is held | `GET /slot-requests/{token}` | read each time its admission is asked while it waits: its `heldFor`, what cannot carry the work on the road it was asked on and when that road reopens, told as the synthesis's `waitingOn` |
 | everything a synthesis holds | `DELETE /slot-requests?owner=voice:synthesis:<synthesisId>` | asked as the service starts, for each synthesis an earlier process left unspoken, before it is taken up: its slots given back and the sessions bound to them ended |
 | a session | `POST /sessions` with `scope` `role`, `slot` the slot's token, `line`, `systemPrompt`, `labels` naming the synthesis and `toolsAllowed` empty | the derivation's role's session, on the slot's role, provider, model and effort, agency binding the slot to it; `422` `slot-not-active` or `contradicts-slot` and `503` `line-not-carried` give the slot back and a new one is asked |
-| its turns | `POST /sessions/{sessionId}/turns` with `prompt`, `resume` `fresh`, `name`, `title`, `chat` 0 (the derivation stands under no room), `hearsWords` false and `variables` empty | one try on the session's road, answered once it ends; its `answer` is the model's, else its `text` blocks joined, and where it wrote neither its `outcome` and `reason` say how it ended |
+| its sends | `POST /sessions/{sessionId}/messages` with `prompt`, `resume` `fresh`, `name`, `title`, `chat` 0 (the derivation stands under no room), `hearsWords` false and `variables` empty | one try on the session's road, answered once it ends; its `answer` is the model's, and where it wrote nothing its `outcome` and `reason` say how it ended |
 | its end | `DELETE /sessions/{sessionId}` | the session ended once the spoken words stand; one still busy is asked again |
 
 ### bmo-gate
@@ -780,7 +780,7 @@ with the organisation unit `BMO_OWNER_UNIT` holds, never both and never neither.
   folder. Whom a call acts for is read from the session record the tool host hands it, and whose folders those
   are the receiver answers (`GET /acting-account`, under `RECEIVER_ADDRESS` and `RECEIVER_TOKEN` from the call's
   environment or `env/receiver.env` under the data root, agency's key sent before that token, as bmo-receiver's `docs/chat-mcp.md` states where a
-  placed tool finds it). No hand keeps the machine whole by an identity or a marker of its own: a hand naming a turn's agent
+  placed tool finds it). No hand keeps the machine whole by an identity or a marker of its own: a hand naming a run's agent
   is answered for that agent, a hand naming none is answered for no supervisor, the account the receiver stands the
   deployment's own hand under, and a job's run is asked for the agent its seat names with no word of the job mark. Every
   caller reaches the folders of its own ground and nothing else: the home its isolation node runs as, the work folder of
@@ -789,9 +789,9 @@ with the organisation unit `BMO_OWNER_UNIT` holds, never both and never neither.
   path that stands, one that does not and one that runs out through a link. Where the ground cannot be read the call is
   refused (`ground-unknown`) before the engine is asked for anything, and no path is opened in its place.
 - **Where a sound of a call's own stands:** where a call names no path the sound is laid as
-  `generated-<synthesisId>.ogg` in the outbox of the room its turn answers, which is where that room's files wait
-  to be sent, or, where the turn answers no room, in the agent's own work folder. A hand naming neither a room nor
-  an agent's turn has no folder of its own to take one, and the call is refused. A folder the receiver answered
+  `generated-<synthesisId>.ogg` in the outbox of the room its run answers, which is where that room's files wait
+  to be sent, or, where the run answers no room, in the agent's own work folder. A hand naming neither a room nor
+  a run's agent has no folder of its own to take one, and the call is refused. A folder the receiver answered
   is made where it does not stand, for the answer says where that caller's work may stand and not that a folder
   already does, and every file below it is opened beneath it.
 - **Its settings** are the file `BMO_VOICE_SETTINGS` names, else `settings.toml` under the link of the voice's

@@ -2,7 +2,7 @@
 //!
 //! A call writes the sound it is given inside the folders that are its caller's own and nowhere else: every
 //! path it names is opened beneath one of the folders the receiver answers for it, following nothing outward,
-//! and where it names no path the sound stands in the outbox of the room the turn answers, which is where a
+//! and where it names no path the sound stands in the outbox of the room the run answers, which is where a
 //! room's files wait to be sent. No hand keeps the machine whole by an identity or a marker of its own: the
 //! folders that are the caller's own are the ones the receiver answers for the account the call acts as, and
 //! a call whose ground cannot be read is refused rather than let reach every path.
@@ -19,11 +19,11 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use bmo_voice::declared;
 use serde_json::Value;
 
-/// The turn variable naming the room the turn answers.
-const CHAT_VARIABLE: &str = "BMO_TURN_CHAT";
+/// The run variable naming the room the run answers.
+const CHAT_VARIABLE: &str = "BMO_RUN_CHAT";
 
-/// The turn variable naming the agent the turn is.
-const AGENT_VARIABLE: &str = "BMO_TURN_AGENT";
+/// The run variable naming the agent whose run the call is.
+const AGENT_VARIABLE: &str = "BMO_RUN_AGENT";
 
 /// Where a placed tool finds the receiver: its address and the token it takes, named by the environment the
 /// call is handed or by this file under the data root (the receiver's `docs/chat-mcp.md`, 「How a call
@@ -76,19 +76,19 @@ impl Ground {
   /// The standing of the call the session record stands for, read afresh for every call.
   ///
   /// No hand keeps the machine whole by an identity or a marker of its own. The folders that are the caller's
-  /// own are the ones the receiver answers for the account the call acts as: a hand naming a turn's agent is
+  /// own are the ones the receiver answers for the account the call acts as: a hand naming a run's agent is
   /// answered for that agent, and a hand naming none is answered for no supervisor, the account the receiver
   /// stands the deployment's own hand under. A hand naming an account but no agent has no supervisor the
   /// receiver can answer a ground for, and is refused. Nothing is opened and nothing is written before that
   /// answer has been read, and a call whose ground cannot be read is refused rather than let reach every path.
   pub async fn of(session: &Value, settings: &Path) -> Result<Self, String> {
     let data_root = data_root_of(settings)?;
-    let agent = turn(session, AGENT_VARIABLE);
+    let agent = variable(session, AGENT_VARIABLE);
 
-    // A hand naming an account but no agent's turn has no supervisor the receiver can answer a ground for.
+    // A hand naming an account but no run's agent has no supervisor the receiver can answer a ground for.
     if agent.is_none() && account_of(session).is_some() {
       return Err(format!(
-        "ground-unknown: the call acts for account {} but names no agent's turn, so whose folders are its own \
+        "ground-unknown: the call acts for account {} but names no run's agent, so whose folders are its own \
          cannot be read",
         account_of(session).unwrap_or_default()
       ));
@@ -118,12 +118,11 @@ impl Ground {
       );
     }
 
-    let products = products(&data_root, agent.as_deref(), turn(session, CHAT_VARIABLE).as_deref()).ok_or_else(
-      || {
-        "ground-unknown: the call names no room and no agent's turn, so no folder of its own holds its sound"
+    let products = products(&data_root, agent.as_deref(), variable(session, CHAT_VARIABLE).as_deref())
+      .ok_or_else(|| {
+        "ground-unknown: the call names no room and no run's agent, so no folder of its own holds its sound"
           .to_owned()
-      },
-    )?;
+      })?;
 
     Self::own(folders, products)
   }
@@ -214,9 +213,9 @@ fn account_of(session: &Value) -> Option<String> {
     .filter(|account| account.parse::<u64>().is_ok_and(|number| number > 0))
 }
 
-/// Where a sound of a call that reaches its own ground stands: the room the turn answers takes it in its
+/// Where a sound of a call that reaches its own ground stands: the room the run answers takes it in its
 /// outbox, which is where a room's own files wait to be sent; with no room, the agent's own work folder
-/// holds it. A hand naming neither a room nor an agent's turn has no folder of its own to take one, and the
+/// holds it. A hand naming neither a room nor a run's agent has no folder of its own to take one, and the
 /// call is refused rather than laying its sound somewhere no room can be sent.
 fn products(data_root: &Path, agent: Option<&str>, room: Option<&str>) -> Option<PathBuf> {
   if let Some(room) = room.and_then(|room| room.parse::<i64>().ok()) {
@@ -227,9 +226,9 @@ fn products(data_root: &Path, agent: Option<&str>, room: Option<&str>) -> Option
   Some(data_root.join(WORKSPACES).join(agent).join(SCRATCH))
 }
 
-/// One variable of the turn the call is made in: the environment the host hands the call names it, else the
+/// One variable of the run the call is made in: the environment the host hands the call names it, else the
 /// record's own variables do.
-fn turn(session: &Value, name: &str) -> Option<String> {
+fn variable(session: &Value, name: &str) -> Option<String> {
   std::env::var(name)
     .ok()
     .or_else(|| {
@@ -275,7 +274,7 @@ fn env_file(path: &Path) -> BTreeMap<String, String> {
 }
 
 /// The receiver's answer for one hand: whose account it acts as and which folders are that account's own, on
-/// the road the transport gives the unit's address. A hand naming a turn's agent is answered for that agent;
+/// the road the transport gives the unit's address. A hand naming a run's agent is answered for that agent;
 /// a hand naming none is answered for no supervisor, the account the receiver stands the deployment's own
 /// hand under. Nothing of the answer is read but the folders: no field of it opens a path of its own. The call
 /// is made under `key` first, and with `token` where the receiver refuses the key.

@@ -44,7 +44,7 @@ use super::scratch::{Scratch, address_of};
 
 const TOKEN: &str = "a-test-token";
 
-/// A Korean line carrying foreign words and a count, so its turn holds material in both languages.
+/// A Korean line carrying foreign words and a count, so its prompt holds material in both languages.
 const KOREAN_LINE: &str = "오늘 receiver와 agency에 PR 두 개를 올렸어요.";
 
 /// What the conversion makes of a line with no names in the voice name table.
@@ -376,7 +376,7 @@ fn an_answer_is_read_out_of_the_text_round_it_and_held_to_the_check() {
   assert!(refused.contains("12"), "the answer is asked again naming the number: {refused}");
   assert!(unread.line.contains("십이퍼센트"), "{}", unread.line);
 
-  // The turn hands the script, the converted line and the two lists, and no reading of the name table.
+  // The send hands the script, the converted line and the two lists, and no reading of the name table.
   let mixed = converted_with_no_names("12%를 남겼어요. Qwen이 봤어요", Language::Ko);
   let prompt = testing::prompt(Language::Ko, "12%를 남겼어요. Qwen이 봤어요", &mixed, None);
 
@@ -399,7 +399,7 @@ fn an_answer_is_read_out_of_the_text_round_it_and_held_to_the_check() {
   );
   assert!(
     prompt.contains("- 오점오: 오쩌모"),
-    "a Korean turn shows runs written as they sound: {prompt}"
+    "a Korean send shows runs written as they sound: {prompt}"
   );
 
   let english_line = converted_with_no_names("The backup finished at 12%.", Language::En);
@@ -407,7 +407,7 @@ fn an_answer_is_read_out_of_the_text_round_it_and_held_to_the_check() {
 
   assert!(
     !english.contains("the way it sounds"),
-    "the Korean examples stay out of an English turn: {english}"
+    "the Korean examples stay out of an English send: {english}"
   );
 }
 
@@ -447,7 +447,7 @@ fn the_request_of_a_korean_line_writes_every_sentence_of_its_own_in_english() {
   let english_line = converted_with_no_names(spoken, Language::En);
   let english = testing::prompt(Language::En, spoken, &english_line, None);
 
-  assert!(english.is_ascii(), "an English turn hands nothing in another language: {english}");
+  assert!(english.is_ascii(), "an English send hands nothing in another language: {english}");
 }
 
 #[tokio::test]
@@ -612,7 +612,7 @@ async fn waits_with_no_agency() {
   assert_eq!(read["spoken"], Value::Null);
 }
 
-/// What the stand-in agency was asked, and the answers its turns give in order.
+/// What the stand-in agency was asked, and the answers its sends give in order.
 #[derive(Default)]
 struct Asked {
   slots: Mutex<Vec<Value>>,
@@ -629,7 +629,7 @@ struct Asked {
   hold: Mutex<Option<String>>,
 }
 
-// What marks a stand-in turn's answer as a turn that failed with no answer, its reason after it.
+// What marks a stand-in send's answer as a send that failed with no answer, its reason after it.
 const ENDED: &str = "ended:";
 
 // A refusal as agency answers one.
@@ -696,7 +696,7 @@ async fn stand_in_agency(asked: Arc<Asked>) -> std::net::SocketAddr {
             asked.bound.lock().unwrap().push(change);
             axum::Json(slot_of("active"))
           }
-          // Its admission: its turn comes on the owner's second ask, unless the pool is held to answer nothing.
+          // Its admission: it is let in on the owner's second ask, unless the pool is held to answer nothing.
           None => {
             if asked.hold.lock().unwrap().is_some() {
               return axum::Json(
@@ -746,11 +746,11 @@ async fn stand_in_agency(asked: Arc<Asked>) -> std::net::SocketAddr {
       }),
     )
     .route(
-      "/sessions/{session}/turns",
+      "/sessions/{session}/messages",
       post(
-        |State(asked): State<Arc<Asked>>, uri: Uri, axum::Json(turn): axum::Json<Value>| async move {
+        |State(asked): State<Arc<Asked>>, uri: Uri, axum::Json(send): axum::Json<Value>| async move {
           // The session's id as agency reads it: its segment unescaped, so an escaped `@` or `:` names no session.
-          if uri.path() != "/sessions/transliterator@run:1/turns" {
+          if uri.path() != "/sessions/transliterator@run:1/messages" {
             return refused(
               StatusCode::NOT_FOUND,
               "unknown-session",
@@ -758,15 +758,15 @@ async fn stand_in_agency(asked: Arc<Asked>) -> std::net::SocketAddr {
             );
           }
 
-          // A role's session's turn names no road: its provider, model and effort are the session's.
+          // A role's session's send names no road: its provider, model and effort are the session's.
           if let Some(part) = ["provider", "model", "mapping", "workKey"]
             .iter()
-            .find(|part| turn.get(**part).is_some())
+            .find(|part| send.get(**part).is_some())
           {
-            return refused(StatusCode::BAD_REQUEST, "bad-request", format!("a turn names no `{part}`"));
+            return refused(StatusCode::BAD_REQUEST, "bad-request", format!("a send names no `{part}`"));
           }
 
-          if !turn["prompt"].is_string() {
+          if !send["prompt"].is_string() {
             return refused(StatusCode::BAD_REQUEST, "bad-request", "missing field `prompt`".to_owned());
           }
 
@@ -774,17 +774,20 @@ async fn stand_in_agency(asked: Arc<Asked>) -> std::net::SocketAddr {
             .prompts
             .lock()
             .unwrap()
-            .push(turn["prompt"].as_str().unwrap_or_default().to_owned());
-          asked.names.lock().unwrap().push(turn["name"].as_str().unwrap_or_default().to_owned());
+            .push(send["prompt"].as_str().unwrap_or_default().to_owned());
+          asked.names.lock().unwrap().push(send["name"].as_str().unwrap_or_default().to_owned());
           let answer = asked.answers.lock().unwrap().remove(0);
 
-          // An answer the test marks as an end is a turn that wrote nothing: agency answers its outcome and reason.
+          // An answer the test marks as an end is a send that wrote nothing: agency answers its outcome and reason.
           match answer.strip_prefix(ENDED) {
             Some(reason) => (
               StatusCode::CREATED,
-              axum::Json(json!({ "answer": null, "text": [], "outcome": "failed", "reason": reason })),
+              axum::Json(json!({ "outcome": "failed", "answer": null, "reason": reason })),
             ),
-            None => (StatusCode::CREATED, axum::Json(json!({ "answer": answer }))),
+            None => (
+              StatusCode::CREATED,
+              axum::Json(json!({ "outcome": "answered", "answer": answer })),
+            ),
           }
         },
       ),
@@ -856,7 +859,7 @@ async fn written_words_alone_are_reviewed_on_a_slot_from_their_converted_line_an
   assert_eq!(prompts.len(), 2, "the failed answer is asked again: {prompts:?}");
 
   // The line reaches the review as the conversion gave it, with its two lists, and the name table stands out of the
-  // turn altogether: what the rules settled is already in the words it is handed, and a row the check refuses went
+  // send altogether: what the rules settled is already in the words it is handed, and a row the check refuses went
   // into none of them.
   assert!(
     prompts[0].contains("넉스트 and the Qwen model"),
@@ -936,7 +939,7 @@ async fn written_words_alone_are_reviewed_on_a_slot_from_their_converted_line_an
     start["systemPrompt"]
   );
   assert_eq!(asked.slots.lock().unwrap().len(), 1, "one slot stands for the whole derivation");
-  assert_eq!(asked.starts.lock().unwrap().len(), 1, "and one session: every try is a turn in it");
+  assert_eq!(asked.starts.lock().unwrap().len(), 1, "and one session: every try is a send in it");
   assert_eq!(asked.given_back.lock().unwrap().len(), 1, "the slot is given back once the words stand");
   assert_eq!(*asked.ended.lock().unwrap(), ["transliterator@run:1"], "and the session ended");
 
@@ -1083,7 +1086,7 @@ async fn the_asker_asks_the_slot() {
 }
 
 #[tokio::test]
-async fn a_turn_that_ended_with_no_answer_gives_its_session_up_and_the_next_try_stands_a_new_one() {
+async fn a_send_that_ended_with_no_answer_gives_its_session_up_and_the_next_try_stands_a_new_one() {
   let scratch = Scratch::new().await;
   let asked = Arc::new(Asked::default());
   let spoken = "넉스트 모델";
@@ -1121,7 +1124,7 @@ async fn a_turn_that_ended_with_no_answer_gives_its_session_up_and_the_next_try_
   assert_eq!(
     *asked.ended.lock().unwrap(),
     ["transliterator@run:1", "transliterator@run:1"],
-    "the session whose turn ended with no answer is ended, and the one that answered after it"
+    "the session whose send ended with no answer is ended, and the one that answered after it"
   );
 
   let given_back = asked.given_back.lock().unwrap().clone();
@@ -1376,7 +1379,7 @@ async fn a_slot_never_let_in_ends_the_line_naming_what_held_it_and_asks_one_slot
     given_back
       .iter()
       .all(|given| given["outcome"] == "cancelled: not let in" && given["cancel"] == true),
-    "cancelled, since no turn ran on any of them: {given_back:?}"
+    "cancelled, since no send ran on any of them: {given_back:?}"
   );
 }
 
@@ -1499,7 +1502,7 @@ async fn a_line_the_conversion_sets_is_spoken_from_it_without_a_model_being_aske
     시장의 반응도 잠잠했습니다.";
   let settled = line.replace("11월 5일", "십일월 오일");
 
-  // The road has no answer to give: were a turn ever asked of this line, it would fail and the line with it.
+  // The road has no answer to give: were a send ever asked of this line, it would fail and the line with it.
   *asked.answers.lock().unwrap() = vec![];
 
   let engine = engine(&scratch, Some(stand_in_agency(Arc::clone(&asked)).await)).await;
@@ -1534,7 +1537,7 @@ async fn a_line_the_conversion_sets_is_spoken_from_it_without_a_model_being_aske
   assert_eq!(read["spoken"], settled.as_str(), "{read}");
   assert!(
     asked.prompts.lock().unwrap().is_empty() && asked.slots.lock().unwrap().is_empty(),
-    "a line the rules settled holds no slot and asks no turn: {}",
+    "a line the rules settled holds no slot and asks no send: {}",
     asked.slots.lock().unwrap().len()
   );
 

@@ -13,7 +13,7 @@ speaking: it moves no face and plays nowhere by itself. Your own voice in a room
 - `emotion`: one of the voice's emotions; default: the voice's own.
 - `language`: `ko` or `en`; default: the language the words are in, else the voice's own.
 - `path`: an absolute path to write the file to, inside the folders that are yours to open; default:
-  `generated-<synthesisId>.ogg` in the outbox of the room your turn answers, or in your own work folder where it
+  `generated-<synthesisId>.ogg` in the outbox of the room the run answers, or in your own work folder where it
   answers no room. Missing folders are made and a file already there is replaced.
 
 The call waits until the sound is made, up to ten minutes. The answer is

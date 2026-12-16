@@ -23,7 +23,7 @@ use crate::script::words::Unfilled;
 use crate::store::syntheses::{Correction, SpokenFrom};
 use crate::store::voices;
 use crate::units::UnitError;
-use crate::units::agency::{Agency, Slot, SlotAsk, Turned};
+use crate::units::agency::{Agency, Sent, Slot, SlotAsk};
 
 /// What the derivation's model is told, its system prompt.
 const INSTRUCTIONS: &str = include_str!("../../prompts/spoken-words.md");
@@ -116,7 +116,7 @@ pub struct GivenUp {
 
 // Why one try gave no spoken words.
 enum Missed {
-  // The road would not carry the try: it answered and refused, its turn ended with no answer, or no agency is named.
+  // The road would not carry the try: it answered and refused, its send ended with no answer, or no agency is named.
   // The road answered, so its own words say whether the next try would go any differently.
   Stopped(String),
   // The try is waited on: agency answered nothing at all, or the pool's line has not let the slot in. What holds it
@@ -185,7 +185,7 @@ pub struct Pacing {
   pub tries: u32,
   /// How many tries running the same refusal of the road gives the line up before its tries are spent.
   pub same_cause_tries: u32,
-  /// How often the pool is asked again whether a waiting slot has its turn.
+  /// How often the pool is asked again whether a waiting slot is let in.
   pub ask_again: Duration,
 }
 
@@ -275,7 +275,7 @@ pub async fn derived(
         match standing {
           Err(missed) => missed,
           Ok(standing) => {
-            let turn = Try {
+            let send = Try {
               name: format!("voice-synthesis-{id}-spoken-{drawn:08x}-{tried}"),
               language,
               script: text,
@@ -283,7 +283,7 @@ pub async fn derived(
               failed: failed.as_ref(),
             };
 
-            match tried_once(context, agency, standing, &turn).await {
+            match tried_once(context, agency, standing, &send).await {
               Came::Spoken(mended) => {
                 return Ok(Derived {
                   conversion: basis.clone(),
@@ -392,7 +392,7 @@ async fn give_the_line_up(context: &Context, standing: Option<Held>) {
   }
 }
 
-// One try's turn: the run name it goes out under, which no other try carries, so a stop put to one refuses no other;
+// One try's send: the run name it goes out under, which no other try carries, so a stop put to one refuses no other;
 // the script and the line as the mechanical conversion gave it, the same words every try of it hands and checks
 // against; and what its prompt hands over.
 struct Try<'a> {
@@ -412,10 +412,10 @@ enum Came {
 }
 
 // One try on a session that stands: the words kept and the session given back once they stand, a session agency no
-// longer holds, or whose turn ended with no answer, given up.
-async fn tried_once(context: &Context, agency: &Agency, standing: Held, turn: &Try<'_>) -> Came {
-  match one_try(agency, &standing, turn).await {
-    // A turn that ended with no answer leaves a session nothing is read from: the road refused to carry the try,
+// longer holds, or whose send ended with no answer, given up.
+async fn tried_once(context: &Context, agency: &Agency, standing: Held, send: &Try<'_>) -> Came {
+  match one_try(agency, &standing, send).await {
+    // A send that ended with no answer leaves a session nothing is read from: the road refused to carry the try,
     // its session is given up, and the next try stands a new one.
     Ok(Tried::Ended(how)) => {
       release(agency, standing, "failed").await;
@@ -426,7 +426,7 @@ async fn tried_once(context: &Context, agency: &Agency, standing: Held, turn: &T
       Ok(mended) => {
         release(agency, standing, "answered").await;
 
-        match keep_names(context, turn.language, turn.conversion, &mended.corrections).await {
+        match keep_names(context, send.language, send.conversion, &mended.corrections).await {
           Ok(()) => Came::Spoken(mended),
           Err(why) => Came::Unfilled(why),
         }
@@ -442,7 +442,7 @@ async fn tried_once(context: &Context, agency: &Agency, standing: Held, turn: &T
       }
     },
     Err(why) => {
-      let missed = Missed::on_the_way(&why, format!("the turn did not answer: {why}"));
+      let missed = Missed::on_the_way(&why, format!("the send did not answer: {why}"));
       // A slot or a session agency no longer holds is given up, and the next try stands a new one.
       let gone = matches!(
         why,
@@ -474,13 +474,13 @@ impl std::fmt::Display for Missed {
   }
 }
 
-/// A slot let in and the role's session started on it, which every try of one line's derivation is a turn in.
+/// A slot let in and the role's session started on it, which every try of one line's derivation is a send in.
 struct Held {
   slot: Slot,
   session: String,
 }
 
-// What one try came to: the line its answer gave, read, put together and held to the check, or how a turn that wrote
+// What one try came to: the line its answer gave, read, put together and held to the check, or how a send that wrote
 // none ended.
 enum Tried {
   Answered(Result<Mended, Refusal>),
@@ -628,10 +628,10 @@ fn read_answer(written: &str) -> Result<Answer, Refusal> {
   serde_json::from_str(object).map_err(|why| Refusal::Unread(format!("the answer did not read: {why}")))
 }
 
-// The turn the review is asked: the line's language, the script, the converted line, the two lists of what the
+// The send the review is asked: the line's language, the script, the converted line, the two lists of what the
 // conversion changed and left with the reason each word was left, and the word the last answer failed on where it
 // failed. The voice name table is never handed over: every reading it agrees for the line already stands in the words.
-fn turn_prompt(
+fn send_prompt(
   language: Language,
   script: &str,
   conversion: &Converted,
@@ -964,21 +964,21 @@ pub async fn give_back_left(agency: &Agency, db: &sea_orm::DatabaseConnection) -
   given
 }
 
-// One try: one turn in the derivation's session. The answer where the model gave one, else agency's refusal or
+// One try: one send in the derivation's session. The answer where the model gave one, else agency's refusal or
 // silence.
-async fn one_try(agency: &Agency, held: &Held, turn: &Try<'_>) -> Result<Tried, UnitError> {
-  let body = turn_body(&turn.name, &turn_prompt(turn.language, turn.script, turn.conversion, turn.failed));
+async fn one_try(agency: &Agency, held: &Held, send: &Try<'_>) -> Result<Tried, UnitError> {
+  let body = send_body(&send.name, &send_prompt(send.language, send.script, send.conversion, send.failed));
 
-  Ok(match agency.turn(&held.session, &body).await? {
-    Turned::Wrote(written) => Tried::Answered(read_answer(&written).and_then(|answer| {
-      let words = mended(turn.conversion, &answer.corrections, turn.language)?;
+  Ok(match agency.send(&held.session, &body).await? {
+    Sent::Wrote(written) => Tried::Answered(read_answer(&written).and_then(|answer| {
+      let words = mended(send.conversion, &answer.corrections, send.language)?;
 
-      speakable(&words, turn.language).map(|()| Mended {
+      speakable(&words, send.language).map(|()| Mended {
         words,
         corrections: answer.corrections,
       })
     })),
-    ended @ Turned::Ended { .. } => Tried::Ended(ended.to_string()),
+    ended @ Sent::Ended { .. } => Tried::Ended(ended.to_string()),
   })
 }
 
@@ -1052,8 +1052,8 @@ async fn held_for(agency: &Agency, token: &str) -> String {
   }
 }
 
-// The one turn's body: the turn's own parts alone, its road the session's.
-fn turn_body(name: &str, prompt: &str) -> Value {
+// The one send's body: the send's own parts alone, its road the session's.
+fn send_body(name: &str, prompt: &str) -> Value {
   json!({
     "prompt": prompt,
     "resume": { "kind": "fresh" },
@@ -1088,7 +1088,7 @@ pub mod testing {
 
   use super::*;
 
-  /// The turn the review is asked for the given language, script and conversion, the last failure named where there
+  /// The send the review is asked for the given language, script and conversion, the last failure named where there
   /// was one.
   pub fn prompt(
     language: Language,
@@ -1096,7 +1096,7 @@ pub mod testing {
     conversion: &Converted,
     failed: Option<&Finding>,
   ) -> String {
-    turn_prompt(language, script, conversion, failed)
+    send_prompt(language, script, conversion, failed)
   }
 
   /// The line an answer the review wrote for `conversion` gives: its corrections read, put in place, and held to the

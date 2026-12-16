@@ -1,8 +1,8 @@
 //! Agency, as its `docs/api.md` states it (「slots, reservations and places」, 「sessions」): a slot of its
 //! co-worker pool asked under a role, let in and given back, everything an owner holds given back at once, and the
-//! role's session started on it with its turns. No call carries a clock of its own: an admission is asked again
+//! role's session started on it with its sends. No call carries a clock of its own: an admission is asked again
 //! while the pool holds the request back and says what for, and how long a line may stand there is the
-//! derivation's pacing to say; a turn runs for as long as agency takes.
+//! derivation's pacing to say; a send runs for as long as agency takes.
 
 use reqwest::Method;
 use serde::{Deserialize, Serialize};
@@ -58,9 +58,9 @@ impl Slot {
   }
 }
 
-/// What a turn came to once it ended.
+/// What a send came to once it ended.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Turned {
+pub enum Sent {
   /// What it wrote.
   Wrote(String),
   /// It wrote nothing and did not end answered: its outcome, and agency's reason where it gave one.
@@ -70,18 +70,18 @@ pub enum Turned {
   },
 }
 
-impl std::fmt::Display for Turned {
+impl std::fmt::Display for Sent {
   fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
     match self {
       Self::Wrote(written) => formatter.write_str(written),
       Self::Ended {
         outcome,
         reason: Some(reason),
-      } => write!(formatter, "the turn ended {outcome} with no answer: {reason}"),
+      } => write!(formatter, "the send ended {outcome} with no answer: {reason}"),
       Self::Ended {
         outcome,
         reason: None,
-      } => write!(formatter, "the turn ended {outcome} with no answer"),
+      } => write!(formatter, "the send ended {outcome} with no answer"),
     }
   }
 }
@@ -161,7 +161,7 @@ impl Agency {
     self.caller.json(request).await
   }
 
-  /// A slot given back with what its work came to, cancelled where no turn ran on it.
+  /// A slot given back with what its work came to, cancelled where no send ran on it.
   pub async fn give_back(&self, token: &str, outcome: &str, cancel: bool) -> Result<(), UnitError> {
     let mut change = json!({ "state": "finished", "outcome": outcome });
 
@@ -182,36 +182,27 @@ impl Agency {
     Ok(started.id)
   }
 
-  /// One turn sent into a session, answered once it ends: what it wrote, its answer where it gave one, else its
-  /// text blocks joined; or, where it wrote nothing and did not end answered, how it ended.
-  pub async fn turn(&self, session: &str, body: &Value) -> Result<Turned, UnitError> {
-    let request = self.caller.request(Method::POST, &["sessions", session, "turns"]).json(body);
-    let turn: Value = self.caller.json(request).await?;
+  /// One send sent into a session, answered once it ends: what it wrote, or, where it wrote nothing and did not end
+  /// answered, how it ended.
+  pub async fn send(&self, session: &str, body: &Value) -> Result<Sent, UnitError> {
+    let request = self.caller.request(Method::POST, &["sessions", session, "messages"]).json(body);
+    let sent: Value = self.caller.json(request).await?;
+    let written = sent["answer"].as_str().unwrap_or_default();
 
-    if let Some(answer) = turn["answer"].as_str().filter(|answer| !answer.trim().is_empty()) {
-      return Ok(Turned::Wrote(answer.to_owned()));
-    }
-
-    let blocks: Vec<&str> = turn["text"]
-      .as_array()
-      .map(|blocks| blocks.iter().filter_map(Value::as_str).collect())
-      .unwrap_or_default();
-    let written = blocks.join("\n");
-
-    match turn["outcome"].as_str().filter(|outcome| *outcome != "answered") {
-      Some(outcome) if written.trim().is_empty() => Ok(Turned::Ended {
+    match sent["outcome"].as_str().filter(|outcome| *outcome != "answered") {
+      Some(outcome) if written.trim().is_empty() => Ok(Sent::Ended {
         outcome: outcome.to_owned(),
-        reason: turn["reason"]
+        reason: sent["reason"]
           .as_str()
           .map(str::trim)
           .filter(|reason| !reason.is_empty())
           .map(str::to_owned),
       }),
-      _ => Ok(Turned::Wrote(written)),
+      _ => Ok(Sent::Wrote(written.to_owned())),
     }
   }
 
-  /// A session ended: true where it is gone, false where a turn of it still runs.
+  /// A session ended: true where it is gone, false where a send of it still runs.
   pub async fn end_session(&self, session: &str) -> Result<bool, UnitError> {
     let request = self.caller.request(Method::DELETE, &["sessions", session]);
 

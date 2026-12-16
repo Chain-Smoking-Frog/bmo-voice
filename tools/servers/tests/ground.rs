@@ -150,16 +150,16 @@ fn unanswered() -> String {
   format!("http://{at}")
 }
 
-/// The session record of a turn: an account where one is acted for, the agent the turn is, the room it
+/// The session record of a run: an account where one is acted for, the agent the run is, the room it
 /// answers where it answers one, and the job mark where a job runs it.
 fn record(account: Option<&str>, agent: Option<&str>, room: Option<i64>, job: bool) -> Value {
   let mut variables = serde_json::Map::new();
 
   if let Some(agent) = agent {
-    variables.insert("BMO_TURN_AGENT".to_owned(), json!(agent));
+    variables.insert("BMO_RUN_AGENT".to_owned(), json!(agent));
   }
   if let Some(room) = room {
-    variables.insert("BMO_TURN_CHAT".to_owned(), json!(room.to_string()));
+    variables.insert("BMO_RUN_CHAT".to_owned(), json!(room.to_string()));
   }
   if job {
     variables.insert("BMO_TASK_LOCKED".to_owned(), json!("1"));
@@ -276,10 +276,10 @@ fn a_product_folder_the_ground_holds_not_refuses_the_call() {
   assert!(!unheld.exists(), "nothing is made for a call that was refused");
 }
 
-/// An account's turn takes its unnamed sound in the outbox of the room it answers, which is where that
+/// An account's run takes its unnamed sound in the outbox of the room it answers, which is where that
 /// room's own files wait to be sent, and the receiver is asked once, under its token.
 #[tokio::test]
-async fn an_unnamed_sound_stands_in_the_outbox_of_the_room_the_turn_answers() {
+async fn an_unnamed_sound_stands_in_the_outbox_of_the_room_the_run_answers() {
   let scratch = Scratch::new("outbox");
   let (seen, at) = receiver(json!({
     "supervisor": "agent-a",
@@ -308,13 +308,13 @@ async fn an_unnamed_sound_stands_in_the_outbox_of_the_room_the_turn_answers() {
   assert_eq!(
     seen.lock().unwrap().clone(),
     vec![("/acting-account?supervisor=agent-a".to_owned(), "Bearer stand-in-token".to_owned())],
-    "the receiver is asked whose account the turn acts as"
+    "the receiver is asked whose account the run acts as"
   );
 }
 
-/// A turn answering no room lays its unnamed sound in the agent's own work folder.
+/// A run answering no room lays its unnamed sound in the agent's own work folder.
 #[tokio::test]
-async fn an_unnamed_sound_of_a_turn_with_no_room_stands_in_the_work_folder() {
+async fn an_unnamed_sound_of_a_run_with_no_room_stands_in_the_work_folder() {
   let scratch = Scratch::new("work-folder");
   let (_seen, at) = receiver(json!({
     "supervisor": "agent-a",
@@ -334,7 +334,7 @@ async fn an_unnamed_sound_of_a_turn_with_no_room_stands_in_the_work_folder() {
   );
   assert!(
     !scratch.data().join("outbox").exists(),
-    "a turn answering no room makes no room's outbox"
+    "a run answering no room makes no room's outbox"
   );
 }
 
@@ -406,7 +406,7 @@ async fn a_jobs_run_and_a_hand_naming_no_account_are_answered_like_any_other() {
   }
 }
 
-/// A hand naming no agent's turn is asked of the receiver for no supervisor, and reaches only the folders the
+/// A hand naming no agent's run is asked of the receiver for no supervisor, and reaches only the folders the
 /// answer holds.
 #[tokio::test]
 async fn a_hand_naming_no_agent_asks_for_no_supervisor() {
@@ -433,22 +433,22 @@ async fn a_hand_naming_no_agent_asks_for_no_supervisor() {
 /// place.
 #[tokio::test]
 async fn a_ground_that_cannot_be_read_refuses_the_call() {
-  let agent_turn = record(Some("7"), Some("agent-a"), Some(-5), false);
+  let agent_run = record(Some("7"), Some("agent-a"), Some(-5), false);
 
   let named_nowhere = {
     let scratch = Scratch::new("unreadable-none");
-    read_of(&agent_turn, &scratch).await
+    read_of(&agent_run, &scratch).await
   };
   let receiver_silent = {
     let scratch = Scratch::new("unreadable-silent");
     scratch.keeps_receiver(&unanswered(), "stand-in-token");
-    read_of(&agent_turn, &scratch).await
+    read_of(&agent_run, &scratch).await
   };
   let no_folders = {
     let scratch = Scratch::new("unreadable-folders");
     let (_seen, at) = receiver(json!({ "supervisor": "agent-a", "account": 7 })).await;
     scratch.keeps_receiver(&at, "stand-in-token");
-    read_of(&agent_turn, &scratch).await
+    read_of(&agent_run, &scratch).await
   };
   let no_agent = {
     let scratch = Scratch::new("unreadable-agent");
