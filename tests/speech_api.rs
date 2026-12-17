@@ -1,9 +1,8 @@
-//! The speech API (`docs/boundary-api.md`, 「The speech API」): a line of the engine's own model is spoken on the node
-//! of the card granted, as its input stands, and answered as OGG/Opus; every other model is forwarded to the speech
-//! server through the shell of the node of a card the master grants, its refusal keeping its status, and the card is
-//! given back as the line ends or its caller goes; the models are the engine's and the server's, and the voice
-//! servers are listed with the voices each has installed, both with no card; a request the API does not take is
-//! refused before anything is taken in; and a caller that goes ends its line on the caller's clock.
+//! The speech API (`docs/boundary-api.md`, 「The speech API」): every model is forwarded to the speech server through
+//! the shell of the node of a card the master grants, its refusal keeping its status, and the card is given back as
+//! the line ends or its caller goes; the models are the server's, and the voice servers are listed with the voices
+//! each has installed, both with no card; lines waiting for their cards share one read of the master; and a request
+//! the API does not take is refused before anything is taken in.
 
 use std::collections::{BTreeSet, HashMap};
 use std::net::SocketAddr;
@@ -19,55 +18,22 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
-use bmo_voice::context::{Clock, Clocks};
+use bmo_voice::context::Clocks;
 use bmo_voice::http::{Served, router};
 use bmo_voice::settings::Settings;
 use bmo_voice::speech::node::SPEECH_WORK;
 use bmo_voice::store;
-use bmo_voice::wire::SynthesisState;
 use sea_orm::ConnectionTrait;
 use serde_json::{Value, json};
 use tower::ServiceExt;
 
-use super::briefings::{Cards, Line, TOKEN, call, cards_master, line_master, served_with};
+use super::briefings::{TOKEN, call, served_with};
 use super::demands::{self, Answer};
 use super::scratch::Scratch;
 use super::speech_road::sound;
-use super::synthesis_clocks::{HandClock, hub_nodes, long_on, ran};
+use super::synthesis_clocks::{hub_nodes, ran};
 
 const INPUT: &str = "3 backups finished.";
-
-/// A stand-in hub whose node speaks every line at once, keeping what it was asked to say.
-#[derive(Default)]
-struct Node {
-  asked: Mutex<Vec<Value>>,
-}
-
-fn wav() -> Vec<u8> {
-  [b"RIFF".as_slice(), &[0; 40]].concat()
-}
-
-async fn exec(State(node): State<Arc<Node>>, Json(asked): Json<Value>) -> Response {
-  let command = asked["command"].as_str().unwrap_or_default();
-  let stdout = if command.contains("setsid") {
-    let given = asked["env"]["BMO_NODE_INPUT"].as_str().expect("the line is handed over");
-    let given = STANDARD.decode(given).expect("it decodes");
-
-    node.asked.lock().unwrap().push(serde_json::from_slice(&given).expect("it reads"));
-
-    "/stand-in/spoken\n".to_owned()
-  } else if command.contains("flock -w") {
-    "done 0\n{\"status\":200,\"seconds\":1.0}\n".to_owned()
-  } else if command.contains("stat -c %s") {
-    format!("{}\n", wav().len())
-  } else if command.contains("base64 -w0") {
-    STANDARD.encode(wav())
-  } else {
-    String::new()
-  };
-
-  ([(header::CONTENT_TYPE, "text/event-stream")], ran(&stdout)).into_response()
-}
 
 async fn serve(router: Router) -> SocketAddr {
   let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("a port");
@@ -194,67 +160,14 @@ fn code(body: &[u8]) -> String {
 }
 
 #[tokio::test]
-async fn the_engines_own_model_speaks_the_input_as_it_stands_on_the_node_road() {
-  let scratch = Scratch::new().await;
-  let node = Arc::new(Node::default());
-  let hub = serve(Router::new().route("/exec", post(exec)).with_state(Arc::clone(&node))).await;
-  let token_file = scratch.root.join("hub.env");
-
-  std::fs::write(&token_file, "JAKE_CONTROL_TOKEN=a-hub-token\n").expect("the hub's token is written");
-
-  let cards = Arc::new(Cards {
-    granted: "voice:synthesis:1".to_owned(),
-    asked: Default::default(),
-    given: Default::default(),
-  });
-  let master = cards_master(cards).await;
-  let nodes = hub_nodes(hub, token_file).await;
-  let mut served = served_with(&scratch, Some(master), Some(nodes), Clocks::default()).await;
-  // The encoder entry of this test's own: the wav carried back becomes the sound kept beside it.
-  let synth = scratch.root.join("synth");
-
-  std::fs::create_dir_all(&synth).expect("the folder is made");
-  std::fs::write(synth.join("sound.ogg"), sound()).expect("the sound is kept");
-  std::fs::write(
-    synth.join("voice-tool.py"),
-    "import json, shutil, sys\nshutil.copy('sound.ogg', json.load(sys.stdin)['arguments']['out'])\nprint('{}')\n",
-  )
-  .expect("the entry is written");
-  Arc::get_mut(&mut served.context)
-    .expect("nothing else holds the context yet")
-    .settings
-    .synth = Some(synth);
-
-  let engine = router(served);
-  let mut body = asked_for("fish-s2-pro", "voice-b");
-
-  body["response_format"] = json!("opus");
-
-  let (status, kind, bytes) = say(&engine, Some(TOKEN), body).await;
-
-  assert_eq!(
-    (status, kind.as_str()),
-    (StatusCode::OK, "audio/ogg"),
-    "{}",
-    String::from_utf8_lossy(&bytes)
-  );
-  assert_eq!(bytes, sound());
-
-  let asked = node.asked.lock().unwrap();
-
-  assert_eq!(asked.len(), 1);
-  assert_eq!(asked[0]["text"], INPUT);
-}
-
-#[tokio::test]
 async fn a_request_the_speech_api_does_not_take_is_refused_and_nothing_taken_in() {
   let scratch = Scratch::new().await;
   let served = served_with(&scratch, None, None, Clocks::default()).await;
   let db = served.context.db.clone();
   let engine = router(served);
-  let mut mp3 = asked_for("fish-s2-pro", "voice-b");
-  let mut unknown_field = asked_for("fish-s2-pro", "voice-b");
-  let mut empty = asked_for("fish-s2-pro", "voice-b");
+  let mut mp3 = asked_for("model-b", "tester");
+  let mut unknown_field = asked_for("model-b", "tester");
+  let mut empty = asked_for("model-b", "tester");
 
   mp3["response_format"] = json!("mp3");
   unknown_field["speed"] = json!(2);
@@ -262,9 +175,8 @@ async fn a_request_the_speech_api_does_not_take_is_refused_and_nothing_taken_in(
 
   for (body, expected) in [
     (asked_for("model-b", "tester"), (StatusCode::BAD_REQUEST, "unknown-model")),
-    (asked_for("fish-s2-pro", "tester"), (StatusCode::NOT_FOUND, "not-found")),
-    // A retired voice is none of the model's voices.
-    (asked_for("fish-s2-pro", "voice-c"), (StatusCode::NOT_FOUND, "not-found")),
+    // No model is the engine's own.
+    (asked_for("fish-s2-pro", "voice-b"), (StatusCode::BAD_REQUEST, "unknown-model")),
     (mp3, (StatusCode::BAD_REQUEST, "unsupported-format")),
     (unknown_field, (StatusCode::BAD_REQUEST, "bad-request")),
     (empty, (StatusCode::BAD_REQUEST, "bad-request")),
@@ -274,7 +186,7 @@ async fn a_request_the_speech_api_does_not_take_is_refused_and_nothing_taken_in(
     assert_eq!((status, code(&bytes).as_str()), expected, "{body}");
   }
 
-  let (status, _, bytes) = say(&engine, None, asked_for("fish-s2-pro", "voice-b")).await;
+  let (status, _, bytes) = say(&engine, None, asked_for("model-b", "tester")).await;
 
   assert_eq!((status, code(&bytes).as_str()), (StatusCode::UNAUTHORIZED, "unauthorized"));
   assert!(store::syntheses::unfinished(&db).await.expect("the store answers").is_empty());
@@ -282,7 +194,7 @@ async fn a_request_the_speech_api_does_not_take_is_refused_and_nothing_taken_in(
 
   let (_, listed) = call(&engine, "GET", "/v1/models", None).await;
 
-  assert_eq!(listed["data"].as_array().map(Vec::len), Some(1), "{listed}");
+  assert_eq!(listed["data"], json!([]));
 }
 
 /// A stand-in hub whose nodes run every command in a real shell, their home a folder of the test's own, keeping each
@@ -466,47 +378,6 @@ async fn until(what: &str, mut holds: impl AsyncFnMut() -> bool) {
 }
 
 #[tokio::test]
-async fn a_speech_being_waited_for_outlasts_the_callers_clock_and_ends_on_it_once_its_caller_goes() {
-  let scratch = Scratch::new().await;
-  let hand = HandClock::new();
-  let clocks = Clocks {
-    caller_gone: Duration::from_millis(800),
-    ..long_on(&hand)
-  };
-  let line = Arc::new(Line::default());
-  let served = served_with(&scratch, Some(line_master(line).await), None, clocks).await;
-  let context = Arc::clone(&served.context);
-  let engine = router(served);
-  let waiting =
-    tokio::spawn(async move { say(&engine, Some(TOKEN), asked_for("fish-s2-pro", "voice-b")).await });
-  let state = async || {
-    store::syntheses::get(&context.db, 1)
-      .await
-      .expect("the store answers")
-      .map(|row| row.state)
-  };
-
-  until("the line was never taken in", async || context.reads.last(1).is_some()).await;
-
-  // Twice the caller's clock, a quarter at a time: each is read for the caller before the next.
-  for _ in 0..8 {
-    hand.advance(Duration::from_millis(200));
-    until("the waiting request stopped reading its line", async || {
-      context.reads.last(1) == Some(hand.now())
-    })
-    .await;
-  }
-
-  assert_eq!(state().await, Some(SynthesisState::Waiting));
-
-  waiting.abort();
-  assert!(waiting.await.is_err_and(|why| why.is_cancelled()));
-  hand.advance(Duration::from_millis(800));
-
-  until("the line outlived its caller", async || state().await == Some(SynthesisState::Failed)).await;
-}
-
-#[tokio::test]
 async fn a_caller_that_goes_while_its_line_is_spoken_gives_the_card_back_and_ends_the_call_on_the_node() {
   let scratch = Scratch::new().await;
   let server = Arc::new(Server::default());
@@ -545,6 +416,38 @@ async fn a_caller_that_goes_while_its_line_waits_for_a_card_gives_the_demand_bac
 }
 
 #[tokio::test]
+async fn three_hundred_lines_waiting_for_a_card_share_one_read_of_the_master() {
+  let scratch = Scratch::new().await;
+  let (stand, master) = demands::master(Answer::Waiting, vec![Answer::Waiting]).await;
+  let (served, _) = served_on_nodes(&scratch, nobody_at().await, Some(master), &[]).await;
+  let engine = router(served);
+  let open_files = || std::fs::read_dir("/proc/self/fd").map_or(0, Iterator::count);
+  let before = open_files();
+  let waiting: Vec<_> = (0..300)
+    .map(|_| {
+      let engine = engine.clone();
+
+      tokio::spawn(async move { say(&engine, Some(TOKEN), asked_for("model-b", "tester")).await })
+    })
+    .collect();
+
+  until("some line never asked its card", async || stand.asked.lock().unwrap().len() == 300).await;
+  tokio::time::sleep(Duration::from_secs(3)).await;
+
+  let during = open_files();
+
+  eprintln!("open files: {before} before 300 waiting lines, {during} while they wait");
+  assert!(waiting.iter().all(|line| !line.is_finished()), "a line ended with no card");
+  assert!(
+    during < before + 200,
+    "300 waiting lines hold {} files beyond the {before} before them",
+    during - before
+  );
+
+  waiting.iter().for_each(tokio::task::JoinHandle::abort);
+}
+
+#[tokio::test]
 async fn a_card_the_master_refuses_fails_the_line() {
   let scratch = Scratch::new().await;
   let master = demands::turning_down().await;
@@ -570,7 +473,6 @@ async fn the_models_are_those_of_the_first_voice_node_whose_shell_answers_asked_
   assert_eq!(
     listed,
     json!({ "object": "list", "data": [
-      { "id": "fish-s2-pro", "object": "model", "owned_by": "bmo-voice" },
       { "id": "model-b", "object": "model", "owned_by": "" },
     ] })
   );

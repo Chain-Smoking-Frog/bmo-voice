@@ -1,13 +1,11 @@
 //! The briefings (`docs/boundary-api.md`, 「Briefings」): a line spoken for a room is taken in at once and kept with
 //! its room and its line, its end is told on the event stream, a summary's line is named after it, a full reading
-//! names its line and keeps it, and the page narrows by room, line and kind; and the synthesis a line is spoken as
-//! waits for its card, saying why, and gives it back as it ends; a caller's key takes a line in once; and a stop ends
-//! every briefing of a room, or of every room, that has not ended, gives back its card and tells it; a stop of one
-//! kind leaves the other going and tells its kind; and switching the briefings off ends a waiting line and a speaking
-//! one of either kind alike, neither of which plays or is spoken afterwards.
+//! names its line and keeps it, and the page narrows by room, line and kind; a voice of a retired engine is never
+//! spoken; a caller's key takes a line in once; and a stop ends every briefing of a room, or of every room, that has
+//! not ended and tells it; a stop of one kind leaves the other going and tells its kind; and switching the briefings
+//! off ends a waiting line and a speaking one of either kind alike, neither of which plays or is spoken afterwards.
 
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use axum::body::Body;
@@ -48,20 +46,39 @@ pub(crate) fn left_line<'a>(
   }
 }
 
-/// The engine's routes on the scratch store, with one voice whose folder stands outside the voices root, nowhere a node
-/// holds, so every line in it fails to be spoken; one, `voice-b`, under the voices root, whose lines ask the master
-/// `master` names; and one, `voice-c`, whose folder declares no engine, as a retired voice's does.
-async fn engine(scratch: &Scratch, master: Option<std::net::SocketAddr>) -> axum::Router {
-  router(served(scratch, master, None).await)
+/// Written words with a word the rules cannot set, given with no spoken ones, so with no agency named the line waits
+/// on its words.
+const UNSET: &str = "Qwen is up.";
+
+/// The declaration of a voice the speech API at `at` speaks.
+fn declaration(at: std::net::SocketAddr) -> String {
+  format!(
+    "engine = \"openai-speech\"\n\n[speech]\naddress = \"http://{at}\"\nmodel = \"model-a\"\nvoice = \"tester\"\n"
+  )
 }
 
-/// What the engine's routes stand on, as `engine` builds it, its node service the one `node` names.
-async fn served(
-  scratch: &Scratch,
-  master: Option<std::net::SocketAddr>,
-  node: Option<std::net::SocketAddr>,
-) -> Served {
-  served_with(scratch, master, node, Clocks::default()).await
+/// A stand-in speech API that answers no line, so a line asked of it stays `speaking` until something ends it.
+async fn silent_speech_api() -> std::net::SocketAddr {
+  let router =
+    axum::Router::new().route("/v1/audio/speech", axum::routing::post(std::future::pending::<StatusCode>));
+  let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("a port");
+  let at = listener.local_addr().expect("its address");
+
+  tokio::spawn(async move { axum::serve(listener, router).await });
+
+  at
+}
+
+/// The engine's routes on the scratch store, with one voice whose speech API is out of reach, so every line in it
+/// fails to be spoken; one, `voice-b`, under the voices root, whose speech API answers no line; and one, `voice-c`,
+/// whose folder declares no engine, as a retired voice's does.
+async fn engine(scratch: &Scratch) -> axum::Router {
+  router(served(scratch).await)
+}
+
+/// What the engine's routes stand on, as `engine` builds it.
+async fn served(scratch: &Scratch) -> Served {
+  served_with(scratch, None, None, Clocks::default()).await
 }
 
 /// What the engine's routes stand on, as `served` builds it, the clocks that end a synthesis the ones `clocks` sets.
@@ -103,9 +120,11 @@ address = "http://[::1]:9"
   let voices = settings.voices_folder();
   let outside = scratch.root.join("elsewhere").join("voice-a");
 
-  for folder in [&outside, &voices.join("voice-b")] {
+  let unreached = std::net::SocketAddr::from((std::net::Ipv6Addr::LOCALHOST, 9));
+
+  for (folder, at) in [(&outside, unreached), (&voices.join("voice-b"), silent_speech_api().await)] {
     std::fs::create_dir_all(folder).expect("the voice folder is made");
-    std::fs::write(folder.join("voice.toml"), "engine = \"fish-s2-pro\"\n").expect("the voice is declared");
+    std::fs::write(folder.join("voice.toml"), declaration(at)).expect("the voice is declared");
   }
 
   std::fs::create_dir_all(voices.join("voice-c")).expect("the retired voice's folder is made");
@@ -185,7 +204,7 @@ pub(crate) async fn ended(engine: &axum::Router, id: i64) -> Value {
 #[tokio::test]
 async fn a_summary_is_taken_in_at_once_its_end_is_told_and_its_line_is_named_after_it() {
   let scratch = Scratch::new().await;
-  let engine = engine(&scratch, None).await;
+  let engine = engine(&scratch).await;
   let (status, briefing) = call(
     &engine,
     "POST",
@@ -209,7 +228,7 @@ async fn a_summary_is_taken_in_at_once_its_end_is_told_and_its_line_is_named_aft
   let id = briefing["id"].as_i64().expect("an id");
   let over = ended(&engine, id).await;
 
-  assert_eq!(over["state"], "failed", "no voice node speaks it: {over}");
+  assert_eq!(over["state"], "failed", "no speech API speaks it: {over}");
 
   let (status, _) = call(&engine, "GET", &format!("/briefings/{id}/sound"), None).await;
 
@@ -239,7 +258,7 @@ async fn a_summary_is_taken_in_at_once_its_end_is_told_and_its_line_is_named_aft
 #[tokio::test]
 async fn a_speech_awaits_its_line_and_its_kind_narrows_the_page_and_the_stop() {
   let scratch = Scratch::new().await;
-  let engine = engine(&scratch, None).await;
+  let engine = engine(&scratch).await;
   let (status, speech) = call(
     &engine,
     "POST",
@@ -288,7 +307,7 @@ async fn a_speech_awaits_its_line_and_its_kind_narrows_the_page_and_the_stop() {
 #[tokio::test]
 async fn a_full_reading_names_its_line_keeps_it_and_the_page_narrows_to_it() {
   let scratch = Scratch::new().await;
-  let engine = engine(&scratch, None).await;
+  let engine = engine(&scratch).await;
   let asked = |message: Value| {
     json!({ "voiceName": "voice-a", "text": "The whole line, read out.", "spoken": SPOKEN, "language": "ko", "chatId": ROOM, "messageId": message,
       "kind": "full" })
@@ -357,176 +376,53 @@ async fn a_full_reading_names_its_line_keeps_it_and_the_page_narrows_to_it() {
 #[tokio::test]
 async fn a_retired_voice_is_listed_as_such_and_never_spoken() {
   let scratch = Scratch::new().await;
-  let engine = engine(&scratch, None).await;
-  let (_, retired) = call(&engine, "GET", "/voices/voice-c", None).await;
-  let (_, served) = call(&engine, "GET", "/voices/voice-b", None).await;
+  let served = served(&scratch).await;
+  let fish = served.context.settings.voices_folder().join("voice-d");
 
-  assert_eq!(
-    (retired["engine"].as_str(), retired["served"].as_bool()),
-    (Some("voxcpm2"), Some(false))
-  );
-  assert_eq!(
-    (served["engine"].as_str(), served["served"].as_bool()),
-    (Some("fish-s2-pro"), Some(true))
-  );
+  std::fs::create_dir_all(&fish).expect("the fish voice's folder is made");
+  std::fs::write(fish.join("voice.toml"), "engine = \"fish-s2-pro\"\n").expect("the voice is declared");
+  served
+    .context
+    .db
+    .execute_unprepared(&format!(
+      r#"INSERT INTO "voices" ("name", "checkpoint", "reference", "cfg", "steps", "set_at")
+         VALUES ('voice-d', '{}', '', 0, 0, 0)"#,
+      fish.display()
+    ))
+    .await
+    .expect("the fish voice is written");
 
-  for (path, body) in [
-    ("/syntheses", json!({ "voiceName": "voice-c", "text": "A line." })),
-    (
-      "/briefings",
-      json!({ "voiceName": "voice-c", "text": "A line.", "chatId": ROOM, "kind": "summary" }),
-    ),
-  ] {
-    let (status, refused) = call(&engine, "POST", path, Some(body)).await;
+  let engine = router(served);
+  let listed = async |name: &str| {
+    let (_, voice) = call(&engine, "GET", &format!("/voices/{name}"), None).await;
 
-    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{path}: {refused}");
-    assert_eq!(refused["code"], "retired-voice", "{path}: {refused}");
-  }
-}
+    (voice["engine"].clone(), voice["served"].clone())
+  };
 
-/// A stand-in master: a demand waits, its reads saying why, until the test lets it be granted on a node nothing
-/// reaches; every demand given back is kept. Its one demand is asked with the first synthesis's work key.
-#[derive(Default)]
-pub(crate) struct Line {
-  pub(crate) open: std::sync::atomic::AtomicBool,
-  pub(crate) given: std::sync::Mutex<Vec<i64>>,
-}
+  assert_eq!(listed("voice-b").await, (json!("openai-speech"), json!(true)));
 
-pub(crate) const IN_USE: &str = "Every card of voice is in use: song.";
+  for (name, its_engine) in [("voice-c", "voxcpm2"), ("voice-d", "fish-s2-pro")] {
+    assert_eq!(listed(name).await, (json!(its_engine), json!(false)));
 
-fn line_demand(line: &Line) -> Value {
-  if line.open.load(Ordering::SeqCst) {
-    json!({ "id": 9, "state": "granted", "taken": null, "reason": null, "workKey": "voice:synthesis:1",
-      "cards": [{ "nodeName": "node-a" }] })
-  } else {
-    json!({ "id": 9, "state": "waiting", "taken": null, "cards": [], "workKey": "voice:synthesis:1",
-      "reason": { "code": "in-use", "text": IN_USE } })
-  }
-}
+    for (path, body) in [
+      ("/syntheses", json!({ "voiceName": name, "text": "A line." })),
+      (
+        "/briefings",
+        json!({ "voiceName": name, "text": "A line.", "chatId": ROOM, "kind": "summary" }),
+      ),
+    ] {
+      let (status, refused) = call(&engine, "POST", path, Some(body)).await;
 
-pub(crate) async fn line_master(line: Arc<Line>) -> std::net::SocketAddr {
-  use axum::extract::{Path, State};
-  use axum::routing::{get, post};
-
-  let router = axum::Router::new()
-    .route(
-      "/demands",
-      post(|State(line): State<Arc<Line>>| async move {
-        (StatusCode::ACCEPTED, axum::Json(line_demand(&line)))
-      })
-      .get(|State(line): State<Arc<Line>>| async move {
-        axum::Json(json!({ "items": [line_demand(&line)], "more": false }))
-      }),
-    )
-    .route(
-      "/demands/{id}",
-      get(|State(line): State<Arc<Line>>| async move {
-        tokio::time::sleep(Duration::from_millis(20)).await;
-
-        axum::Json(line_demand(&line))
-      })
-      .delete(|State(line): State<Arc<Line>>, Path(id): Path<i64>| async move {
-        line.given.lock().unwrap().push(id);
-
-        StatusCode::NO_CONTENT
-      }),
-    )
-    .with_state(line);
-  let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("a port");
-  let at = listener.local_addr().expect("its address");
-
-  tokio::spawn(async move { axum::serve(listener, router).await });
-
-  at
-}
-
-#[tokio::test]
-async fn a_synthesis_waits_for_its_card_says_why_and_gives_it_back_as_it_ends() {
-  let scratch = Scratch::new().await;
-  let line = Arc::new(Line::default());
-  let engine = engine(&scratch, Some(line_master(Arc::clone(&line)).await)).await;
-  let (status, made) = call(
-    &engine,
-    "POST",
-    "/syntheses",
-    Some(json!({ "voiceName": "voice-b", "text": "A short line.", "spoken": SPOKEN, "language": "ko" })),
-  )
-  .await;
-
-  assert_eq!(status, StatusCode::CREATED, "{made}");
-
-  let id = made["id"].as_i64().expect("an id");
-  let mut read = Value::Null;
-
-  for _ in 0..400 {
-    (_, read) = call(&engine, "GET", &format!("/syntheses/{id}"), None).await;
-
-    if read["waitingOn"] == IN_USE {
-      break;
+      assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{path}: {refused}");
+      assert_eq!(refused["code"], "retired-voice", "{path}: {refused}");
     }
-
-    tokio::time::sleep(Duration::from_millis(25)).await;
   }
-
-  assert_eq!(read["state"], "waiting", "{read}");
-  assert_eq!(read["waitingOn"], IN_USE, "{read}");
-
-  line.open.store(true, Ordering::SeqCst);
-
-  for _ in 0..400 {
-    (_, read) = call(&engine, "GET", &format!("/syntheses/{id}"), None).await;
-
-    if read["state"] == "failed" {
-      break;
-    }
-
-    tokio::time::sleep(Duration::from_millis(25)).await;
-  }
-
-  assert_eq!(read["state"], "failed", "the node granted is out of reach: {read}");
-  assert_eq!(read["waitingOn"], Value::Null);
-  assert_eq!(*line.given.lock().unwrap(), [9], "the card is given back as the line ends");
-}
-
-#[tokio::test]
-async fn three_hundred_waiting_lines_share_one_runtime_and_one_read_of_the_master() {
-  let scratch = Scratch::new().await;
-  let line = Arc::new(Line::default());
-  let engine = engine(&scratch, Some(line_master(Arc::clone(&line)).await)).await;
-  let open_files = || std::fs::read_dir("/proc/self/fd").map_or(0, Iterator::count);
-  let before = open_files();
-
-  for _ in 0..300 {
-    let (status, made) = call(
-      &engine,
-      "POST",
-      "/syntheses",
-      Some(json!({ "voiceName": "voice-b", "text": "A short line.", "spoken": SPOKEN, "language": "ko" })),
-    )
-    .await;
-
-    assert_eq!(status, StatusCode::CREATED, "{made}");
-  }
-
-  // Every line asks its demand and waits on it; the reads of the master go on meanwhile.
-  tokio::time::sleep(Duration::from_secs(3)).await;
-
-  let (_, read) = call(&engine, "GET", "/syntheses/300", None).await;
-  let during = open_files();
-
-  eprintln!("open files: {before} before 300 waiting lines, {during} while they wait");
-  assert_eq!(read["waitingOn"], IN_USE, "the line waits on its card, told why: {read}");
-  assert!(
-    during < before + 200,
-    "300 waiting lines hold {} files beyond the {before} before them",
-    during - before
-  );
 }
 
 #[tokio::test]
 async fn a_key_takes_a_line_in_once_until_it_fails() {
   let scratch = Scratch::new().await;
-  let engine = engine(&scratch, None).await;
+  let engine = engine(&scratch).await;
   let line = |text: &str| json!({ "voiceName": "voice-b", "text": text, "spoken": SPOKEN, "language": "ko", "key": "research:7:ko" });
   let (status, first) = call(&engine, "POST", "/syntheses", Some(line("The first asking."))).await;
 
@@ -588,7 +484,7 @@ async fn a_key_takes_a_line_in_once_until_it_fails() {
 #[tokio::test]
 async fn a_line_is_taken_in_within_its_bounds_and_refused_past_them() {
   let scratch = Scratch::new().await;
-  let engine = engine(&scratch, None).await;
+  let engine = engine(&scratch).await;
   let words = |count: usize| "가".repeat(count);
   let synthesis = |text: String, spoken: String| json!({ "voiceName": "voice-b", "text": text, "spoken": spoken, "language": "ko" });
   let briefing = |text: String, spoken: String| json!({ "voiceName": "voice-a", "text": text, "spoken": spoken, "language": "ko", "chatId": ROOM, "kind": "summary" });
@@ -624,7 +520,7 @@ async fn a_line_is_taken_in_within_its_bounds_and_refused_past_them() {
 #[tokio::test]
 async fn a_key_takes_a_briefing_in_once_and_a_plain_synthesis_key_is_a_conflict() {
   let scratch = Scratch::new().await;
-  let engine = engine(&scratch, None).await;
+  let engine = engine(&scratch).await;
   let briefing = || {
     json!({ "voiceName": "voice-b", "text": "The backup finished.", "spoken": SPOKEN, "language": "ko", "chatId": ROOM,
             "kind": "summary", "key": "research:9:ko" })
@@ -669,33 +565,20 @@ async fn a_key_takes_a_briefing_in_once_and_a_plain_synthesis_key_is_a_conflict(
 }
 
 #[tokio::test]
-async fn a_stop_ends_a_rooms_waiting_briefings_gives_back_their_card_and_tells_it() {
+async fn a_stop_ends_a_rooms_waiting_briefings_and_tells_it() {
   let scratch = Scratch::new().await;
-  let line = Arc::new(Line::default());
-  let engine = engine(&scratch, Some(line_master(Arc::clone(&line)).await)).await;
+  let engine = engine(&scratch).await;
   let briefing = |room: i64, key: &str| {
-    json!({ "voiceName": "voice-b", "text": "The backup finished.", "spoken": SPOKEN, "language": "ko", "chatId": room,
+    json!({ "voiceName": "voice-b", "text": UNSET, "language": "ko", "chatId": room,
             "kind": "summary", "key": key })
   };
   let (_, here) = call(&engine, "POST", "/briefings", Some(briefing(ROOM, "stop:here"))).await;
   let (_, there) = call(&engine, "POST", "/briefings", Some(briefing(9, "stop:there"))).await;
   let (here_id, there_id) = (here["id"].as_i64().expect("an id"), there["id"].as_i64().expect("an id"));
 
-  assert_eq!(here["synthesisId"], 1, "the stand-in master's demand names the first synthesis");
+  let (_, read) = call(&engine, "GET", &format!("/syntheses/{}", here["synthesisId"]), None).await;
 
-  let mut read = Value::Null;
-
-  for _ in 0..400 {
-    (_, read) = call(&engine, "GET", "/syntheses/1", None).await;
-
-    if read["waitingOn"] == IN_USE {
-      break;
-    }
-
-    tokio::time::sleep(Duration::from_millis(25)).await;
-  }
-
-  assert_eq!(read["waitingOn"], IN_USE, "the line waits on its card: {read}");
+  assert_eq!((&read["state"], &read["wait"]["on"]), (&json!("waiting"), &json!("words")), "{read}");
 
   let (status, stopped) = call(&engine, "POST", "/briefings/stop", Some(json!({ "chatId": ROOM }))).await;
 
@@ -710,17 +593,7 @@ async fn a_stop_ends_a_rooms_waiting_briefings_gives_back_their_card_and_tells_i
 
   assert_eq!(other["state"], "waiting", "another room's briefing goes on: {other}");
 
-  for _ in 0..400 {
-    if !line.given.lock().unwrap().is_empty() {
-      break;
-    }
-
-    tokio::time::sleep(Duration::from_millis(25)).await;
-  }
-
-  assert_eq!(*line.given.lock().unwrap(), [9], "the stopped line's card is given back");
-
-  let (_, synthesis) = call(&engine, "GET", "/syntheses/1", None).await;
+  let (_, synthesis) = call(&engine, "GET", &format!("/syntheses/{}", here["synthesisId"]), None).await;
 
   assert_eq!((synthesis["state"].as_str(), &synthesis["waitingOn"]), (Some("stopped"), &Value::Null));
 
@@ -772,7 +645,7 @@ async fn a_stop_ends_a_rooms_waiting_briefings_gives_back_their_card_and_tells_i
 #[tokio::test]
 async fn a_stop_naming_a_kind_no_briefing_has_is_refused() {
   let scratch = Scratch::new().await;
-  let engine = engine(&scratch, None).await;
+  let engine = engine(&scratch).await;
   let (status, refused) = call(&engine, "POST", "/briefings/stop", Some(json!({ "kind": "song" }))).await;
 
   assert_eq!(
@@ -785,9 +658,9 @@ async fn a_stop_naming_a_kind_no_briefing_has_is_refused() {
 #[tokio::test]
 async fn a_stop_of_summaries_leaves_a_waiting_full_reading_going_and_tells_its_kind() {
   let scratch = Scratch::new().await;
-  let engine = engine(&scratch, Some(line_master(Arc::default()).await)).await;
+  let engine = engine(&scratch).await;
   let briefing = |kind: &str| {
-    json!({ "voiceName": "voice-b", "text": "The backup finished.", "spoken": SPOKEN, "language": "ko", "chatId": ROOM,
+    json!({ "voiceName": "voice-b", "text": UNSET, "language": "ko", "chatId": ROOM,
             "messageId": 7, "kind": kind, "key": format!("kind:{kind}") })
   };
   let (_, summary) = call(&engine, "POST", "/briefings", Some(briefing("summary"))).await;
@@ -801,25 +674,10 @@ async fn a_stop_of_summaries_leaves_a_waiting_full_reading_going_and_tells_its_k
 
   assert_eq!((status, ids), (StatusCode::OK, vec![&json!(summary_id)]), "{stopped}");
 
-  // The full reading goes on: it still asks for its card after the stop.
-  let synthesis = format!("/syntheses/{}", full["synthesisId"]);
-  let mut read = Value::Null;
+  // The full reading goes on: it still waits on its words after the stop.
+  let (_, read) = call(&engine, "GET", &format!("/syntheses/{}", full["synthesisId"]), None).await;
 
-  for _ in 0..400 {
-    (_, read) = call(&engine, "GET", &synthesis, None).await;
-
-    if read["waitingOn"] == IN_USE {
-      break;
-    }
-
-    tokio::time::sleep(Duration::from_millis(25)).await;
-  }
-
-  assert_eq!(
-    (read["state"].as_str(), &read["waitingOn"]),
-    (Some("waiting"), &json!(IN_USE)),
-    "{read}"
-  );
+  assert_eq!((&read["state"], &read["wait"]["on"]), (&json!("waiting"), &json!("words")), "{read}");
 
   let (_, kept) = call(&engine, "GET", &format!("/briefings/{full_id}"), None).await;
 
@@ -844,152 +702,26 @@ async fn a_stop_of_summaries_leaves_a_waiting_full_reading_going_and_tells_its_k
   );
 }
 
-/// A stand-in master holding a demand for each line that asks: the one asked with `granted` as its work key is
-/// granted a card on `node-a`, every other waits; each demand given back is kept.
-pub(crate) struct Cards {
-  pub(crate) granted: String,
-  pub(crate) asked: std::sync::Mutex<Vec<(i64, String)>>,
-  pub(crate) given: std::sync::Mutex<Vec<i64>>,
-}
-
-fn card_demand(cards: &Cards, id: i64, key: &str) -> Value {
-  if key == cards.granted {
-    json!({ "id": id, "state": "granted", "taken": null, "reason": null, "workKey": key,
-      "cards": [{ "nodeName": "node-a" }] })
-  } else {
-    json!({ "id": id, "state": "waiting", "taken": null, "cards": [], "workKey": key,
-      "reason": { "code": "in-use", "text": IN_USE } })
-  }
-}
-
-// The demands the master still holds, those given back left out.
-fn held_demands(cards: &Cards) -> Vec<Value> {
-  let given = cards.given.lock().unwrap().clone();
-
-  cards
-    .asked
-    .lock()
-    .unwrap()
-    .iter()
-    .filter(|(id, _)| !given.contains(id))
-    .map(|(id, key)| card_demand(cards, *id, key))
-    .collect()
-}
-
-pub(crate) async fn cards_master(cards: Arc<Cards>) -> std::net::SocketAddr {
-  use axum::extract::{Path, State};
-  use axum::routing::{get, post};
-
-  let router = axum::Router::new()
-    .route(
-      "/demands",
-      post(|State(cards): State<Arc<Cards>>, axum::Json(ask): axum::Json<Value>| async move {
-        let key = ask["workKey"].as_str().unwrap_or_default().to_owned();
-        let id = {
-          let mut asked = cards.asked.lock().unwrap();
-          let id = 100 + asked.len() as i64;
-
-          asked.push((id, key.clone()));
-          id
-        };
-
-        (StatusCode::ACCEPTED, axum::Json(card_demand(&cards, id, &key)))
-      })
-      .get(|State(cards): State<Arc<Cards>>| async move {
-        axum::Json(json!({ "items": held_demands(&cards), "more": false }))
-      }),
-    )
-    .route(
-      "/demands/{id}",
-      get(|State(cards): State<Arc<Cards>>, Path(id): Path<i64>| async move {
-        match held_demands(&cards).into_iter().find(|demand| demand["id"] == id) {
-          Some(demand) => (StatusCode::OK, axum::Json(demand)),
-          None => (StatusCode::NOT_FOUND, axum::Json(json!({ "code": "not-found", "error": "no demand" }))),
-        }
-      })
-      .delete(|State(cards): State<Arc<Cards>>, Path(id): Path<i64>| async move {
-        cards.given.lock().unwrap().push(id);
-
-        StatusCode::NO_CONTENT
-      }),
-    )
-    .with_state(cards);
-  let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("a port");
-  let at = listener.local_addr().expect("its address");
-
-  tokio::spawn(async move { axum::serve(listener, router).await });
-
-  at
-}
-
-/// A stand-in node service that is asked for a node's target and never answers, so a line granted its card stays
-/// `speaking` for as long as nothing ends it; whether it was asked is kept.
-async fn silent_nodes(asked: Arc<std::sync::atomic::AtomicBool>) -> std::net::SocketAddr {
-  use axum::extract::State;
-  use axum::routing::get;
-
-  let router = axum::Router::new()
-    .route(
-      "/nodes/{name}/target",
-      get(|State(asked): State<Arc<std::sync::atomic::AtomicBool>>| async move {
-        asked.store(true, Ordering::SeqCst);
-        std::future::pending::<StatusCode>().await
-      }),
-    )
-    .with_state(asked);
-  let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("a port");
-  let at = listener.local_addr().expect("its address");
-
-  tokio::spawn(async move { axum::serve(listener, router).await });
-
-  at
-}
-
 #[tokio::test]
 async fn switching_off_stops_a_speaking_summary_and_a_waiting_full_reading_and_neither_plays_afterwards() {
   let scratch = Scratch::new().await;
-  let cards = Arc::new(Cards {
-    granted: "voice:synthesis:1".to_owned(),
-    asked: Default::default(),
-    given: Default::default(),
-  });
-  let node_asked = Arc::new(std::sync::atomic::AtomicBool::new(false));
-  let master = cards_master(Arc::clone(&cards)).await;
-  let nodes = silent_nodes(Arc::clone(&node_asked)).await;
-  let served = served(&scratch, Some(master), Some(nodes)).await;
+  let served = served(&scratch).await;
   let engine = router(served.clone());
-  let briefing = |room: i64, kind: &str| {
-    json!({ "voiceName": "voice-b", "text": "The backup finished.", "spoken": SPOKEN, "language": "ko", "chatId": room,
+  let briefing = |room: i64, kind: &str, text: &str, spoken: Option<&str>| {
+    json!({ "voiceName": "voice-b", "text": text, "spoken": spoken, "language": "ko", "chatId": room,
             "messageId": 7, "kind": kind })
   };
-  let (_, speaking) = call(&engine, "POST", "/briefings", Some(briefing(ROOM, "summary"))).await;
-  let (_, waiting) = call(&engine, "POST", "/briefings", Some(briefing(9, "full"))).await;
+  let asked = briefing(ROOM, "summary", "The backup finished.", Some(SPOKEN));
+  let (_, speaking) = call(&engine, "POST", "/briefings", Some(asked)).await;
+  let (_, waiting) = call(&engine, "POST", "/briefings", Some(briefing(9, "full", UNSET, None))).await;
   let ids = [speaking["id"].clone(), waiting["id"].clone()];
 
-  assert_eq!(speaking["synthesisId"], 1, "the stand-in master grants the first synthesis its card");
+  // The first is asked of a speech API that never answers; the second waits on its words.
+  for (id, state, on) in [(&speaking, "speaking", "speech"), (&waiting, "waiting", "words")] {
+    let (_, read) = call(&engine, "GET", &format!("/syntheses/{}", id["synthesisId"]), None).await;
 
-  // The first is granted its card and speaks on a node that never answers; the second waits for its card.
-  let mut states = (Value::Null, Value::Null);
-
-  for _ in 0..400 {
-    states = (
-      call(&engine, "GET", "/syntheses/1", None).await.1,
-      call(&engine, "GET", "/syntheses/2", None).await.1,
-    );
-
-    if node_asked.load(Ordering::SeqCst)
-      && states.0["state"] == "speaking"
-      && states.1["waitingOn"] == IN_USE
-    {
-      break;
-    }
-
-    tokio::time::sleep(Duration::from_millis(25)).await;
+    assert_eq!((&read["state"], &read["wait"]["on"]), (&json!(state), &json!(on)), "{read}");
   }
-
-  assert_eq!(states.0["state"], "speaking", "{}", states.0);
-  assert!(node_asked.load(Ordering::SeqCst), "the speaking line reached its node");
-  assert_eq!((states.1["state"].as_str(), &states.1["waitingOn"]), (Some("waiting"), &json!(IN_USE)));
 
   // Switching the briefings off, naming no kind, stops every room's of every kind.
   let (status, stopped) = call(&engine, "POST", "/briefings/stop", Some(json!({}))).await;
@@ -1004,21 +736,7 @@ async fn switching_off_stops_a_speaking_summary_and_a_waiting_full_reading_and_n
     "{stopped}"
   );
 
-  // Both lines' speaking ends: each gives its card back, the speaking one while its node never answered.
-  for _ in 0..400 {
-    if cards.given.lock().unwrap().len() == 2 {
-      break;
-    }
-
-    tokio::time::sleep(Duration::from_millis(25)).await;
-  }
-
-  let mut given = cards.given.lock().unwrap().clone();
-
-  given.sort_unstable();
-  assert_eq!(given, [100, 101], "both cards are given back");
-
-  // Their speaking over, neither is done, neither serves a sound, and the only ends told are the stop's.
+  // Neither is done, neither serves a sound, and the only ends told are the stop's.
   for id in &ids {
     let (_, read) = call(&engine, "GET", &format!("/briefings/{id}"), None).await;
     let (status, _) = call(&engine, "GET", &format!("/briefings/{id}/sound"), None).await;
@@ -1080,7 +798,7 @@ async fn a_briefing_whose_voice_is_gone_as_it_is_taken_up_ends_failed_and_is_tol
   use bmo_voice::wire::BriefingKind;
 
   let scratch = Scratch::new().await;
-  let served = served(&scratch, None, None).await;
+  let served = served(&scratch).await;
   let context = Arc::clone(&served.context);
   let db = &context.db;
   let Taken::New(synthesis_id) = store::syntheses::insert(db, &left_line("voice-gone", "Gone.", "ko"))
@@ -1134,7 +852,7 @@ async fn a_briefing_whose_voice_is_gone_as_it_is_taken_up_ends_failed_and_is_tol
 #[tokio::test]
 async fn a_voice_whose_engine_file_does_not_read_is_refused_naming_it_and_no_engine_is_guessed() {
   let scratch = Scratch::new().await;
-  let served = served(&scratch, None, None).await;
+  let served = served(&scratch).await;
   let file = served.context.settings.voices_folder().join("voice-b/voice.toml");
 
   std::fs::write(&file, "engine = [").expect("the file is spoiled");
@@ -1160,7 +878,7 @@ async fn a_line_taken_up_with_no_language_or_an_unknown_one_fails_naming_it() {
   use bmo_voice::store::{self, syntheses::Taken};
 
   let scratch = Scratch::new().await;
-  let served = served(&scratch, None, None).await;
+  let served = served(&scratch).await;
   let context = Arc::clone(&served.context);
   let db = &context.db;
   let mut left = Vec::new();

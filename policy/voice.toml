@@ -6,7 +6,7 @@ emotions = ["neutral", "happy", "sad", "surprised", "angry", "sleepy", "laughing
 
 # The engines a served voice may belong to (docs/voice-plan.md, 「The synthesiser」): a voice whose folder's
 # `voice.toml` names another, or a folder with none, is kept and never spoken.
-engines = ["fish-s2-pro", "openai-speech"]
+engines = ["openai-speech"]
 
 # What every token the voice makes as a credential opens with, the voice nodes' token and a studio session's, so a
 # secret-shape sweep finds it by its prefix alone; random hex follows it.
@@ -14,8 +14,7 @@ token_prefix = "sk-bmo-"
 
 # The spans of the five clocks that end a synthesis nothing else would end (docs/boundary-api.md, 「The clocks」).
 [clocks]
-# A synthesis taken in through POST /syntheses or POST /v1/audio/speech that its caller has not read for this long
-# fails: its caller has gone.
+# A synthesis taken in through POST /syntheses that its caller has not read for this long fails: its caller has gone.
 caller_gone_seconds = 120
 # Each call a line makes to reach its node, the node service's target and each command on the node's shell, answers
 # within this, or the line fails: its node did not answer.

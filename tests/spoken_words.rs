@@ -100,7 +100,7 @@ fn policy_pacing() -> Pacing {
   Clocks::default().spoken
 }
 
-/// The engine's routes on the scratch store with one served voice, its master out of reach so no line it takes in is
+/// The engine's routes on the scratch store with one served voice, its speech API out of reach so no line it takes in is
 /// ever spoken, its agency the one `agency` names, or none, and its derivations paced [`QUICK`].
 async fn engine(scratch: &Scratch, agency: Option<std::net::SocketAddr>) -> axum::Router {
   router(served(scratch, agency, QUICK).await)
@@ -143,7 +143,11 @@ address = "http://[::1]:9"
   let folder = scratch.root.join("elsewhere").join("voice-a");
 
   std::fs::create_dir_all(&folder).expect("the voice folder is made");
-  std::fs::write(folder.join("voice.toml"), "engine = \"fish-s2-pro\"\n").expect("the voice is declared");
+  std::fs::write(
+    folder.join("voice.toml"),
+    "engine = \"openai-speech\"\n\n[speech]\naddress = \"http://[::1]:9\"\nmodel = \"model-a\"\nvoice = \"tester\"\n",
+  )
+  .expect("the voice is declared");
   db.execute_unprepared(&format!(
     r#"INSERT INTO "voices" ("name", "checkpoint", "reference", "cfg", "steps", "set_at")
        VALUES ('voice-a', '{}', '', 0, 0, 0)"#,
@@ -1527,8 +1531,8 @@ async fn a_line_the_conversion_sets_is_spoken_from_it_without_a_model_being_aske
   );
   assert_eq!(made["text"], line, "the written line stands as given, nothing of it lost");
   assert_eq!(
-    made["wait"]["on"], "demand",
-    "the words stage is over, so the line waits for its card: {made}"
+    made["wait"]["on"], "speech",
+    "the words stage is over, so the line is asked of its speech API: {made}"
   );
 
   let id = made["id"].as_i64().expect("an id");

@@ -11,10 +11,10 @@ the voice nodes. What a caller does with the sound is the caller's.
   voice is carried by the adapter alone. A voice of a speech API is spoken by that API's own model (「Which road
   speaks a line」).
 - **Where a line's voice cannot speak it, nothing is said.** There is no other synthesiser to fall back on.
-- **VoxCPM2 is retired.** Its voices stay under the voices folder as data, known as its by holding no `voice.toml`
-  (「The voices」), and none of them is served: a synthesis or a briefing naming one is refused 422 `retired-voice`
-  (`docs/boundary-api.md`, 「Errors」). The engine a voice must name to be spoken is one of the policy's `engines`
-  (`policy/voice.toml`): `fish-s2-pro` or `openai-speech`.
+- **Fish S2-Pro and VoxCPM2 are retired.** Their voices stay under the voices folder as data, a VoxCPM2 one known
+  by holding no `voice.toml` (「The voices」), and none of them is served: a synthesis or a briefing naming one is
+  refused 422 `retired-voice` (`docs/boundary-api.md`, 「Errors」). The engine a voice must name to be spoken is one of
+  the policy's `engines` (`policy/voice.toml`): `openai-speech`.
 - **What it costs:** the server's process peaks at about 11,100 MiB while it speaks a line, and up to 11,800 MiB for a
   piece of about a thousand frames, about 10.3 GiB of it resident once the model is loaded, so a voice node lends a 12 GB card whole for as long as the model is up; a smaller card
   does not take it. On an RTX 4070 it makes about 25 frames a second, a little faster than real time: about 1.1
@@ -48,18 +48,11 @@ the voice nodes. What a caller does with the sound is the caller's.
   keeps the OGG/Opus sound answered as it stands. The synthesis asks no card and reaches no node; the style, the
   seed and the emotion are not sent. An API that refuses, answers no OGG/Opus sound or does not answer within the speech
   answer's clock fails the synthesis, naming its address, and a stopped line's call is closed.
-- **The engine is a speech API itself** (`docs/boundary-api.md`, 「The speech API」): its `fish-s2-pro` model speaks
-  on the road below, and every other model is forwarded to the speech server on the voice node of a card the master
-  grants the line. That server resolves a voice in its own list alone, never in the engine's table, so no call comes
-  back round.
-- **A `fish-s2-pro` voice is spoken on a voice node,** and where is the arbiter's master's to say (「Which node
-  speaks a line」):
-  - `voice` placed on a voice node: spoken on the voice server of the node the master grants the synthesis a card
-    of `voice` on, and encoded on the operations machine by the `voice/encoder` entry;
-  - `voice` placed on no node: the synthesis fails. The engine keeps no fallback onto the operations machine's
-    card.
-- **A voice the table does not hold, a node out of reach and a voice server that does not answer** leave the
-  synthesis `failed`; nothing is spoken and the failure is the member's state.
+- **The engine is a speech API itself** (`docs/boundary-api.md`, 「The speech API」): every model is forwarded to the
+  speech server on the voice node of a card the master grants the line. That server resolves a voice in its own list
+  alone, never in the engine's table, so no call comes back round.
+- **A voice the table does not hold and a speech API that does not answer** leave the synthesis `failed`; nothing is
+  spoken and the failure is the member's state.
 - **A session kept off the engine's port, the chat agent among them,** reads which nodes are listed and whether
   their speech servers answer through the hosted tool `voice/servers` (`docs/boundary-api.md`, 「The hosted tool」).
 - **`synth/voice-fish.py`** is the trained voice's mouth, both on a card of the machine it runs on and as the voice
@@ -609,8 +602,8 @@ the voice nodes. What a caller does with the sound is the caller's.
 
 - **It is a speech API in the shape of OpenAI's,** `synth/voice-speech.py`, whose one model is `supertonic-rvc`:
   Supertonic 3 reads the line in one of its built-in voices and Applio's RVC v2 converter gives it an installed
-  voice's timbre. The engine forwards to it every model but its own (`docs/boundary-api.md`, 「The speech API」), and
-  any client of that shape may call it.
+  voice's timbre. The engine's speech API forwards every model to it (`docs/boundary-api.md`, 「The speech API」), and any
+  client of that shape may call it.
 - **It listens on the address `[speech_server]` names,** on each voice node's loopback, over plain HTTP, and is
   reached only through that node's shell: the engine and the scripts ask it from the node. Every call
   carries its token as the bearer: the one in `voice/speech.token` under the data root, made the first time the

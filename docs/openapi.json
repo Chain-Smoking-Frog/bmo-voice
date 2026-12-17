@@ -994,10 +994,10 @@
         "tags": [
           "speech"
         ],
-        "summary": "The speech API's models: the engine's own, then its speech server's.",
+        "summary": "The speech API's models: its speech server's.",
         "responses": {
           "200": {
-            "description": "The speech API's models: the engine's own, then its speech server's.",
+            "description": "The speech API's models: its speech server's.",
             "content": {
               "application/json": {
                 "schema": {
@@ -2137,7 +2137,7 @@
         "properties": {
           "model": {
             "type": "string",
-            "description": "`fish-s2-pro`, which the engine speaks itself, or a model of its speech server."
+            "description": "A model of the speech server."
           },
           "voice": {
             "type": "string",

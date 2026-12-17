@@ -517,7 +517,7 @@ pub fn openapi() -> Value {
     operation(
       "listModels",
       "speech",
-      "The speech API's models: the engine's own, then its speech server's.",
+      "The speech API's models: its speech server's.",
       Asked::default(),
       200,
       json_answer::<ModelList>(&mut generator),

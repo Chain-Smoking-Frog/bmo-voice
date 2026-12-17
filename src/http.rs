@@ -17,7 +17,6 @@ use axum::{Json, Router};
 use futures_util::stream::{self, StreamExt};
 use serde::de::DeserializeOwned;
 use tokio::sync::broadcast;
-use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 use tower::ServiceExt;
 use tower_http::services::ServeFile;
@@ -401,17 +400,16 @@ async fn create_synthesis(
   }
 
   match take_in(&served, voice, words, asked.emotion, key).await? {
-    Took::New(synthesis, _) => {
+    Took::New(synthesis) => {
       Ok((StatusCode::CREATED, Json(waited(&served.context, *synthesis))).into_response())
     }
     Took::Held(held) => Ok((StatusCode::OK, Json(read_by_caller(&served.context, &held))).into_response()),
   }
 }
 
-// What taking a plain synthesis in came to: a new one with the task that speaks it, or the one another call took in
-// under its key.
+// What taking a plain synthesis in came to: a new one, or the one another call took in under its key.
 enum Took {
-  New(Box<Synthesis>, JoinHandle<()>),
+  New(Box<Synthesis>),
   Held(Box<store::syntheses::Row>),
 }
 
@@ -472,9 +470,9 @@ async fn take_in(
     keep_record(&served.context, id, &record(conversion, words.from)).await;
   }
 
-  let speaking = speak_apart(Arc::clone(&served.context), served.events.clone(), id, None, voice, words);
+  speak_apart(Arc::clone(&served.context), served.events.clone(), id, None, voice, words);
 
-  Ok(Took::New(Box::new(synthesis), speaking))
+  Ok(Took::New(Box::new(synthesis)))
 }
 
 // The longest key a caller may name a line by.
@@ -743,7 +741,7 @@ fn speak_apart(
   briefing: Option<i64>,
   voice: voices::VoiceRow,
   words: Words,
-) -> JoinHandle<()> {
+) {
   let stop = context.stops.watch(synthesis);
 
   // Named before the speaking first tells it, so no read finds a synthesis that has not ended waiting on nothing.
@@ -756,10 +754,14 @@ fn speak_apart(
   );
 
   match briefing {
-    Some(briefing) => tokio::spawn(brief(context, events, briefing, synthesis, voice, words, stop)),
-    None => tokio::spawn(async move {
-      speak(context, events, synthesis, voice, words, stop, Caller::Held).await;
-    }),
+    Some(briefing) => {
+      tokio::spawn(brief(context, events, briefing, synthesis, voice, words, stop));
+    }
+    None => {
+      tokio::spawn(async move {
+        speak(context, events, synthesis, voice, words, stop, Caller::Held).await;
+      });
+    }
   }
 }
 

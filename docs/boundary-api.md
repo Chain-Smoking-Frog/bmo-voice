@@ -184,17 +184,16 @@ Five clocks end a synthesis that nothing else would end. Their spans are the pol
 
 | Clock | Span | What it bounds | `failure` |
 |---|---|---|---|
-| the caller's | `caller_gone_seconds`, 120 | a synthesis taken in through `POST /syntheses` or `POST /v1/audio/speech` that its caller has not read for the span | its caller has gone, not having read it for the span |
+| the caller's | `caller_gone_seconds`, 120 | a synthesis taken in through `POST /syntheses` that its caller has not read for the span | its caller has gone, not having read it for the span |
 | the node's answer | `node_answer_seconds`, 60 | each call the line makes to reach its node: the node service's target for it, and each command on the node's shell | the node, and that it did not answer within the span |
 | the node's progress | `node_still_seconds`, 600 | a line on its node that stands still: its stage on the voice server unchanged and no line of that server moving | the node, the stage the line stood at, and the span |
 | the speech answer's | `speech_answer_seconds`, 600 | the whole of one call of a speech API, its sound read to the end | the API's address, and that it did not answer within the span |
 | the spoken words' tries | `spoken_first_wait_seconds`, 5, doubled up to `spoken_longest_wait_seconds`, 300, over `spoken_tries`, 10, with `spoken_same_cause_tries`, 3 | a line whose spoken words are derived: how long its try may stand in the pool's line for a slot and the wait after each try that failed — one span, serving both — how many tries fail before the line does, and how many tries in a row the same cause is asked again before the line is given up on (「How the engine derives the spoken words」) | that its spoken words did not stand after so many tries, and why the last one failed; where the road refused one cause on try after try, that the rest of its tries were not asked |
 
 - **A caller reads its synthesis** by `GET /syntheses/{synthesisId}`, by its sound, or by a `POST` naming its key;
-  each read starts the caller's clock again, and a `POST /v1/audio/speech` waiting for its sound keeps reading it.
-  A synthesis taken in starts it, and so does one taken up as the
-  service starts. A briefing's synthesis has no caller's clock: its caller is the room, and its end is the
-  stop's (「Briefings」).
+  each read starts the caller's clock again. A synthesis taken in starts it, and so does one taken up as the
+  service starts. A briefing's synthesis has no caller's clock: its caller is the room, and its end is the stop's
+  (「Briefings」).
 - **Nothing else bounds a synthesis.** A wait for the card ends only by its grant, a refusal of the master's, its
   caller's clock or its briefing's stop; a line on its node that keeps moving is spoken however long it is.
 - **A synthesis a clock ends** gives back its card, ends the call on its node, and is told as `synthesis.ended`,
@@ -544,11 +543,10 @@ API's own, and its failures are this engine's (`code` and `error`).
 | `POST /v1/audio/speech` | `model`, `voice`, `input`, `response_format?` | 200, the line's whole sound, `audio/ogg` (OGG/Opus), once it is spoken |
 | `GET /v1/models` | | `{"object": "list", "data": [...]}`, each model its `id`, `object` and `owned_by` |
 
-- **The model picks the road.** `fish-s2-pro` is the engine's own; every other model is forwarded to the speech
-  server `[speech_server]` names, with the same `model`, `voice` and `input`, and its sound is answered as it came.
-  Where no speech server is named, another model is answered 400 `unknown-model`. The speech server's 400 is
-  answered 400 `bad-request` and its 404 is answered 404 `not-found`; any other failure of it is 500 `failed`, the
-  sentence naming the node and the address.
+- **Every model is forwarded** to the speech server `[speech_server]` names, with the same `model`, `voice` and
+  `input`, and its sound is answered as it came. Where no speech server is named, a model is answered 400
+  `unknown-model`. The speech server's 400 is answered 400 `bad-request` and its 404 is answered 404 `not-found`;
+  any other failure of it is 500 `failed`, the sentence naming the node and the address.
 - **A forwarded line holds a card of `voice`** (「The voice servers and the card」): the engine asks the master a
   demand with the work key `voice:speech:<random>` and a reference naming the voice, waits for its grant, and speaks
   the line on the speech server of the granted node. The demand is given back once the line ends, and as the caller
@@ -558,17 +556,12 @@ API's own, and its failures are this engine's (`code` and `error`).
   own copy of the token, `~/.config/bmo-voice/speech.token`, and the answer is carried back in slices. Each command
   answers within the node's answer clock, the call as a whole within the speech answer's clock, and a call let go of
   is ended on the node. A node out of reach is 500 `failed`, naming it.
-- **A `fish-s2-pro` line is a synthesis** (「Syntheses」) in the voice `voice` names, one of the voices of that
-  engine; any other voice is answered 404 `not-found`. `input` is its written and its spoken words at once, said as
-  given: nothing converts or reviews it. Its language is the one its words are in, else the voice's. The request is
-  its caller's read of it, so a caller that goes ends it on the caller's clock (「The clocks」); a synthesis that
-  fails is answered 500 `failed` with its `failure`.
 - **`input`** holds something to say in at most 10,000 characters, else 400 `bad-request`.
 - **`response_format`** is `opus`, which an absent one means; any other is 400 `unsupported-format`. A field the
   table does not name is 400 `bad-request`.
-- **The models** are `fish-s2-pro`, then those the speech server names on its own `GET /v1/models`, asked with no
-  card on the first node of the voice node list whose shell answers. Where a speech server is named and no node
-  answers, or that node's server does not, the list fails with 500 `failed`.
+- **The models** are those the speech server names on its own `GET /v1/models`, asked with no card on the first
+  node of the voice node list whose shell answers. Where no speech server is named, the list is empty; where one is
+  named and no node answers, or that node's server does not, the list fails with 500 `failed`.
 
 ## Transcriptions
 
@@ -692,7 +685,7 @@ its `GET /v1/voices` through its node's shell with no card.
 | Call | Route | Used for |
 |---|---|---|
 | a line's sound | `POST <address>/v1/audio/speech` with `model`, `voice`, `input` and `response_format` `opus` | the whole sound of a line in an `openai-speech` voice, OGG/Opus, `input` being its spoken words, and of a speech the speech server is forwarded (「The speech API」) |
-| the models | `GET <address>/v1/models` | the speech server's models, listed after the engine's own |
+| the models | `GET <address>/v1/models` | the speech server's models, listed as the speech API's |
 | the voices | `GET <address>/v1/voices` | the voices installed on a node's speech server, for `GET /voice-servers` |
 
 The address, the model, the voice and the key's file are the voice's own (`docs/voice-plan.md`, 「The voices」), so
@@ -914,7 +907,7 @@ declares the nouns `listen`, `brief` and `brief-attach` when asked `nouns`, so t
 ## The policy
 
 `policy/voice.toml` holds the engine's own policy values, read once at start: `emotions`, the emotions a voice may be
-asked to speak with; `engines`, the engines a served voice may belong to (`fish-s2-pro` and `openai-speech`);
+asked to speak with; `engines`, the engines a served voice may belong to (`openai-speech`);
 `token_prefix`, what every token the voice makes as a credential opens with (`sk-bmo-`, 「Tokens」); and `clocks`, the
 spans of the five clocks that end a synthesis (「Syntheses」, 「The clocks」): `caller_gone_seconds`,
 `node_answer_seconds`, `node_still_seconds`, `speech_answer_seconds`, and the spoken words' `spoken_first_wait_seconds`, `spoken_longest_wait_seconds`,

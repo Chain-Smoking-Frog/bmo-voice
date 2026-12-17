@@ -209,7 +209,7 @@ impl WaitOn {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct NewSpeech {
-  /// `fish-s2-pro`, which the engine speaks itself, or a model of its speech server.
+  /// A model of the speech server.
   pub model: String,
   /// The voice's name as the model knows it.
   pub voice: String,
