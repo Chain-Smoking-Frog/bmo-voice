@@ -100,7 +100,7 @@ struct Admission {
   outcome: Option<String>,
 }
 
-/// The body that sends a send into a session (docs/api.md, 「Sessions」): its prompt, the session it starts from,
+/// The body that asks for a send into a session (docs/api.md, 「Sessions」): its prompt, the session it starts from,
 /// and what it names of the agent it goes to.
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
