@@ -5,7 +5,7 @@ speaking: it moves no face and plays nowhere by itself. Your own voice in a room
 
     bmo use voice/generate --json '{"voiceName": "<voice>", "text": "<the words>"}'
 
-- `voiceName` (required): a served voice. `voice/servers` lists the voices each node has loaded.
+- `voiceName` (required): a served voice; a name that is none is refused with the served voices named.
 - `text` (required): the words as written, up to 10,000 characters. Write names, numbers and dates as you would
   write them for the eye: the engine works out the words the voice says out of them by its own rules, and only
   what no rule reaches goes on to its review. This entry has no argument for the words to be said: a line is

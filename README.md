@@ -23,7 +23,7 @@ The voice engine, as one service of its own:
   stream for its listeners to play; its caller decides when one is spoken and what it says;
 - **the harness plugin:** the `bmo-voice mcp` MCP server and the `bmo-voice` skill;
 - **the hosted tool:** `voice/servers` on the tool host, for a session kept off the engine's port, answering
-  which voice nodes are listed and whether their servers answer.
+  which voice nodes are listed and whether their speech servers answer.
 
 Every other unit is reached through standard APIs alone (`docs/boundary-api.md`), and of other repositories
 only the base libraries `bmo-chain`, `bmo-chat`, `bmo-chat-client`, `bmo-ui` and `bmo-text` may be depended on.

@@ -1,15 +1,15 @@
 # voice/servers
 
-Lists the voice nodes and the voices each one has loaded. It takes no arguments.
+Lists the voice nodes and the voices each one has installed. It takes no arguments.
 
     bmo use voice/servers --json '{}'
 
 The answer is plain text, one line per voice node in the node list's order:
 
-    <node>: <state>; voices loaded: <voice>, <voice>
+    <node>: <state>; voices: <voice>, <voice>
 
-`state` is `running` where the node's voice server answers and `absent` where it does not; `none` means no voice is
-loaded. The last line says where a line is spoken now: on a listed node's voice server, or nowhere when no node is
+`state` is `running` where the node's speech server answers and `absent` where it does not; `none` means no voice is
+installed there or the server did not answer. The last line says where a line is spoken now: on a listed node's voice server, or nowhere when no node is
 listed (every synthesis then fails).
 
 An answer with `isError: true` is a refusal and its text says why.

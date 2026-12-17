@@ -88,7 +88,7 @@ stands, and no other.
   training scripts, from the testbed's deploy tree (`docs/deploy.md`).
 - **Each voice node** runs a voice server, `synth/voice-fish.py` on the engine environment, as the user unit
   `bmo-voice-server.service` the node scripts write there (`docs/voice-plan.md`, 「The voice nodes」).
-- **The speech server's node,** where the settings name one, runs `synth/voice-speech.py` on its Applio
+- **The speech server's node** runs `synth/voice-speech.py` on its Applio
   environment, as the user unit `bmo-voice-speech.service` (`docs/voice-plan.md`, 「The speech server」).
 - **A training node** runs a training stage as a transient user unit the training scripts start there
   (`docs/voice-plan.md`, 「Where the voice is trained」).

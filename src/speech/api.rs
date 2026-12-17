@@ -1,11 +1,12 @@
 //! A line spoken by a speech API in the shape of OpenAI's `POST /v1/audio/speech` (`docs/voice-plan.md`, 「Which
 //! road speaks a line」): the API, the model and the voice of it a voice folder's `voice.toml` names, the call that
-//! answers a line's sound and the call that lists an API's models.
+//! answers a line's sound and the calls that list the models and the voices of a speech server on a node.
 
 use std::path::Path;
 
 use reqwest::{Method, StatusCode};
 use serde::Deserialize;
+use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
 use crate::context::Clocks;
@@ -115,17 +116,36 @@ struct Listed {
   data: Vec<Model>,
 }
 
-/// The models the speech API at `address` names, as its `GET /v1/models` lists them, reached as [`speak`] reaches it.
-pub async fn models(
+#[derive(Deserialize)]
+struct Installed {
+  voices: Vec<String>,
+}
+
+/// The models the speech server at `address` on a node names, as its `GET /v1/models` lists them.
+pub async fn models(clocks: &Clocks, address: &str, node: &NodeShell) -> Result<Vec<Model>, Unspoken> {
+  list::<Listed>(clocks, address, node, "/v1/models", "models")
+    .await
+    .map(|listed| listed.data)
+}
+
+/// The voices installed on the speech server at `address` on a node, as its `GET /v1/voices` lists them.
+pub async fn voices(clocks: &Clocks, address: &str, node: &NodeShell) -> Result<Vec<String>, Unspoken> {
+  list::<Installed>(clocks, address, node, "/v1/voices", "voices")
+    .await
+    .map(|installed| installed.voices)
+}
+
+async fn list<T: DeserializeOwned>(
   clocks: &Clocks,
   address: &str,
-  node: Option<&NodeShell>,
-  key: Option<&str>,
-) -> Result<Vec<Model>, Unspoken> {
-  let (status, body) = answered(clocks, address, node, key, Method::GET, "/v1/models", None).await?;
+  node: &NodeShell,
+  path: &str,
+  what: &str,
+) -> Result<T, Unspoken> {
+  let (status, body) = answered(clocks, address, Some(node), None, Method::GET, path, None).await?;
 
-  serde_json::from_slice::<Listed>(&body).map(|listed| listed.data).map_err(|why| {
-    unanswered(format!("the speech API at {address} answered {status} with no list of models: {why}"))
+  serde_json::from_slice(&body).map_err(|why| {
+    unanswered(format!("the speech API at {address} answered {status} with no list of {what}: {why}"))
   })
 }
 

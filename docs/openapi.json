@@ -899,10 +899,10 @@
         "tags": [
           "voice-servers"
         ],
-        "summary": "The voice servers on the nodes and the voices each has loaded.",
+        "summary": "The speech servers on the voice nodes and the voices each has installed.",
         "responses": {
           "200": {
-            "description": "The voice servers on the nodes and the voices each has loaded.",
+            "description": "The speech servers on the voice nodes and the voices each has installed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -2121,7 +2121,7 @@
             "items": {
               "type": "string"
             },
-            "description": "The voices whose checkpoints the server holds loaded, in name order."
+            "description": "The voices installed on the server, in name order."
           }
         },
         "required": [
@@ -2129,7 +2129,7 @@
           "state",
           "voiceNames"
         ],
-        "description": "One voice server on one node."
+        "description": "The speech server on one voice node."
       },
       "NewSpeech": {
         "type": "object",

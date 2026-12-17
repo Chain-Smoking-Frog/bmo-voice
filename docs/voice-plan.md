@@ -48,12 +48,13 @@ the voice nodes. What a caller does with the sound is the caller's.
   folder's `voice.toml` names picks the road, never the voice's name.
 - **An `openai-speech` voice is spoken by a speech API:** the engine asks `POST /v1/audio/speech` of the API its
   `[speech]` table names, for its model and voice, with the line's spoken words and `response_format` `opus`, and
-  keeps the OGG/Opus sound answered as it stands. No card is asked for and no node is reached; the style, the seed
-  and the emotion are not sent. An API that refuses, answers no OGG/Opus sound or does not answer within the speech
+  keeps the OGG/Opus sound answered as it stands. The synthesis asks no card and reaches no node; the style, the
+  seed and the emotion are not sent. An API that refuses, answers no OGG/Opus sound or does not answer within the speech
   answer's clock fails the synthesis, naming its address, and a stopped line's call is closed.
 - **The engine is a speech API itself** (`docs/boundary-api.md`, 「The speech API」): its `fish-s2-pro` model speaks
-  on the road below, and every other model is forwarded to the speech server the settings name. That server resolves
-  a voice in its own list alone, never in the engine's table, so no call comes back round.
+  on the road below, and every other model is forwarded to the speech server on the voice node of a card the master
+  grants the line. That server resolves a voice in its own list alone, never in the engine's table, so no call comes
+  back round.
 - **A `fish-s2-pro` voice is spoken on a voice node,** and where is the arbiter's master's to say (「Which node
   speaks a line」):
   - `voice` placed on a voice node: spoken on the voice server of the node the master grants the synthesis a card
@@ -63,7 +64,7 @@ the voice nodes. What a caller does with the sound is the caller's.
 - **A voice the table does not hold, a node out of reach and a voice server that does not answer** leave the
   synthesis `failed`; nothing is spoken and the failure is the member's state.
 - **A session kept off the engine's port, the chat agent among them,** reads which nodes are listed and whether
-  their servers answer through the hosted tool `voice/servers` (`docs/boundary-api.md`, 「The hosted tool」).
+  their speech servers answer through the hosted tool `voice/servers` (`docs/boundary-api.md`, 「The hosted tool」).
 - **`synth/voice-fish.py`** is the trained voice's mouth, both on a card of the machine it runs on and as the voice
   server.
 - **`synth/voice-encode.py`** is the encoder: it loads no model, takes a wav a mouth spoke and writes it as
@@ -665,8 +666,8 @@ the voice nodes. What a caller does with the sound is the caller's.
   Supertonic 3 reads the line in one of its built-in voices and Applio's RVC v2 converter gives it an installed
   voice's timbre. The engine forwards to it every model but its own (`docs/boundary-api.md`, 「The speech API」), and
   any client of that shape may call it.
-- **It listens on the address `[speech_server]` names,** on the loopback of the node that table names, over plain
-  HTTP, and is reached only through that node's shell: the engine and the scripts ask it from the node. Every call
+- **It listens on the address `[speech_server]` names,** on each voice node's loopback, over plain HTTP, and is
+  reached only through that node's shell: the engine and the scripts ask it from the node. Every call
   carries its token as the bearer: the one in `voice/speech.token` under the data root, made the first time the
   scripts want it, of which `push` leaves the node its own copy, `~/.config/bmo-voice/speech.token`.
 
@@ -691,8 +692,8 @@ the voice nodes. What a caller does with the sound is the caller's.
 - **Each line is spoken by a process of its own, one at a time,** which tries the card lock (「How it holds the
   card」) once, without waiting: where it gets it, the converter runs on the card until the line ends; otherwise, and
   again from the start where the card runs out of memory, it runs on the processor. Supertonic runs on the
-  processor. It asks the card arbiter for no turn and never makes a resting model give way, and between lines
-  nothing of it is on the card. The line's words are never logged.
+  processor. It asks the card arbiter for no turn and never makes a resting model give way, the engine holding a
+  card of `voice` from the master for each line it forwards, and between lines nothing of it is on the card. The line's words are never logged.
 - **Its environment** is `bmo-voice/applio/`, Applio checked out at the commit `synth/speech.toml` pins with its
   virtual environment inside, which also holds the Supertonic package that file pins; Supertonic's model stands in
   `bmo-voice/supertonic/`.

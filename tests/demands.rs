@@ -36,7 +36,7 @@ const ASKED_PAST: i64 = 100;
 /// How the stand-in master answers: what a demand asked is answered first, and what each read answers after, the
 /// last standing for every read past them.
 #[derive(Clone)]
-enum Answer {
+pub(crate) enum Answer {
   Granted,
   Waiting,
   Gone,
@@ -44,10 +44,10 @@ enum Answer {
 
 /// The stand-in master: every demand it holds, by id and work key, and how its routes misbehave where a test asks.
 #[derive(Default)]
-struct Stand {
-  asked: Mutex<Vec<Value>>,
+pub(crate) struct Stand {
+  pub(crate) asked: Mutex<Vec<Value>>,
   reads: Mutex<VecDeque<Answer>>,
-  given: Mutex<Vec<i64>>,
+  pub(crate) given: Mutex<Vec<i64>>,
   first: Mutex<Option<Answer>>,
   next_id: Mutex<i64>,
   live: Mutex<Vec<(i64, Option<String>)>>,
@@ -57,6 +57,8 @@ struct Stand {
   unanswered: Mutex<u32>,
   // Each read of every demand is refused.
   refuses: bool,
+  // Each ask is refused, as a service placed on no node is.
+  turns_down: bool,
 }
 
 impl Stand {
@@ -100,6 +102,14 @@ async fn ask(State(stand): State<Arc<Stand>>, Json(body): Json<Value>) -> Respon
   let key = body["workKey"].as_str().map(str::to_owned);
 
   stand.asked.lock().unwrap().push(body);
+
+  if stand.turns_down {
+    return (
+      StatusCode::UNPROCESSABLE_ENTITY,
+      Json(json!({ "code": "no-place", "error": "voice is placed on no node" })),
+    )
+      .into_response();
+  }
 
   let id = {
     let mut next = stand.next_id.lock().unwrap();
@@ -222,8 +232,18 @@ async fn serve(stand: Stand, first: Answer, reads: Vec<Answer>) -> (Arc<Stand>, 
   (stand, at)
 }
 
-async fn master(first: Answer, reads: Vec<Answer>) -> (Arc<Stand>, SocketAddr) {
+pub(crate) async fn master(first: Answer, reads: Vec<Answer>) -> (Arc<Stand>, SocketAddr) {
   serve(Stand::default(), first, reads).await
+}
+
+/// The stand-in master refusing every ask.
+pub(crate) async fn turning_down() -> SocketAddr {
+  let stand = Stand {
+    turns_down: true,
+    ..Stand::default()
+  };
+
+  serve(stand, Answer::Granted, vec![]).await.1
 }
 
 /// A data root of this test's own, with settings naming the stand-in master and a node service nothing answers.
@@ -505,6 +525,7 @@ async fn the_demands_a_process_left_are_given_back_at_the_next_start_from_the_le
     live: Mutex::new(vec![
       left(41, "voice:synthesis:5"),
       left(43, "voice:synthesis:9"),
+      left(46, "voice:speech:0011223344556677"),
       left(44, "research:run:1"),
       (45, None),
     ]),
@@ -519,15 +540,15 @@ async fn the_demands_a_process_left_are_given_back_at_the_next_start_from_the_le
   std::fs::write(folder.join("41"), "").expect("a demand is left");
   std::fs::write(folder.join("42"), "").expect("a demand is left");
 
-  let given = card::give_back_left(&units.arbiter, &folder, node::WORK).await;
+  let given = card::give_back_left(&units.arbiter, &folder, &[node::WORK, node::SPEECH_WORK]).await;
   let mut back = stand.given.lock().unwrap().clone();
 
   back.sort_unstable();
 
-  assert_eq!(given, 3);
+  assert_eq!(given, 4);
   assert_eq!(
     back,
-    [41, 42, 43],
+    [41, 42, 43, 46],
     "the ledger's and the master's demands of the voice's work, and no other"
   );
   assert!(ledger(&settings).is_empty());

@@ -473,7 +473,7 @@ pub fn openapi() -> Value {
     operation(
       "listVoiceServers",
       "voice-servers",
-      "The voice servers on the nodes and the voices each has loaded.",
+      "The speech servers on the voice nodes and the voices each has installed.",
       Asked {
         parameters: page_params("The last node's name; the page starts past it."),
         body: None,

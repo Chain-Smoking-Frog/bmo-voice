@@ -25,7 +25,7 @@ asked only about the words no rule can say. A line the rules settle whole is spo
   Optional: `emotion`, `language` (`ko` or `en`) and an absolute `path`. It waits for the sound and answers the
   file it wrote. Send that file into the room with `bmo/file` and no caption, your words about it in your answer.
   It is generated media: your face does not move for it.
-- **The voice nodes and the voices each has loaded:** `bmo use voice/servers --json '{}'`.
+- **The voice nodes and the voices each has installed:** `bmo use voice/servers --json '{}'`.
 - **The sound of a line you took in under your own `key`**, written to a file:
 
       bmo use worker/voice_sound --json '{"synthesisId": <id>, "key": "<your key>", "path": "/absolute/path/line.ogg"}'

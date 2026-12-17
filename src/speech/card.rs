@@ -255,9 +255,9 @@ pub async fn give_back_work(arbiter: &Arbiter, ledger: &Path, work_key: &str) {
 }
 
 /// Every demand an earlier process left given back once: each the ledger holds, and each the master holds whose work
-/// key starts with `work`, since none of this process's lines holds one yet. It runs before any line asks. One the
+/// key starts with one of `works`, since none of this process's lines holds one yet. It runs before any line asks. One the
 /// master refuses to give back stays in the ledger for the next start. Answers how many were given back.
-pub async fn give_back_left(arbiter: &Arbiter, ledger: &Path, work: &str) -> usize {
+pub async fn give_back_left(arbiter: &Arbiter, ledger: &Path, works: &[&str]) -> usize {
   let mut left: BTreeSet<i64> = std::fs::read_dir(ledger)
     .map(|entries| {
       entries
@@ -271,7 +271,12 @@ pub async fn give_back_left(arbiter: &Arbiter, ledger: &Path, work: &str) -> usi
     Ok(demands) => left.extend(
       demands
         .into_iter()
-        .filter(|demand| demand.work_key.as_deref().is_some_and(|key| key.starts_with(work)))
+        .filter(|demand| {
+          demand
+            .work_key
+            .as_deref()
+            .is_some_and(|key| works.iter().any(|work| key.starts_with(work)))
+        })
         .map(|demand| demand.id),
     ),
     Err(why) => {

@@ -62,7 +62,7 @@ pub async fn listed(client: &VoiceClient) -> Result<Vec<VoiceServer>, ClientFail
   }
 }
 
-/// The list said as text: one line a voice server, its node's name, its state and the voices it holds loaded,
+/// The list said as text: one line a voice server, its node's name, its state and the voices installed on it,
 /// then where a line is spoken now.
 pub fn servers_text(servers: &[VoiceServer]) -> String {
   let mut lines: Vec<String> = servers
@@ -74,7 +74,7 @@ pub fn servers_text(servers: &[VoiceServer]) -> String {
         server.voice_names.join(", ")
       };
 
-      format!("{}: {}; voices loaded: {voices}", server.node_name, server.state)
+      format!("{}: {}; voices: {voices}", server.node_name, server.state)
     })
     .collect();
 

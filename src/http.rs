@@ -1718,6 +1718,15 @@ fn sentences_of(script: &str) -> Vec<String> {
   sentences
 }
 
+// The voices installed on a node's speech server; none where the node or its server does not answer, or the settings
+// name no speech server.
+async fn installed_on(context: &Context, name: String) -> Option<Vec<String>> {
+  let server = context.settings.speech_server.as_ref()?;
+  let shell = node::node_shell(&context.units, name, &context.clocks).await.ok()?;
+
+  api::voices(&context.clocks, &server.address, &shell).await.ok()
+}
+
 /// `GET /voice-servers`.
 async fn list_voice_servers(
   State(served): State<Served>,
@@ -1726,7 +1735,6 @@ async fn list_voice_servers(
   let query = query_of(read)?;
   let limit = page_size(query.limit)?;
   let names = voices::node_names(&served.context.db).await?;
-  let rows = voices::rows(&served.context.db).await?;
   // The page's nodes are chosen before any is reached, so no borrow of the query is held across a call.
   let chosen: Vec<String> = names
     .into_iter()
@@ -1736,21 +1744,12 @@ async fn list_voice_servers(
   let mut items = Vec::new();
 
   for name in chosen {
-    let (state, loaded) =
-      match node::node_shell(&served.context.units, name.clone(), &served.context.clocks).await {
-        Ok(shell) => match node::health(&shell).await {
-          Ok(health) => ("running", health.loaded),
-          Err(_) => ("absent", None),
-        },
-        Err(_) => ("absent", None),
-      };
-    let voice_names = match loaded {
-      Some(loaded) => rows
-        .iter()
-        .filter(|row| row.checkpoint.rsplit('/').next().is_some_and(|last| last == loaded))
-        .map(|row| row.name.clone())
-        .collect(),
-      None => Vec::new(),
+    let (state, voice_names) = match installed_on(&served.context, name.clone()).await {
+      Some(mut installed) => {
+        installed.sort();
+        ("running", installed)
+      }
+      None => ("absent", Vec::new()),
     };
 
     items.push(VoiceServer {

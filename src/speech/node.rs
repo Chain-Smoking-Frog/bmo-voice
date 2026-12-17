@@ -42,6 +42,9 @@ pub const SERVICE: &str = "voice";
 /// The start of every synthesis's work key, `voice:synthesis:<synthesisId>`: the key its demand is asked with.
 pub const WORK: &str = "voice:synthesis:";
 
+/// The start of the work key every line forwarded by the speech API asks its demand with.
+pub const SPEECH_WORK: &str = "voice:speech:";
+
 /// The work key a synthesis's demand for its card is asked with.
 pub fn work_key(synthesis: i64) -> String {
   format!("{WORK}{synthesis}")
@@ -204,6 +207,17 @@ pub struct NodeShell {
 }
 
 impl NodeShell {
+  /// Whether the node's shell runs a command now.
+  pub async fn answers(&self) -> Result<(), NodeError> {
+    let ran = self.run("true", None).await.map_err(unreachable)?;
+
+    if ran.code != Some(0) {
+      return Err(unreachable(tail(ran.stderr.trim(), 300)));
+    }
+
+    Ok(())
+  }
+
   // A failure to reach the node at all, or a command it did not answer within the clock, as the call's error; a
   // command that ran and failed is a run.
   async fn run(&self, command: &str, input: Option<&[u8]>) -> Result<ShellRun, String> {
@@ -848,50 +862,6 @@ pub fn spoken_of(answer: &str) -> Result<Spoken, NodeError> {
   })?;
 
   spoken_from(&asked)
-}
-
-/// What a node's server says of itself: the checkpoint it holds loaded, whether it is speaking this moment,
-/// whether its card has room for the model, and whether other work holds the card's lock this moment.
-#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub struct Health {
-  pub loaded: Option<String>,
-  pub busy: bool,
-  pub room: Option<bool>,
-  pub card_taken: Option<bool>,
-}
-
-/// The node's server asked what it holds, its answer waited for. A node that cannot be asked, or a server that is
-/// not listening, is out of reach.
-pub async fn health(shell: &NodeShell) -> Result<Health, NodeError> {
-  let ran = shell
-    .run(&format!(r#"{} --ask --port {PORT} --token-file "$HOME/{TOKEN}""#, on_node()), None)
-    .await
-    .map_err(unreachable)?;
-  let said = String::from_utf8_lossy(&ran.stdout).into_owned();
-  let last = said.trim().lines().last().unwrap_or_default();
-
-  #[derive(Deserialize)]
-  struct Answer {
-    status: Option<i64>,
-    error: Option<String>,
-    health: Option<Health>,
-  }
-
-  let answer: Answer = serde_json::from_str(last).map_err(|_| {
-    let stderr = ran.stderr.trim();
-
-    unreachable(tail(if stderr.is_empty() { "the server's asker said nothing" } else { stderr }, 300))
-  })?;
-
-  match answer {
-    Answer {
-      status: Some(200),
-      health: Some(health),
-      ..
-    } => Ok(health),
-    Answer { status, error, .. } => Err(NodeError::new(Failure::Unreachable, status, error)),
-  }
 }
 
 /// One call of the speech server on its node, made there by curl under the node's own copy of the token: the answer's

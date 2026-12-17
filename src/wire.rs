@@ -330,7 +330,7 @@ pub struct ScriptReading {
   pub sentences: Vec<String>,
 }
 
-/// One voice server on one node.
+/// The speech server on one voice node.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct VoiceServer {
@@ -338,7 +338,7 @@ pub struct VoiceServer {
   pub node_name: String,
   /// `running` where the server answers, `absent` where the node does not.
   pub state: String,
-  /// The voices whose checkpoints the server holds loaded, in name order.
+  /// The voices installed on the server, in name order.
   pub voice_names: Vec<String>,
 }
 

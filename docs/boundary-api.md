@@ -156,7 +156,8 @@ flowchart TD
 
 - **`wait` says what a synthesis that has not ended waits on,** and is null on one that ended:
   - `on`: `words` while its spoken words are derived, `demand` while its card is not granted, `node` once the
-    line is on the node of the card granted, `speech` once the line is asked of its speech API, which asks no card;
+    line is on the node of the card granted, `speech` once the line is asked of its speech API, the synthesis asking
+    no card for it;
   - `node`: the node of the card granted, null before;
   - `demandId`: the master's demand the line holds its card by, null before the grant;
   - `since`: when the synthesis began to wait on what it waits on now.
@@ -544,16 +545,19 @@ API's own, and its failures are this engine's (`code` and `error`).
 | `GET /v1/models` | | `{"object": "list", "data": [...]}`, each model its `id`, `object` and `owned_by` |
 
 - **The model picks the road.** `fish-s2-pro` is the engine's own; every other model is forwarded to the speech
-  server `[speech_server]` names, with its token and the same `model`, `voice` and `input`, and its sound is
-  answered as it came. Where no speech server is named, another model is answered 400 `unknown-model`. The speech
-  server's 400 is answered 400 `bad-request` and its 404 is answered 404 `not-found`; any other failure of it is 500
-  `failed`, the sentence naming its address.
-- **A speech server on a node** (`[speech_server]` with `node`) listens on that node's loopback, `address` being
-  the address as the node sees it, and every forwarded call goes through the node's own shell: `curl` there sends the
-  body under the node's own copy of the token, `~/.config/bmo-voice/speech.token`, and the answer is carried back in
-  slices. Each command answers within the node's answer clock, the call as a whole within the speech answer's clock,
-  and a call let go of is ended on the node. A node out of reach is 500 `failed`, naming it. With no `node` the
-  engine calls `address` itself, under its own token.
+  server `[speech_server]` names, with the same `model`, `voice` and `input`, and its sound is answered as it came.
+  Where no speech server is named, another model is answered 400 `unknown-model`. The speech server's 400 is
+  answered 400 `bad-request` and its 404 is answered 404 `not-found`; any other failure of it is 500 `failed`, the
+  sentence naming the node and the address.
+- **A forwarded line holds a card of `voice`** (「The voice servers and the card」): the engine asks the master a
+  demand with the work key `voice:speech:<random>` and a reference naming the voice, waits for its grant, and speaks
+  the line on the speech server of the granted node. The demand is given back once the line ends, and as the caller
+  goes, while the card is waited for too. A refusal of the master's is 500 `failed`.
+- **The speech server stands on every voice node** and listens on the node's loopback, `address` being the address
+  as the node sees it, so every call goes through the node's own shell: `curl` there sends the body under the node's
+  own copy of the token, `~/.config/bmo-voice/speech.token`, and the answer is carried back in slices. Each command
+  answers within the node's answer clock, the call as a whole within the speech answer's clock, and a call let go of
+  is ended on the node. A node out of reach is 500 `failed`, naming it.
 - **A `fish-s2-pro` line is a synthesis** (「Syntheses」) in the voice `voice` names, one of the voices of that
   engine; any other voice is answered 404 `not-found`. `input` is its written and its spoken words at once, said as
   given: nothing converts or reviews it. Its language is the one its words are in, else the voice's. The request is
@@ -562,8 +566,9 @@ API's own, and its failures are this engine's (`code` and `error`).
 - **`input`** holds something to say in at most 10,000 characters, else 400 `bad-request`.
 - **`response_format`** is `opus`, which an absent one means; any other is 400 `unsupported-format`. A field the
   table does not name is 400 `bad-request`.
-- **The models** are `fish-s2-pro`, then those the speech server names on its own `GET /v1/models`; a server that
-  is named and does not answer fails the list with 500 `failed`.
+- **The models** are `fish-s2-pro`, then those the speech server names on its own `GET /v1/models`, asked with no
+  card on the first node of the voice node list whose shell answers. Where a speech server is named and no node
+  answers, or that node's server does not, the list fails with 500 `failed`.
 
 ## Transcriptions
 
@@ -596,12 +601,13 @@ It asks no model, takes no card turn and keeps nothing. A language other than `k
 
 ## Voice servers
 
-`GET /voice-servers` answers a page of the voice servers on the voice nodes, in the node list's order.
+`GET /voice-servers` answers a page of the speech servers on the voice nodes, in the node list's order, each asked
+its `GET /v1/voices` through its node's shell with no card.
 
-- **A voice server:** `nodeName` (its key), `state` and `voiceNames`. `state` is `running` where the node's
-  server answers, `absent` where the node cannot be reached or its server does not answer.
-- **`voiceNames`** are the voices whose checkpoint the server holds loaded, in name order; empty where it
-  holds none or does not answer.
+- **A voice server:** `nodeName` (its key), `state` and `voiceNames`. `state` is `running` where the node's speech
+  server answers, `absent` where the node cannot be reached, its server does not answer or the settings name none.
+- **`voiceNames`** are the voices installed on the server, in name order; empty where it holds none or does not
+  answer.
 - **The cursor is the last server's `nodeName`.**
 
 ## Codes
@@ -640,7 +646,7 @@ It asks no model, takes no card turn and keeps nothing. A language other than `k
   one card of the service `voice`, naming no node, with the work key `voice:synthesis:<synthesisId>` and a
   reference naming the synthesis and its voice. The line is spoken on the node of the card granted, reached as
   the node service's answer for that node says, and the demand is given back once the line ends, spoken or
-  failed.
+  failed. A forwarded line of the speech API asks its card the same way (「The speech API」).
 - **One read of the master serves every waiting line.** No waiting line holds a request of its own open: while any
   line waits, the engine reads every demand the master holds once a second, and each waiting line takes its
   demand's state from that read. However many lines wait, the master is read through one request at a time.
@@ -663,8 +669,8 @@ It asks no model, takes no card turn and keeps nothing. A language other than `k
   the master answers its give-back, `204` or `404`, or answers `404` for it by its id; a give-back the master
   refuses leaves it there.
 - **The master is the truth at start.** Before any line of the new process asks, every demand the ledger holds
-  is given back, and so is every demand the master holds whose work key is `voice:synthesis:<synthesisId>`, since
-  no line of the new process holds one yet: what a process left behind, in the ledger or not.
+  is given back, and so is every demand the master holds whose work key is `voice:synthesis:<synthesisId>` or
+  `voice:speech:<random>`, since no line of the new process holds one yet: what a process left behind, in the ledger or not.
 - **A node's answer to a line names the sound's `seconds`;** one that names none fails the synthesis. The node's other
   measurements, the voice's load time, the speaking time, the load's parts and the checkpoint, are carried as absent
   where its answer names none.
@@ -687,13 +693,14 @@ It asks no model, takes no card turn and keeps nothing. A language other than `k
 |---|---|---|
 | a line's sound | `POST <address>/v1/audio/speech` with `model`, `voice`, `input` and `response_format` `opus` | the whole sound of a line in an `openai-speech` voice, OGG/Opus, `input` being its spoken words, and of a speech the speech server is forwarded (「The speech API」) |
 | the models | `GET <address>/v1/models` | the speech server's models, listed after the engine's own |
+| the voices | `GET <address>/v1/voices` | the voices installed on a node's speech server, for `GET /voice-servers` |
 
 The address, the model, the voice and the key's file are the voice's own (`docs/voice-plan.md`, 「The voices」), so
 any API of this shape serves. The key, where one is named, goes as the bearer. A non-2xx answer fails the line with
-the address, the status and the start of the body; no card is asked for such a line.
+the address, the status and the start of the body; the synthesis asks no card for such a line.
 
-The speech server is the one `[speech_server]` names: called directly with the token in `voice/speech.token` under
-the data root, or, where the table names a `node`, through that node's shell (「The speech API」).
+The speech server is the one `[speech_server]` names, called on a voice node through that node's shell (「The speech
+API」).
 
 ### bmo-node
 
@@ -711,8 +718,8 @@ The arbiter's master (its `docs/api.md`, 「Demands」).
 
 | Call | Route | Used for |
 |---|---|---|
-| a demand | `POST /demands` with `serviceName` `voice`, `count` 1, `workKey` and `ref` | a card of `voice` for one synthesis: `201` granted, `202` waiting, `422` `no-place` where `voice` is placed on no node |
-| the demands read | `GET /demands` | every demand the master holds: read once a second while any line waits, each waiting line's demand as it stands; read for a line's work key where its ask was not answered; and read once as the service starts, for the demands of `voice:synthesis:` work keys an earlier process left |
+| a demand | `POST /demands` with `serviceName` `voice`, `count` 1, `workKey` and `ref` | a card of `voice` for one synthesis or forwarded speech line: `201` granted, `202` waiting, `422` `no-place` where `voice` is placed on no node |
+| the demands read | `GET /demands` | every demand the master holds: read once a second while any line waits, each waiting line's demand as it stands; read for a line's work key where its ask was not answered; and read once as the service starts, for the demands of `voice:synthesis:` and `voice:speech:` work keys an earlier process left |
 | a demand read | `GET /demands/{demandId}` | a line's demand as it stands where a read of every demand did not hold it, or once other work held its card from under the line; `404` alone is the master holding it no more |
 | the demand given back | `DELETE /demands/{demandId}` | `204`, or `404` where it is given back already |
 
@@ -806,8 +813,8 @@ with the organisation unit `BMO_OWNER_UNIT` holds, never both and never neither.
   file is sent into a room. The tool host keeps no clock on any call, which ends when the engine has answered. The executable speaks the tool host's call protocol 1 itself: one request on standard
   input, one tool result of text on standard output.
 - **What `voice/servers` answers:** every page of `GET /voice-servers`, called through the engine's own client, as
-  one line a voice server in the node list's order, with its node's name, its `state` and the voices it holds
-  loaded; then a line saying where a line is spoken now (`docs/voice-plan.md`, 「Which road speaks a line」): on the
+  one line a voice server in the node list's order, with its node's name, its `state` and the voices installed on
+  it; then a line saying where a line is spoken now (`docs/voice-plan.md`, 「Which road speaks a line」): on the
   voice server of the listed node the arbiter's master grants a card of `voice`, where any is listed, and, where
   none is, nowhere, since a synthesis fails and nothing speaks on the operations machine's card.
 - **What `voice/generate` answers:** a sound of the words, made as any synthesis is (「Syntheses」) and tied to no
@@ -933,7 +940,7 @@ tool」).
 | `[units.web]` | `address` and `token_file?` of the account service the script studio signs in against |
 | `[units.agency]` | optional, `address` and `token_file?` of agency, whose co-worker pool reviews what the mechanical conversion left; a line with a word left for the review waits, its `waitingOn` saying so, while none is named, and a line the conversion settles needs no agency at all |
 | `[units.gate]` | optional, `address` and `token_file?` of the gate, whose translator puts a delivery instruction into English (「bmo-gate」); one in another script goes as written while none is named |
-| `[speech_server]` | optional, the speech server the speech API forwards every model but its own to: `address`, its base address, and `node?`, the node it stands on, on whose loopback `address` then stands (「The speech API」); with no node, the engine reads its token from `voice/speech.token` under the data root |
+| `[speech_server]` | optional, the speech server on every voice node, which the speech API forwards every model but its own to: `address`, its base address on each node's loopback (「The speech API」) |
 | `[units.artifact]` | optional, `address` and `token_file?` of the archive a narration is attached to; `brief-attach` is refused while none is named |
 | `[narration]` | optional, `voice`, the voice `brief-attach` speaks in where its caller names none |
 | `[spoken]` | optional, how the spoken words are derived: `role`, the agency role the slot is asked for (`transliterator`), `line`, the runner line its session goes out on (`search`), and `provider?` and `model?`, the road the slot is asked on, named together or not at all, the role's order picking where they are not |
