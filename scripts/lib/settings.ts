@@ -17,14 +17,15 @@ export interface Settings {
   data_root: string;
   synth?: string;
   units: { node: Unit };
-  // The speech server the engine forwards to, and the node it stands on.
-  speech_server?: { address: string; node?: string };
+  // The speech server on every voice node, by the address each node sees its own at.
+  speech_server?: { address: string };
 }
 
 // Where the voices stand (`weights/checkpoints.toml`): under the data root here, and under the account's home on a
 // voice node.
 interface Checkpoints {
   voices: string;
+  speech_voices: string;
   node_place: string;
   node_speech_voices: string;
 }
@@ -66,6 +67,11 @@ export function voicesFolder(): string {
   return join(settings().data_root, checkpoints.voices);
 }
 
+// The speech server's voices, a folder per voice, which every voice node's copy is pushed from.
+export function speechVoicesFolder(): string {
+  return join(settings().data_root, checkpoints.speech_voices);
+}
+
 // The locks the voice takes: the synthesis on this machine's card, and one per voice node.
 export function locksFolder(): string {
   return join(voiceFolder(), "locks");
@@ -79,11 +85,6 @@ export function studioFolder(): string {
   return named === undefined || named === "" ? join(voiceFolder(), "studio") : named;
 }
 
-// The token the voice servers on the voice nodes check.
-export function nodeTokenPath(): string {
-  return join(voiceFolder(), "voice.token");
-}
-
 // The token the speech server checks, which the engine calls it with.
 export function speechTokenPath(): string {
   return join(voiceFolder(), "speech.token");
@@ -92,7 +93,7 @@ export function speechTokenPath(): string {
 // The server's folder under the account's home on a voice node.
 export const nodePlace: string = checkpoints.node_place;
 
-// The speech server's installed voices under that folder, which no push carries or clears.
+// The speech server's installed voices under that folder.
 export const nodeSpeechVoices: string = checkpoints.node_speech_voices;
 
 // The folder of the voice's Python side: the one the settings name, else `synth/` beside the scripts.

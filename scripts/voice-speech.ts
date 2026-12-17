@@ -1,28 +1,33 @@
-// The speech server on its node: built, brought up to date, asked how it is, and given voices by name
-// (docs/voice-plan.md, 「The speech server」).
+// The speech server on every voice node: built, brought up to date, asked how it is, given voices by name and placed
+// by the card arbiter (docs/voice-plan.md, 「The speech server」).
 //
+//   bun scripts/voice-speech.ts nodes   the voice node list
+//   bun scripts/voice-speech.ts adapter install|uninstall|start|stop|health --node <name> --placed <name,...> | placed
+//       the voice's adapter, which the card arbiter runs for every placement of the voice
 //   bun scripts/voice-speech.ts setup  [--node <name>]   the node's Applio environment and the models
-//   bun scripts/voice-speech.ts push   [--node <name>]   the server, the token and the unit; restarts it
-//   bun scripts/voice-speech.ts sync   [--node <name>]   push, only where the stamp the last one left differs
+//   bun scripts/voice-speech.ts push   [--node <name>]   the server, the voices, the token and the unit; restarts it
+//   bun scripts/voice-speech.ts sync   [--node <name>]   setup where the node has no environment, then push where the
+//                                                        stamp the last one left differs
 //   bun scripts/voice-speech.ts health [--node <name>]   the server's models and voices
 //   bun scripts/voice-speech.ts voices [--node <name>]   the installed voices
 //   bun scripts/voice-speech.ts install <name> --from <folder> [--node <name>]
-//       the folder's `voice.toml`, `model.pth` and `model.index` put on the node as the voice `<name>`
+//       the folder's `voice.toml`, `model.pth` and `model.index` kept as the voice `<name>` and pushed
 //
-// The server is the one the settings' `[speech_server]` names: it listens on that address on its node, and is asked
-// only through that node's shell; the node is the one the table names where `--node` names none. With no such table,
-// or no node named, `sync` does nothing. No push carries a voice: a voice stands on the node from its install on.
+// Every verb but nodes and adapter acts on every node of the voice node list, side by side, unless `--node` names
+// one. The server listens on the address `[speech_server]` names, on each node's own loopback, and is asked only
+// through that node's shell; with no such table `sync` does nothing.
 
-import { existsSync, readFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync } from "node:fs";
 import { basename, join } from "node:path";
 
-import { awaitBuild, carryFile, digestOf, mustRun, nodeHome, shellWord, startBuild, untilAnswers } from "./lib/node-shell";
-import { nodeSpeechVoices, releaseRoot, settings, speechTokenPath } from "./lib/settings";
-import { keptNodeToken, speechVoiceLaying, VOICE_PLACE, VOICE_SERVICE, voiceNodeShell, voicePushStamp } from "./lib/voice-node";
+import { awaitBuild, mustRun, nodeHome, shellWord, startBuild, untilAnswers } from "./lib/node-shell";
+import { nodeSpeechVoices, releaseRoot, settings, speechTokenPath, speechVoicesFolder } from "./lib/settings";
+import { nowSeconds, store } from "./lib/store";
+import { anyNodeShell, keptNodeToken, VOICE_PLACE, VOICE_SERVICE, voiceNodeNames, voiceNodeShell, voicePushStamp, voicesLaying, voicesManifest, voicesPack } from "./lib/voice-node";
 
 import type { NodeShell } from "./lib/node-shell";
 
-const usage = "usage: bun scripts/voice-speech.ts setup|push|sync|health|voices [--node <name>] | install <name> --from <folder> [--node <name>]";
+const usage = "usage: bun scripts/voice-speech.ts nodes | adapter <verb> --node <name> --placed <name,...> | setup|push|sync|health|voices [--node <name>] | install <name> --from <folder> [--node <name>]";
 const args = process.argv.slice(2);
 const verb = args[0] ?? "";
 const argValue = (name: string): string | null => {
@@ -33,6 +38,8 @@ const argValue = (name: string): string | null => {
 
 const serverFile = join(releaseRoot, "synth/voice-speech.py");
 const unit = "bmo-voice-speech.service";
+// The retired Fish S2-Pro server's unit, which a push stops wherever a node still carries it.
+const retiredUnit = "bmo-voice-server.service";
 // The model a voice's `voice.toml` names for this server, and the files a voice is made of.
 const engine = "supertonic-rvc";
 const voiceFiles = ["voice.toml", "model.pth", "model.index"];
@@ -42,7 +49,9 @@ const supertonicPlace = `${VOICE_PLACE}/supertonic`;
 const voicesPlace = `${VOICE_PLACE}/${nodeSpeechVoices}`;
 const tokenPlace = `.config/${VOICE_PLACE}/speech.token`;
 const stampPlace = `${VOICE_PLACE}/speech-pushed`;
-// The machine's own certificate store, which the downloads are made to trust (`scripts/voice-node.ts`).
+const setupBuild = "speech-setup";
+// The machine's own certificate store. A node may stand behind a proxy that signs what it passes with a certificate
+// only that store trusts, so the downloads are made to trust it rather than the bundles uv and Python carry.
 const systemCerts = "/etc/ssl/certs/ca-certificates.crt";
 // How long one question of the running server waits for its answer before it counts as unanswered.
 const askMs = 10_000;
@@ -66,16 +75,34 @@ interface Node {
 
 const say = (node: Node, what: string): void => console.log(`voice-speech: ${node.name}: ${what}`);
 
-const nodeName = (): string | null => argValue("--node") ?? settings().speech_server?.node ?? null;
+// The verb done on every node side by side, or on the one `--node` names. A node that could not be reached or refused
+// is said and the others finish; the verb then fails, naming the ones that did.
+async function everyNode(work: (node: Node) => Promise<void>): Promise<void> {
+  const named = argValue("--node");
+  const names = named === null ? await voiceNodeNames() : [named];
 
-async function theNode(): Promise<Node> {
-  const name = nodeName();
+  if (names.length === 0) {
+    console.log("voice-speech: the voice node list is empty, so no node is worked on");
 
-  if (name === null) {
-    fail("name the node with --node, or as `node` in the settings' [speech_server]");
+    return;
   }
 
-  return { name, shell: await voiceNodeShell(name) };
+  const failed: string[] = [];
+
+  await Promise.all(
+    names.map(async (name) => {
+      try {
+        await work({ name, shell: await voiceNodeShell(name) });
+      } catch (error) {
+        failed.push(name);
+        console.error(`voice-speech: ${name}: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    }),
+  );
+
+  if (failed.length > 0) {
+    fail(`${failed.sort().join(", ")} did not finish`);
+  }
 }
 
 // The server's address as the settings give it, which it listens on and is asked at on its node.
@@ -83,13 +110,13 @@ function address(): URL {
   const server = settings().speech_server;
 
   if (server === undefined) {
-    fail("the settings name no [speech_server]");
+    throw new Error("the settings name no [speech_server]");
   }
 
   const url = new URL(server.address);
 
   if (url.protocol !== "http:") {
-    fail("[speech_server].address must be an http address: the speech server speaks plain HTTP");
+    throw new Error("[speech_server].address must be an http address: the speech server speaks plain HTTP");
   }
 
   return url;
@@ -99,7 +126,7 @@ function token(): string {
   const kept = keptNodeToken(speechTokenPath());
 
   if (typeof kept === "string") {
-    fail(kept);
+    throw new Error(kept);
   }
 
   if (kept.made) {
@@ -119,6 +146,8 @@ async function askOnNode<T>(node: Node, path: string): Promise<T> {
 }
 
 const installedVoices = async (node: Node): Promise<string[]> => (await askOnNode<{ voices: string[] }>(node, "/v1/voices")).voices;
+
+const servedModels = async (node: Node): Promise<string[]> => (await askOnNode<{ data: { id: string }[] }>(node, "/v1/models")).data.map((model) => model.id);
 
 function unitText(): string {
   const url = address();
@@ -151,8 +180,7 @@ function unitText(): string {
   ].join("\n");
 }
 
-async function setup(): Promise<void> {
-  const node = await theNode();
+async function setup(node: Node): Promise<void> {
   const { applio, supertonic } = environment;
   const steps = [
     // uv into the account where it is missing, nothing written to the account's shell profile.
@@ -171,45 +199,68 @@ async function setup(): Promise<void> {
     ].join(" && ")})`,
   ].join(" && ");
 
-  await startBuild(node.shell, VOICE_PLACE, "speech-setup", steps);
-  say(node, `building on the node; its output is ~/${VOICE_PLACE}/speech-setup.log there`);
-  await awaitBuild(node.shell, VOICE_PLACE, "speech-setup");
+  await startBuild(node.shell, VOICE_PLACE, setupBuild, steps);
+  say(node, `building on the node; its output is ~/${VOICE_PLACE}/${setupBuild}.log there`);
+  await awaitBuild(node.shell, VOICE_PLACE, setupBuild);
   say(node, `the environment of Applio@${applio.commit.slice(0, 8)} and supertonic ${supertonic.version} is on the node`);
 }
 
+// Whether the node's environment stands built: a setup that ended early leaves the interpreter and no exit of 0.
+async function built(node: Node): Promise<boolean> {
+  const said = await mustRun(node.shell, `test -x ~/${applioPlace}/.venv/bin/python && [ "$(cat ~/${VOICE_PLACE}/${setupBuild}.code 2>/dev/null)" = 0 ] && echo built || true`);
+
+  return said.trim() === "built";
+}
+
+// What a push would bring a node now, as the stamp it leaves there.
 function stampNow(): string {
-  return voicePushStamp({ server: readFileSync(serverFile), unit: unitText(), token: token(), voices: [] });
+  return voicePushStamp({ server: readFileSync(serverFile), unit: unitText(), token: token(), voices: voicesManifest(speechVoicesFolder()) });
+}
+
+// The data root's speech voices, packed once for every node a verb pushes to.
+let packed: Uint8Array | null = null;
+
+function voicesPacked(): Uint8Array {
+  if (packed === null) {
+    mkdirSync(speechVoicesFolder(), { recursive: true });
+    packed = voicesPack(speechVoicesFolder());
+  }
+
+  return packed;
 }
 
 async function push(node: Node): Promise<void> {
   const secret = token();
+  // Taken before the pack, so a file written while it is packed makes the stamp older than the node rather than
+  // newer, and the next sync brings it.
   const stamp = stampNow();
+  const voices = voicesPacked();
   const text = unitText();
   const home = await nodeHome(node.shell);
 
   await mustRun(node.shell, `test -x ~/${applioPlace}/.venv/bin/python || { echo "the speech server's environment is not on this node; run setup" >&2; exit 1; }`);
-  await mustRun(node.shell, `mkdir -p ~/${voicesPlace} ~/.config/${VOICE_PLACE} ~/.config/systemd/user`);
+  await mustRun(node.shell, `mkdir -p ~/${VOICE_PLACE} ~/.config/${VOICE_PLACE} ~/.config/systemd/user`);
   await node.shell.put(`${home}/${VOICE_PLACE}/voice-speech.py`, readFileSync(serverFile));
+  await node.shell.put(`${home}/${voicesPlace}.tar`, voices);
+  await mustRun(node.shell, voicesLaying(VOICE_PLACE, nodeSpeechVoices));
   await mustRun(node.shell, `umask 077 && cat > ~/${tokenPlace} && chmod 600 ~/${tokenPlace}`, `${secret}\n`);
   await mustRun(node.shell, `cat > ~/.config/systemd/user/${unit}`, text);
   await mustRun(node.shell, `systemctl --user daemon-reload && systemctl --user enable --quiet ${unit} && systemctl --user restart ${unit}`);
   say(node, `pushed and restarted ${unit} under ${home}`);
 
-  const voices = await untilAnswers(node.shell, unit, () => installedVoices(node));
+  const standing = await untilAnswers(node.shell, unit, () => installedVoices(node));
 
-  say(node, `the server answers with ${voices.length === 0 ? "no voice installed" : `the voices ${voices.join(", ")}`}`);
+  say(node, `the server answers with ${standing.length === 0 ? "no voice installed" : `the voices ${standing.join(", ")}`}`);
+  await mustRun(node.shell, `if [ -f ~/.config/systemd/user/${retiredUnit} ]; then systemctl --user disable --quiet --now ${retiredUnit}; fi`);
   // Only a server that answered is stamped, so a push that fell over short of it is still due.
   await mustRun(node.shell, `cat > ~/${stampPlace}`, `${stamp}\n`);
 }
 
-async function sync(): Promise<void> {
-  if (settings().speech_server === undefined || nodeName() === null) {
-    console.log("voice-speech: the settings name no speech server on a node, so there is nothing to do");
-
-    return;
+async function sync(node: Node): Promise<void> {
+  if (!(await built(node))) {
+    await setup(node);
   }
 
-  const node = await theNode();
   const standing = (await mustRun(node.shell, `cat ~/${stampPlace} 2>/dev/null || true`)).trim();
 
   if (standing === stampNow()) {
@@ -222,6 +273,7 @@ async function sync(): Promise<void> {
   await push(node);
 }
 
+// The voice taken into the data root's speech voices, whole or not at all, then pushed to the nodes.
 async function install(): Promise<void> {
   const name = args[1] ?? "";
   const from = argValue("--from");
@@ -240,49 +292,164 @@ async function install(): Promise<void> {
     fail(`${from}/voice.toml does not name the engine ${engine}`);
   }
 
-  // Said before anything is carried: without the server's address the install could not be confirmed.
+  // Said before anything is kept: without the server's address the install could not be confirmed.
   address();
 
-  const node = await theNode();
-  const incoming = `${await nodeHome(node.shell)}/${voicesPlace}/.incoming-${name}`;
+  const folder = speechVoicesFolder();
+  const incoming = join(folder, `.incoming-${name}`);
 
   // What an install left halfway is cleared before this one's files arrive.
-  await mustRun(node.shell, `rm -rf ${shellWord(incoming)} && mkdir -p ${shellWord(incoming)}`);
+  rmSync(incoming, { recursive: true, force: true });
+  mkdirSync(incoming, { recursive: true });
 
   for (const file of voiceFiles) {
-    say(node, `carrying ${file}`);
-    await carryFile(node.shell, join(from, file), incoming, file, await digestOf(join(from, file)));
+    copyFileSync(join(from, file), join(incoming, file));
   }
 
-  await mustRun(node.shell, speechVoiceLaying(voicesPlace, name));
+  rmSync(join(folder, name), { recursive: true, force: true });
+  renameSync(incoming, join(folder, name));
+  console.log(`voice-speech: ${name} is kept under ${folder}`);
 
-  if (!(await installedVoices(node)).includes(name)) {
-    throw new Error(`the server does not list ${name}: its voice.toml needs base_voice, language, f0_median_hz, index_rate and protect (the server's journal says which)`);
+  await everyNode(async (node) => {
+    await push(node);
+
+    if (!(await installedVoices(node)).includes(name)) {
+      throw new Error(`the server does not list ${name}: its voice.toml needs base_voice, language, f0_median_hz, index_rate and protect (the server's journal says which)`);
+    }
+
+    say(node, `${name} is installed and the server lists it`);
+  });
+}
+
+// The voice node list, shown. Which nodes it holds is the card arbiter's to change, through the adapter below.
+async function nodes(): Promise<void> {
+  const names = await voiceNodeNames();
+
+  console.log(names.length === 0 ? "voice-speech: the list is empty; no line is spoken" : names.join("\n"));
+}
+
+// What the voice's adapter answers the card arbiter, the same shape for every verb (the arbiter's
+// docs/placement.md, 「An adapter's verbs」).
+interface AdapterAnswer {
+  ok: boolean;
+  node: string | null;
+  state: "running" | "stopped" | "absent" | "failing" | null;
+  detail: string;
+  nodes?: string[];
+}
+
+// The node list brought in step with the card arbiter's placed nodes: the nodes it no longer names taken off, the
+// ones it names and the list lacks put last, in its order.
+async function listAs(placed: readonly string[]): Promise<void> {
+  const standing = await voiceNodeNames();
+
+  for (const name of standing.filter((one) => !placed.includes(one))) {
+    await store().removeVoiceNode(name);
   }
 
-  say(node, `${name} is installed and the server lists it`);
+  for (const name of placed.filter((one) => !standing.includes(one))) {
+    await store().addVoiceNode(name, nowSeconds());
+  }
+}
+
+// One verb of the voice's adapter for the card arbiter.
+async function adapterAnswer(asked: string, node: string | null, placed: readonly string[]): Promise<AdapterAnswer> {
+  if (asked === "placed") {
+    return { ok: true, node: null, state: null, detail: "", nodes: await voiceNodeNames() };
+  }
+
+  if (node === null) {
+    return { ok: false, node, state: null, detail: `${asked} needs --node` };
+  }
+
+  const listed = (await voiceNodeNames()).includes(node);
+
+  switch (asked) {
+    case "install": {
+      await listAs(placed.includes(node) ? placed : [...placed, node]);
+      const at: Node = { name: node, shell: await voiceNodeShell(node) };
+
+      await sync(at);
+      // A node taken off and placed again already holds what a push would bring, with its unit stopped.
+      await mustRun(at.shell, `systemctl --user enable --quiet --now ${unit}`);
+
+      const models = await untilAnswers(at.shell, unit, () => servedModels(at));
+
+      return { ok: true, node, state: "running", detail: `the server answers with the model ${models.join(", ")}` };
+    }
+    case "uninstall": {
+      await listAs(placed.filter((one) => one !== node));
+      await mustRun(await anyNodeShell(node), `systemctl --user disable --now ${unit}`);
+      console.log(`voice-speech: ${node}: off the list, ${unit} stopped and kept from starting; its files stay`);
+
+      return { ok: true, node, state: "stopped", detail: "" };
+    }
+    case "start":
+    case "stop": {
+      await mustRun(await anyNodeShell(node), `systemctl --user ${asked} ${unit}`);
+
+      return { ok: true, node, state: asked === "start" ? "running" : "stopped", detail: "" };
+    }
+    case "health": {
+      if (!listed) {
+        return { ok: true, node, state: "absent", detail: `${node} is not on the voice node list` };
+      }
+
+      try {
+        const at: Node = { name: node, shell: await voiceNodeShell(node) };
+
+        return { ok: true, node, state: "running", detail: JSON.stringify({ models: await servedModels(at), voices: await installedVoices(at) }) };
+      } catch (error) {
+        return { ok: true, node, state: "failing", detail: error instanceof Error ? error.message : String(error) };
+      }
+    }
+    default:
+      return { ok: false, node, state: null, detail: `the adapter's verbs are install, uninstall, start, stop, health and placed, not ${asked}` };
+  }
+}
+
+// The voice's adapter: the verb read, done, and the answer written as the last line.
+async function adapter(): Promise<void> {
+  const node = argValue("--node");
+  const placed = (argValue("--placed") ?? "").split(",").filter((one) => one !== "");
+  let answer: AdapterAnswer;
+
+  try {
+    answer = await adapterAnswer(args[1] ?? "", node, placed);
+  } catch (error) {
+    answer = { ok: false, node, state: null, detail: error instanceof Error ? error.message : String(error) };
+  }
+
+  console.log(JSON.stringify(answer));
+  process.exit(answer.ok ? 0 : 1);
 }
 
 try {
   switch (verb) {
+    case "nodes":
+      await nodes();
+      break;
+    case "adapter":
+      await adapter();
+      break;
     case "setup":
-      await setup();
+      await everyNode(setup);
       break;
     case "push":
-      await push(await theNode());
+      await everyNode(push);
       break;
     case "sync":
-      await sync();
+      if (settings().speech_server === undefined) {
+        console.log("voice-speech: the settings name no [speech_server], so there is nothing to do");
+      } else {
+        await everyNode(sync);
+      }
       break;
-    case "health": {
-      const node = await theNode();
-      const models = (await askOnNode<{ data: { id: string }[] }>(node, "/v1/models")).data.map((model) => model.id);
-
-      console.log(JSON.stringify({ models, voices: await installedVoices(node) }));
+    case "health":
+      await everyNode(async (node) => say(node, JSON.stringify({ models: await servedModels(node), voices: await installedVoices(node) })));
       break;
-    }
     case "voices":
-      console.log((await installedVoices(await theNode())).join("\n"));
+      await everyNode(async (node) => say(node, (await installedVoices(node)).join(", ") || "no voice installed"));
       break;
     case "install":
       await install();

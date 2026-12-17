@@ -1,5 +1,3 @@
-import { createHash } from "node:crypto";
-
 import { hubDownload, hubExec, hubUpload } from "./hub";
 import { nodeLogin } from "./node";
 
@@ -216,10 +214,8 @@ export class NodeRefused extends Error {}
 
 // How often a freshly restarted server is asked again whether it answers, until it does or its process has ended.
 const upPollMs = 1_000;
-// How often the node is asked whether a build, which downloads torch and a model's packages, is done.
-const buildPollMs = 5_000;
-// What one command carries of a large file to a node; a hub node takes a transfer this size whole.
-const sliceBytes = 256 * 1024 * 1024;
+// The longest one command waits on the node for a build, which downloads torch and a model's packages, to end.
+const buildWaitSeconds = 30;
 
 // One command on the node, which has to succeed; what it printed is passed through.
 export async function mustRun(shell: NodeShell, command: string, input?: string): Promise<string> {
@@ -238,50 +234,6 @@ export async function mustRun(shell: NodeShell, command: string, input?: string)
   return ran.stdout;
 }
 
-export async function digestOf(path: string): Promise<string> {
-  const hash = createHash("sha256");
-
-  for await (const chunk of Bun.file(path).stream()) {
-    hash.update(chunk);
-  }
-
-  return hash.digest("hex");
-}
-
-// A file of this machine carried into `folder`, an absolute path on the node, under `name`: sent a slice a command,
-// joined apart and checked by its digest before it takes the name.
-export async function carryFile(shell: NodeShell, source: string, folder: string, name: string, sha256: string): Promise<void> {
-  const file = Bun.file(source);
-  const apart = `${shellWord(folder)}/.incoming`;
-  const word = shellWord(name);
-
-  await mustRun(shell, `mkdir -p ${apart}`);
-
-  for (let at = 0; at < Math.max(1, Math.ceil(file.size / sliceBytes)); at++) {
-    const bytes = new Uint8Array(await file.slice(at * sliceBytes, Math.min(file.size, (at + 1) * sliceBytes)).arrayBuffer());
-
-    try {
-      await shell.put(`${folder}/.incoming/${name}.${String(at).padStart(4, "0")}`, bytes);
-    } catch (error) {
-      throw new NodeRefused(error instanceof Error ? error.message : String(error));
-    }
-  }
-
-  const joined = (await mustRun(shell, [
-    `cd ${apart}`,
-    `cat ${word}.[0-9][0-9][0-9][0-9] > ${word}`,
-    `rm -f ${word}.[0-9][0-9][0-9][0-9]`,
-    `sha256sum ${word} | cut -c1-64`,
-  ].join(" && "))).trim();
-
-  if (joined !== sha256) {
-    await mustRun(shell, `rm -f ${apart}/${word}`);
-    throw new NodeRefused(`${name} arrived with another digest than it left with`);
-  }
-
-  await mustRun(shell, `mv ${apart}/${word} ${shellWord(folder)}/${word}`);
-}
-
 // Building takes longer than a hub node lets one command run, so `steps` run apart on the node, in `place` under the
 // account's home, their output in `<name>.log` and their exit in `<name>.code`. The build holds `<name>.lock` from
 // before this returns until it has written its exit, so a lock let go with no exit written is the build gone without
@@ -292,10 +244,11 @@ export async function startBuild(shell: NodeShell, place: string, name: string, 
   await mustRun(shell, `mkdir -p ~/${place} && cd ~/${place} && exec 9> ${name}.lock && flock 9 && rm -f ${name}.code && (setsid sh -c ${apart} > ${name}.log 2>&1 < /dev/null &) && exec 9>&-`);
 }
 
-// The build started as `name` waited for to its exit, which has to be 0; the end of its log is passed through.
+// The build started as `name` waited for to its exit, which has to be 0; the end of its log is passed through. Each
+// command waits on the node for the build's lock, so it answers as the build ends.
 export async function awaitBuild(shell: NodeShell, place: string, name: string): Promise<void> {
   for (;;) {
-    const done = (await mustRun(shell, `cd ~/${place} && if [ -f ${name}.code ]; then cat ${name}.code; elif flock -n -s ${name}.lock true 2>/dev/null; then [ -f ${name}.code ] && cat ${name}.code || echo gone; fi`)).trim();
+    const done = (await mustRun(shell, `cd ~/${place} && { flock -w ${buildWaitSeconds} -s ${name}.lock true 2>/dev/null; free=$?; if [ -f ${name}.code ]; then cat ${name}.code; elif [ $free = 0 ]; then echo gone; fi; }`)).trim();
 
     if (done === "gone") {
       throw new NodeRefused(`building ended without writing its exit; ~/${place}/${name}.log on the node says how far it got`);
@@ -310,8 +263,6 @@ export async function awaitBuild(shell: NodeShell, place: string, name: string):
 
       return;
     }
-
-    await Bun.sleep(buildPollMs);
   }
 }
 

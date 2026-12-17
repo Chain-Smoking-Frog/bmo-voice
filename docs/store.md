@@ -199,9 +199,11 @@ Under the data root's `voice/`:
 | `voices/` | the installed voices, a folder per checkpoint, and `reference/` (`weights/checkpoints.toml`) |
 | `syntheses/` | a synthesis's sound, one `<id>.ogg` each, OGG/Opus |
 | `encodings/` | an encoding's sound, one `<id>.ogg` each, OGG/Opus |
-| `locks/` | `voice-node-<node>.lock`, one per voice node, taken by a node script that speaks through it |
+| `locks/` | `voice-train.lock`, held while the training runner chooses a card |
 | `demands/` | the ledger of the demands of the arbiter's master the service holds, one empty file each, named by the demand's id: written as it is asked, removed once the master answers its give-back or answers `404` for its id, and every one left given back as the service starts, with every demand of a `voice:synthesis:` work key the master holds |
 | `voice.token` | the bearer token every voice server checks, `0600` |
+| `speech-voices/` | the speech server's voices, a folder per voice, which every voice node's copy is pushed from |
+| `speech.token` | the bearer token every speech server checks, `0600` |
 | `studio/` | the script studio's data root where the settings name no other (`docs/script-studio.md`) |
 | `voice-lines/` | the training lines' files (`docs/voice-lines.md`) |
 

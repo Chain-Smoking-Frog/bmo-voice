@@ -17,8 +17,7 @@
 // registration's to change. `--style <name> '<instruction>'` rewrites the delivery instruction a voice is spoken under,
 // and an empty one speaks it with none. `--seed <name> <n>` sets the seed it is spoken at. `--sentences <name> on|off`
 // says whether it speaks a line a sentence at a time or in passes. `--prompt` and `--prompt-en` are refused: no served
-// voice takes a continuation prompt. A voice spoken on the node needs its files there too, which
-// `bun scripts/voice-node.ts push` brings at once and the next deployment brings otherwise.
+// voice takes a continuation prompt.
 //
 //   bun scripts/voice-install.ts
 //   bun scripts/voice-install.ts --add <name> --checkpoint <dir> [--dry-run]

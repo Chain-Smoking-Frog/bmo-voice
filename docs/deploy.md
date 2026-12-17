@@ -35,11 +35,10 @@ How a commit of this repository goes live. The testbed deploys it from the repos
 - **Health:** the deployment waits until `bmo-voice health` answers 0 (`docs/boundary-api.md`, 「The command
   line」) and the studio, at the address `script-studio address` reads from the release's settings, answers 401 on
   its API without a session and HTML on its screen.
-- **After health:** `scripts/voice-node.ts sync` brings every voice node up to date, pushing only where a node's stamp
-  differs (`docs/voice-plan.md`, 「Building and updating them」); a failure is a warning, never a rollback. Then
-  `scripts/voice-speech.ts sync` does the same for the speech server's node where the settings name one, carrying no
-  voice, and does nothing where they name none (`docs/voice-plan.md`, 「The speech server」). Its environment is built
-  once by hand with `setup`, and each voice is put there with `install`.
+- **After health:** `scripts/voice-speech.ts sync` brings the speech server on every voice node up to date, building
+  its environment where a node has none and pushing only where a node's stamp differs, and does nothing where the
+  settings name no `[speech_server]` (`docs/voice-plan.md`, 「The speech server」); a failure is a warning, never a
+  rollback. Each voice is put there with `install`.
 - **The card declaration:** the deploy tree is one of the arbiter's master's declaration roots, so the master
   reads `weights/voice.card.toml` from the release the tree's link names now and runs its adapter, the node scripts'
   own, from the release's `weights/`, on the release's settings. The deployment's arbiter settings name the tree

@@ -28,6 +28,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import textwrap
 import threading
 import tomllib
 from dataclasses import dataclass
@@ -40,6 +41,8 @@ RATE = 48_000
 # Where a line is cut into the sentences whose pitch is matched one by one, as the mouth cuts one.
 SENTENCE_END = re.compile(r"(?<=[.?!…])\s+|\n+")
 SENTENCE_PAUSE = 0.3
+# Supertonic reads a sentence whole and fails on one past about 70 seconds of sound, so a longer one is cut at its spaces.
+LONGEST_SENTENCE = 240
 # What a line's sound is kept under.
 PEAK = 0.95
 # A body is read whole into memory, so it is bounded before it is read.
@@ -126,7 +129,9 @@ def installed(voices: Path) -> list[str]:
 
 
 def sentences(text: str) -> list[str]:
-    return [part.strip() for part in SENTENCE_END.split(text) if part.strip()]
+    return [piece
+            for part in SENTENCE_END.split(text) if part.strip()
+            for piece in textwrap.wrap(part.strip(), LONGEST_SENTENCE, break_on_hyphens=False)]
 
 
 def take_card(path: Path) -> int | None:

@@ -86,18 +86,9 @@ export function keptNodeToken(path: string): { token: string; made: boolean } | 
   return { token: made, made: true };
 }
 
-// The stamp a push leaves on the node, relative to its home: one digest of everything that push brought. The node
-// is what a sync compares against, so a push by hand counts and a node that was out of reach at one deployment is
-// still due at the next.
-export const VOICE_STAMP = `${VOICE_PLACE}/pushed`;
-
-// The one file of the voices directory a push leaves behind: optimiser state for resuming training, with no part
-// in speaking.
-export const VOICE_PUSH_SKIPS = "resume.pt";
-
 // One file of the voices directory as the stamp sees it: its place under the directory, its size and the
-// millisecond it was last written. The weights are hundreds of megabytes, so they are told apart by these rather
-// than read.
+// millisecond it was last written. The weights are tens of megabytes, so they are told apart by these rather than
+// read.
 export interface VoiceFile {
   path: string;
   size: number;
@@ -112,8 +103,7 @@ export interface VoicePush {
   voices: readonly VoiceFile[];
 }
 
-// Every file under the voices directory a push packs. A file anywhere under it named as the skipped one is left
-// out, as the pack leaves it out; a directory that is not there is no files at all.
+// Every file under the voices directory a push packs; a directory that is not there is no files at all.
 export function voicesManifest(root: string): VoiceFile[] {
   const found: VoiceFile[] = [];
 
@@ -127,8 +117,6 @@ export function voicesManifest(root: string): VoiceFile[] {
     }
 
     for (const name of names) {
-      if (name === VOICE_PUSH_SKIPS) continue;
-
       const path = join(dir, name);
       const stat = lstatSync(path);
 
@@ -147,7 +135,7 @@ export function voicesManifest(root: string): VoiceFile[] {
 
 // The voices directory as a push carries it: every file the manifest counts, as one tar.
 export function voicesPack(root: string): Uint8Array {
-  const packed = Bun.spawnSync(["tar", "-C", root, "-cf", "-", `--exclude=${VOICE_PUSH_SKIPS}`, "."]);
+  const packed = Bun.spawnSync(["tar", "-C", root, "-cf", "-", "."]);
 
   if (packed.exitCode !== 0) {
     throw new Error(`the voices directory could not be packed: ${packed.stderr.toString().trim()}`);
@@ -156,35 +144,20 @@ export function voicesPack(root: string): Uint8Array {
   return packed.stdout;
 }
 
-// The node's line that makes its voices directory the pack's (docs/voice-plan.md, 「Building and updating them」):
-// the pack a push left as `voices.tar` in the place under the account's home is unpacked into a folder apart, which
-// then takes the voices directory's place whole, so whatever the pack does not carry is gone. Each step runs only
-// once the one before it succeeded, so a pack that does not unpack leaves the voices directory as it stood, and
-// what a push left halfway, the two folders of its own beside the directory, is cleared first.
-export function voicesLaying(place: string): string {
+// The node's line that makes the voices directory `folder` the pack's (docs/voice-plan.md, 「The speech server」):
+// the pack a push left as `<folder>.tar` in the place under the account's home is unpacked into a folder apart, which
+// then takes the directory's place whole, so whatever the pack does not carry is gone. Each step runs only once the
+// one before it succeeded, so a pack that does not unpack leaves the directory as it stood, and what a push left
+// halfway, the two folders of its own beside the directory, is cleared first.
+export function voicesLaying(place: string, folder: string): string {
+  const [standing, pack, incoming, previous] = [folder, `${folder}.tar`, `${folder}.incoming`, `${folder}.previous`].map(shellWord);
+
   return [
     `cd ~/${shellWord(place)}`,
-    "rm -rf voices.incoming voices.previous",
-    "mkdir voices.incoming",
-    "tar -C voices.incoming -xf voices.tar",
-    "rm -f voices.tar",
-    "if [ -e voices ]; then mv voices voices.previous; fi",
-    "mv voices.incoming voices",
-    "rm -rf voices.previous",
-  ].join(" && ");
-}
-
-// The node's line that puts the voice uploaded into `.incoming-<name>` under the speech voices folder, a place under
-// the account's home, in the place of the voice of that name. The speech server lists no hidden folder, so it never
-// meets half a voice.
-export function speechVoiceLaying(folder: string, name: string): string {
-  const incoming = shellWord(`.incoming-${name}`);
-  const previous = shellWord(`.previous-${name}`);
-  const standing = shellWord(name);
-
-  return [
-    `cd ~/${shellWord(folder)}`,
-    `rm -rf ${previous} ${incoming}/.incoming`,
+    `rm -rf ${incoming} ${previous}`,
+    `mkdir ${incoming}`,
+    `tar -C ${incoming} -xf ${pack}`,
+    `rm -f ${pack}`,
     `if [ -e ${standing} ]; then mv ${standing} ${previous}; fi`,
     `mv ${incoming} ${standing}`,
     `rm -rf ${previous}`,

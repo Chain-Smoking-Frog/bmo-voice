@@ -12,9 +12,8 @@ The voice engine, as one service of its own:
 - **transcription and encodings:** spoken files taken down in one language, and a reference recording
   written out as a sound;
 - **script readings:** a text made speakable by the engine's own reading rules;
-- **the voice servers:** a Fish S2-Pro server, the voice's adapter folded into the weights it loads, on every
-  voice node, taking its
-  card turn through the card arbiter's own client, installed and updated by this repository's node scripts;
+- **the speech server:** Supertonic reading a line and an RVC voice giving it its timbre, on every voice node, set
+  up, fed and placed by this repository's node scripts;
 - **voice training:** the lines a voice is trained on, written in the agent's manner, training stages placed
   on a card through the card arbiter's queue, a trained voice checked and installed;
 - **the script studio:** the screen and server where the lines a voice is trained on are recorded from the
@@ -55,10 +54,10 @@ first (`docs/voice-plan.md`).
 | `plugin/` | The harness plugin's skill, `plugin/skills/bmo-voice/` |
 | `policy/` | The engine's own policy values, `policy/voice.toml` |
 | `prompts/` | What the engine's own model runs are told: the training lines' writer, in English |
-| `scripts/` | The node and training scripts, a Bun project of its own: the voice node install, push, sync, health, speak and card adapter, a voice installed and checked, the voice names, training steps placed on a card, the training lines written |
+| `scripts/` | The node and training scripts, a Bun project of its own: the speech server's setup, push, sync, health, voice install and card adapter on the voice nodes, a voice installed and checked, the voice names, training steps placed on a card, the training lines written |
 | `src/` | The crate: the settings, the store, the event log, the client, the MCP server, the OpenAPI document, the script rules, the voice nodes, the routes, a document's narration, the script studio's server, and the `voice-server`, `bmo-voice` and `script-studio` binaries |
 | `studio/` | The script studio's media tools, a Bun project with Python scripts beside it (`studio/lib/`, `studio/scripts/`, `studio/fixtures/`), and its screen, `studio/client/`, a Nuxt project on bmo-ui |
-| `synth/` | What speaks: the Fish S2-Pro mouth and voice server and the engine's pinned install (`engine.toml`), the speech server and its pinned environment (`speech.toml`), the encoder, the transcriber, the intelligibility measure, the tool entries and their schemas, and the frozen package list of the voice environment |
+| `synth/` | What speaks: the Fish S2-Pro mouth and voice server and the engine's pinned install (`engine.toml`), the speech server and its pinned environment (`speech.toml`), the encoder, the transcriber, the tool entries and their schemas, and the frozen package list of the voice environment |
 | `tests/` | Every test of the repository's crate and of its node scripts, whatever its language |
 | `tools/` | The voice's hosted tools, each a crate of the workspace with its manifest, schema and tests: `tools/servers/`, the `voice/servers` entry a session reads the voice servers through |
 | `weights/` | The declarations of the voice's weights: the voice server's card declaration and where the voices and the base model stand; never the weights themselves |

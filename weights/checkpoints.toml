@@ -10,13 +10,17 @@ voices = "voice/voices"
 # Under the same root: the retired VoxCPM2 voices' reference clips, one `<key>.wav` each.
 references = "voice/voices/reference"
 
+# Under the same root: the speech server's voices, one folder each, holding `voice.toml`, `model.pth` and
+# `model.index`. This is the record every voice node's copy is pushed from.
+speech_voices = "voice/speech-voices"
+
 # Under the account's home on a voice node: the server's folder, the copy of the voices pushed to it beneath
 # (`voices/`), the engine environment (`fish-speech/`, its virtual environment inside) and the base weights
 # (`s2-pro/`), which `synth/engine.toml` pins.
 node_place = "bmo-voice"
 
-# Under that folder on the speech server's node: the voices installed there, one folder each, holding `voice.toml`,
-# `model.pth` and `model.index`. They are put there by name and stand on that node alone.
+# Under that folder on a voice node: the speech server's copy of `speech_voices`, made the data root's own on every
+# push of the speech server.
 node_speech_voices = "speech-voices"
 
 # The base weights stand on the operations machine as their pinned revision's snapshot in the account's Hugging Face

@@ -31,11 +31,8 @@ the voice nodes. What a caller does with the sound is the caller's.
     in, and Whisper, for the transcriber and for measuring a voice. Its package list is
     `synth/voice-node-requirements.txt`, a full freeze, installed there as it stands without resolving dependencies,
     the CUDA build of torch from its own index;
-  - **the engine environment,** `bmo-voice/fish-speech/` on each voice node: a checkout of Fish Audio's
-    `fish-speech` at the commit `synth/engine.toml` pins, and its virtual environment `.venv` inside it, built by
-    uv from the checkout's own lockfile with the CUDA 12.9 extra, the microphone package left out since nothing
-    here records, and the machine's certificate store trusted for the downloads. The checkout is used as it
-    stands: what the voice needs of the model beyond it is the mouth's own code (「How the model is loaded」).
+  - **the speech environment,** `bmo-voice/applio/.venv` on each voice node, which the speech server runs on
+    (「The speech server」).
 - **`BMO_VOICE_PYTHON` and `BMO_ASR_PYTHON`** name the encoder's and the recogniser's interpreter, and
   **`BMO_VOX_PYTHON`** the mouth's, for a process that runs the tool entry itself, a run by hand or a test; a call
   through the tool host carries none of its caller's variables, and each runs on its environment under the call's
@@ -316,13 +313,6 @@ the voice nodes. What a caller does with the sound is the caller's.
   spoken on it, so a line in another language than the voice's own is spoken on that language's clip,
   `reference.<language>.wav` with its words as `reference_words_<language>`, where the folder holds both, and on
   the voice's own clip otherwise. A Korean line is spoken on the Korean clip, an English line on the English one.
-- **A language's clip is chosen by measurement and swapped by hand:** the candidates are takes of one delivery
-  sentence in that language drawn bare on several seeds and, where the voice was trained on recorded speech in that
-  language, a few of its recorded lines joined; each is measured with `synth/voice-cer.py` in that language, on the
-  candidate itself and on lines spoken on it, and the one heard most exactly, most surely in that language, ending on
-  the deepest fall and, where the voice copies a speaker, speaking most like that speaker is placed as the clip, its
-  words written beside it. Another is put in its place the same way, the file and its words replaced together, and
-  the next push brings it to the nodes (「How a voice is measured」).
 - **The voices table says which one speaks** (`docs/store.md`): one row per voice, at most one current. The current
   voice is the chat agent's where its registration names none.
 - **The instruction is the row's to change:** `scripts/voice-install.ts --style <name> '<words>'`. The mouth puts it
@@ -417,8 +407,7 @@ the voice nodes. What a caller does with the sound is the caller's.
   gated, so the snapshot is fetched there once with the owner's own Hugging Face sign-in, or copied from a machine
   that holds it.
 - **On a voice node** they stand under `bmo-voice/s2-pro/` in the account's home, on the disk the home is on and
-  never another; `setup` carries each file only where the node's copy is missing or its digest differs, and checks
-  every copy it made by its digest.
+  never another.
 
 ## Where the voice is trained
 
@@ -467,27 +456,21 @@ the voice nodes. What a caller does with the sound is the caller's.
 ### Where they run
 
 - **On every node of the voice node list,** `voice_nodes` (`docs/store.md`), as the user unit
-  `bmo-voice-server.service` with the same voices directory, so any of them speaks a line exactly as another would.
-  Lingering is on for the account, so the unit starts with the machine. The unit is named apart from the service's
-  own `bmo-voice.service`, so the operations machine may be a voice node as well. A stop of the unit waits for the
-  server to end, which it does on the signal itself, and never kills it after a span.
+  `bmo-voice-speech.service` with the same voices, so any of them speaks a line exactly as another would
+  (「The speech server」). Lingering is on for the account, so the unit starts with the machine.
 - **`voice` stands on as many nodes as its placement names:** its declaration, `weights/voice.card.toml`, spreads it
   over several (`spread` `many`). It does not stand alone, and its priority, 40, is below every service that does on
   the lab's GPU nodes, so it joins the reservation of whatever node it is placed on, named there after the services
   that reserve it, and shares the card with them by its tier (「Which node speaks a line」). The nodes themselves are
   named only in the arbiter's placement, never here.
 - **The list is the card arbiter's to change,** through the voice's adapter: `bmo-arbiter place voice --to <node>`
-  and `bmo-arbiter remove voice --from <node>`. A node taken off keeps its server; putting it back is all it takes to
-  speak there again. An empty list places `voice` nowhere, and a synthesis fails.
+  and `bmo-arbiter remove voice --from <node>`. A node taken off keeps its installation, its server stopped; putting it
+  back is all it takes to speak there again. An empty list places `voice` nowhere, and a synthesis fails.
 - **A node whose reservation does not name `voice` is never a voice node:** named on the list all the same, it is
   out of reach.
-- **Port 7432 on each node's loopback, and nowhere else.** Every call reaches it through the node's own shell, `ssh`
-  for an ssh node and the hub's exec and file transfer for a hub node, as the node service's target gives it.
-- **What a node takes:** a card of 12 GB or more (「The synthesiser」); a smaller card cannot be a voice node.
-- **What lands on each node,** under `bmo-voice/` in the account's home: the server file, the engine environment
-  (`fish-speech/`), the base weights (`s2-pro/`), a copy of the voices directory that holds what the data root's holds
-  and nothing more (「Building and updating them」), and `spoken/` (`0700`), where a
-  call's request and answer stand while it is under way. The token is `.config/bmo-voice/token`, `0600`.
+- **A fish voice's server** is asked on port 7432 of its node's loopback and nowhere else, through the node's own
+  shell, `ssh` for an ssh node and the hub's exec and file transfer for a hub node, as the node service's target gives
+  it.
 
 ### Which node speaks a line
 
@@ -513,43 +496,6 @@ the voice nodes. What a caller does with the sound is the caller's.
   take the card for it (「How a line crosses」).
 - **A granted node out of reach fails the run at once,** naming the node and what it met. It is not spoken on the
   operations machine's card instead: a line quietly spoken elsewhere would hide the fault.
-
-### Building and updating them
-
-- **Each verb of `scripts/voice-node.ts` acts on every voice node, or the one `--node` names,** side by side, each
-  output line opening with the node's name.
-- **`setup`** builds the engine environment and places the base weights (「The environments」, 「Where the weights
-  live」): it installs uv where missing, refuses a node whose driver runs no CUDA 12.9 or whose card holds less than
-  12 GB, checks out `fish-speech` at its pinned commit and builds its environment apart on the node, its output in
-  `bmo-voice/setup.log`, and carries the weights the node lacks. The build is waited for until it writes its exit,
-  or until its process has gone without one, which fails the setup; a second setup on the node waits for the first.
-- **`push`** copies the server file, the voices directory and the token, writes the unit, restarts it, waits until it
-  answers its health or its process has ended (its unit failed or stopped, or restarting it), and leaves a stamp of
-  what it brought, `bmo-voice/pushed`.
-- **The node's voices directory is made the data root's own on every push.** The voices are packed whole, every
-  file but a training stage's resume state, and the pack is unpacked on the node into a folder apart beside the
-  voices directory, which then takes the directory's place whole: a voice folder or a file the data root no longer
-  holds is gone from the node, and one it still holds stands as the data root has it. A pack that does not unpack
-  leaves the node's voices directory as it stood. The push touches nothing under `bmo-voice/` beyond the voices
-  directory, its pack and the two folders of its own beside it, `voices.incoming/` and `voices.previous/`, which a
-  push left halfway clears first; the engine environment, the base weights and `spoken/` stay as they are.
-- **`sync`** is push where it is due: only where a node's stamp differs from what a push would bring now. Every
-  deployment runs it once the service answers (`docs/deploy.md`), so a change to the server or a newly installed
-  voice reaches every node; a sync that pushes restarts that node's server.
-- **`health`** asks each server what it holds; **`speak --text '<words>' --wav <path>`** speaks one line in the
-  current voice or the one `--voice` names, on a free node where `--node` names none, asking the nodes again every two
-  seconds until one is free.
-- **`adapter`** answers the card arbiter (`docs/boundary-api.md`, 「The node scripts and the card adapter」):
-  `install` puts the node last on the list, runs `setup` and `push` and speaks there the check line of
-  `data/ko/voice-node.toml`. On a node whose card lock another occupant holds as the check line would be asked, the
-  arbiter never makes that occupant yield for it: there the install stands on the server answering its health on
-  the card's device with its weights checked, says that the check line waited, and the first line the master grants
-  on the node is its first spoken one. `uninstall` takes
-  it off the list and stops and disables its unit, keeping its installation; `start`, `stop` and `health` act on its
-  unit and server; `placed` reads the list.
-- **The unit** declares the server to the node's card arbiter as `BMO_CARD_SERVICE=voice`, and names the arbiter's
-  own installation, `~/bmo-card`, on the server's import path: the server waits its turn for the card through the
-  turn client the arbiter installs there, and takes the card lock as it comes on a node without it.
 
 ### How a line crosses
 
@@ -577,9 +523,8 @@ the voice nodes. What a caller does with the sound is the caller's.
 
 ### What it answers
 
-- **Every call carries the bearer token,** `voice/voice.token` under the data root, made by the first `push` as
-  `sk-bmo-` followed by random hex (a bare one made before keeps working) and copied to every node; its rotation is
-  `docs/boundary-api.md`, 「Tokens」; it never goes into a database, a log, a command line or an environment variable.
+- **Every call carries the bearer token,** `voice/voice.token` under the data root, its copy on every node; it never
+  goes into a database, a log, a command line or an environment variable.
 - **`POST /speak`:** a line and the voice as a name under the voices root, with `seed`, `style`, `sentences` and
   `language`, the language the line is said in, which picks its delivery clip (「The voices」). The
   answer is the spoken line as a 48 kHz 16-bit wav, peak-matched, with its length, load time, speaking time and
@@ -680,13 +625,16 @@ the voice nodes. What a caller does with the sound is the caller's.
 - **A refusal is `{"error": {"code", "message"}}`:** `unauthorized` (401), `bad-request` (400), `unknown-model`
   (400), `unsupported-format` (400), `unsayable-input` (400, characters Supertonic reads none of),
   `voice-not-installed` (404) and `speaking-failed` (500).
-- **A voice is installed by name,** a folder under `bmo-voice/speech-voices/` on the node holding the RVC
-  `model.pth`, its `model.index` and `voice.toml`: `engine = "supertonic-rvc"`, `base_voice` (the Supertonic voice
-  that reads), `language` (the language Supertonic reads in), `f0_median_hz` (the median pitch of the voice),
-  `index_rate` and `protect` (RVC's own). The folders are read at every call, so an installed or replaced voice is
-  spoken in from the next line on with nothing restarted. A voice stands on that node alone: no push of this server
-  or of the voice servers carries or clears it.
-- **A line is read a sentence at a time,** cut as the mouth cuts one, each sentence shifted by the whole semitones,
+- **A voice is installed by name,** a folder holding the RVC `model.pth`, its `model.index` and `voice.toml`:
+  `engine = "supertonic-rvc"`, `base_voice` (the Supertonic voice that reads), `language` (the language Supertonic
+  reads in), `f0_median_hz` (the median pitch of the voice), `index_rate` and `protect` (RVC's own). The folders are
+  read at every call, so an installed or replaced voice is spoken in from the next line on.
+- **The data root's `voice/speech-voices/` is the record of the voices** (`weights/checkpoints.toml`), and each voice
+  node's `bmo-voice/speech-voices/` a copy of it: a push packs the folder whole and unpacks it beside the node's,
+  which then takes the directory's place, so a voice the data root no longer holds is gone from the node. A pack that
+  does not unpack leaves the node's voices as they stood.
+- **A line is read a sentence at a time,** cut after its end marks and line breaks, one longer than 240 characters cut at
+  its spaces into parts read as sentences, each sentence shifted by the whole semitones,
   an octave at most either way, that bring its median pitch to the voice's `f0_median_hz`, and the sentences are
   joined with a pause.
 - **Each line is spoken by a process of its own, one at a time,** which tries the card lock (「How it holds the
@@ -697,12 +645,25 @@ the voice nodes. What a caller does with the sound is the caller's.
 - **Its environment** is `bmo-voice/applio/`, Applio checked out at the commit `synth/speech.toml` pins with its
   virtual environment inside, which also holds the Supertonic package that file pins; Supertonic's model stands in
   `bmo-voice/supertonic/`.
-- **`scripts/voice-speech.ts` builds and feeds it,** on the node `--node` names or else `[speech_server]`'s: `setup`
-  builds the environment and fetches the models; `push` copies the server file and the token, writes the unit
-  `bmo-voice-speech.service`, restarts it, waits until it answers on its node, and leaves the stamp
-  `bmo-voice/speech-pushed`; `sync` pushes only where that stamp differs; `install <name> --from <folder>` carries a
-  voice's three files, checks each by its digest, puts the folder in place whole and asks the server to list the
-  name; `voices` and `health` ask the running server.
+- **`scripts/voice-speech.ts` builds, feeds and places it,** each verb on every node of the voice node list side by
+  side, or on the one `--node` names, each output line naming its node; a node that fails is said and the others
+  finish.
+  - `setup` builds the environment and fetches the models, apart on the node, its output in
+    `bmo-voice/speech-setup.log`; the build is waited for until it writes its exit, or until its process has gone
+    without one, which fails the setup.
+  - `push` copies the server file, the voices and the token, writes the unit, restarts it, waits until it answers on
+    its node, stops and disables a Fish S2-Pro server's unit `bmo-voice-server.service` where the node still carries
+    one, its files left, and leaves the stamp `bmo-voice/speech-pushed`.
+  - `sync` runs `setup` where no setup ended well on the node, then pushes only where the stamp differs. Every
+    deployment runs it once the service answers (`docs/deploy.md`).
+  - `install <name> --from <folder>` keeps a voice's three files in the data root's folder, pushes and asks each
+    server to list the name; `voices` and `health` ask the running servers; `nodes` shows the list.
+  - `adapter` answers the card arbiter: `install` puts the node last on the list, runs `sync` on it, enables its unit
+    and asks the server for its models; `uninstall` takes it off the list and stops and disables its unit, keeping its
+    installation; `start`, `stop` and `health` act on its unit and server; `placed` reads the list.
+- **The unit** declares the server to the node's card arbiter as `BMO_CARD_SERVICE=voice`.
+- **What it takes of a card:** a line's process peaks at about 3,300 MiB at the longest sentence, and nothing of it
+  stays between lines; the card declaration (`weights/voice.card.toml`) asks 3,800 MiB.
 
 ## What the sound carries
 
@@ -714,19 +675,3 @@ the voice nodes. What a caller does with the sound is the caller's.
 - **The mouth then matches the whole line's peak to 0.95,** one gain for all of it, and **the encoder only ever
   lowers:** a sound over the ceiling is scaled down whole rather than clipped, one under it written exactly as it
   arrived. Length is untouched.
-
-## How a voice is measured
-
-- **Intelligibility:** `synth/voice-cer.py` draws a voice's clips from a voice node's server, through
-  `scripts/voice-node.ts speak`, of the sentences in `synth/voice-cer-sentences.json`, transcribes them with Whisper
-  and compares them with the originals character by character, both sides first matched to their spoken spelling.
-- **In English:** `--language english` draws the sentences of `synth/voice-cer-sentences-en.json` as English lines,
-  transcribes them in English, and gives each clip the share Whisper's own language guess gives English. An accent
-  carried over from another language lowers that share where the error rate does not move, so it is how a voice's
-  English is told apart from its English spoken with a Korean accent.
-- **What the delivery clip does to an English line,** measured on the served voice with its six English sentences
-  three draws each: on its Korean clip, Whisper gives English 98.4% of its guess on average and Korean 0.72%, at
-  most 3.9% on one clip; bare, English 99.2% and Korean 0.28%; on its English clip, English 99.0% and Korean 0.42%,
-  14 of its 18 clips heard as less Korean than the same line and seed on the Korean clip. The error rate is the same
-  on all three, 1.8% to 2.1%. So an English line is spoken on the voice's English clip, which keeps the delivery
-  one line to the next that a bare line does not.

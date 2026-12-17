@@ -108,13 +108,8 @@ cp bin/voice-servers-tool tools/servers/tool.toml tools/servers/servers.json too
 bmo-pocket put tools/servers/.placed --placed --service voice --allow room.tools --allow room.send
 '''
 
-# Every voice node brought up to date once the service answers, pushing only where a node's stamp differs.
-[[deploy.step]]
-id = "voice-nodes"
-phase = "after-health"
-command = "bun scripts/voice-node.ts sync"
-
-# The speech server's node brought up to date the same way, where the settings name one; no voice is carried.
+# The speech server on every voice node brought up to date once the service answers, where the settings name one: its
+# environment built where a node has none, and pushed with the data root's speech voices where its stamp differs.
 [[deploy.step]]
 id = "speech-server"
 phase = "after-health"

@@ -958,9 +958,9 @@ compares the whole value or checks only that the file is private and not empty.
 - **The service's bearer,** the installer's token `voice.service` (`env/voice.token`), is rotated to the new
   form by `bmo install --rotate voice.service`, which makes it anew, carries it into the settings files holding the
   old value (the console's among them) and restarts the services reading it.
-- **The voice nodes' token,** `voice/voice.token` under the data root (`docs/voice-plan.md`, 「What it answers」), is
-  rotated by removing that file and running `bun scripts/voice-node.ts push` from the deployment's tree: the push
-  makes it anew and carries it to every voice node, restarting each server.
+- **The speech server's token,** `voice/speech.token` under the data root (`docs/voice-plan.md`, 「The speech
+  server」), is rotated by removing that file and running `bun scripts/voice-speech.ts push` from the deployment's
+  tree: the push makes it anew and carries it to every voice node, restarting each server.
 - **A studio session's token** (`docs/script-studio.md`, 「Sign-in and sessions」) needs nothing: one opened before
   keeps working until it ends.
 

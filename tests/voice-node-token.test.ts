@@ -1,4 +1,4 @@
-// The token every voice node is asked with (docs/voice-plan.md, 「What it answers」): made once in the form a
+// The token every voice node is asked with (docs/voice-plan.md, 「The speech server」): made once in the form a
 // secret-shape sweep finds by its prefix, and read back in that form or the bare one made before it.
 
 import { afterAll, describe, expect, test } from "bun:test";

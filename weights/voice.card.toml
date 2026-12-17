@@ -4,8 +4,8 @@
 # this folder and is the node scripts' own (docs/layout.md), run by the Bun the release carries where it carries one
 # (an artifact's runtime/bun), else the account's own.
 service = "voice"
-card_mib = 11300
+card_mib = 3800
 priority = 40
 spread = "many"
 alone = false
-adapter = ["/bin/sh", "-c", 'PATH="../runtime/bun:$HOME/.bun/bin:$PATH" exec bun ../scripts/voice-node.ts adapter "$@"', "voice-node"]
+adapter = ["/bin/sh", "-c", 'PATH="../runtime/bun:$HOME/.bun/bin:$PATH" exec bun ../scripts/voice-speech.ts adapter "$@"', "voice-speech"]

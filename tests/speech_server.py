@@ -202,6 +202,12 @@ class SpeechServer(unittest.TestCase):
             "f0_method": "rmvpe", "embedder_model": "contentvec",
         })
 
+    def test_a_sentence_too_long_to_read_whole_is_read_in_parts(self) -> None:
+        status = self.speak(input="word " * 120)[0]
+
+        self.assertEqual(status, 200)
+        self.assertEqual(len(self.asked()[1:]), 3)
+
     def test_a_folder_put_among_the_voices_is_a_voice_from_then_on(self) -> None:
         self.assertEqual(json.loads(self.call("/v1/voices")[2]), {"voices": ["tester"]})
 
