@@ -217,7 +217,7 @@ instead = "트리 구조"
 
 [[banned]]
 term = "마디"
-instead = "노드, 턴"
+instead = "노드, 차례"
 
 [[banned]]
 term = "갈래"
