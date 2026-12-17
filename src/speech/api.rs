@@ -10,7 +10,8 @@ use serde_json::{Value, json};
 
 use crate::context::Clocks;
 use crate::settings::{Settings, Unread};
-use crate::speech::{node, synth};
+use crate::speech::node::{self, NodeShell};
+use crate::speech::synth;
 use crate::store::voices::VoiceRow;
 use crate::units::road_client;
 use crate::wire::Model;
@@ -84,10 +85,13 @@ fn unanswered(why: String) -> Unspoken {
   Unspoken { status: None, why }
 }
 
-/// A line's whole sound as the speech API at `address` answers it, OGG/Opus, within the speech answer's clock.
+/// A line's whole sound as the speech API at `address` answers it, OGG/Opus, within the speech answer's clock. Where
+/// `node` is given, the address is one of that node's and is called through its shell, which sends the node's own
+/// token and never `key`.
 pub async fn speak(
   clocks: &Clocks,
   address: &str,
+  node: Option<&NodeShell>,
   key: Option<&str>,
   model: &str,
   voice: &str,
@@ -95,7 +99,7 @@ pub async fn speak(
 ) -> Result<Vec<u8>, Unspoken> {
   let body = json!({ "model": model, "voice": voice, "input": input, "response_format": "opus" });
   let (status, sound) =
-    answered(clocks, address, key, Method::POST, "/v1/audio/speech", Some(body)).await?;
+    answered(clocks, address, node, key, Method::POST, "/v1/audio/speech", Some(body)).await?;
 
   if synth::ogg_opus_seconds(&sound).is_none() {
     return Err(unanswered(format!(
@@ -111,9 +115,14 @@ struct Listed {
   data: Vec<Model>,
 }
 
-/// The models the speech API at `address` names, as its `GET /v1/models` lists them.
-pub async fn models(clocks: &Clocks, address: &str, key: Option<&str>) -> Result<Vec<Model>, Unspoken> {
-  let (status, body) = answered(clocks, address, key, Method::GET, "/v1/models", None).await?;
+/// The models the speech API at `address` names, as its `GET /v1/models` lists them, reached as [`speak`] reaches it.
+pub async fn models(
+  clocks: &Clocks,
+  address: &str,
+  node: Option<&NodeShell>,
+  key: Option<&str>,
+) -> Result<Vec<Model>, Unspoken> {
+  let (status, body) = answered(clocks, address, node, key, Method::GET, "/v1/models", None).await?;
 
   serde_json::from_slice::<Listed>(&body).map(|listed| listed.data).map_err(|why| {
     unanswered(format!("the speech API at {address} answered {status} with no list of models: {why}"))
@@ -124,32 +133,18 @@ pub async fn models(clocks: &Clocks, address: &str, key: Option<&str>) -> Result
 async fn answered(
   clocks: &Clocks,
   address: &str,
+  node: Option<&NodeShell>,
   key: Option<&str>,
   method: Method,
   path: &str,
   body: Option<Value>,
 ) -> Result<(StatusCode, Vec<u8>), Unspoken> {
+  let url = format!("{}{path}", address.trim_end_matches('/'));
   let asked = async {
-    let client = road_client(address).map_err(|why| unanswered(why.to_string()))?;
-    let mut request = client.request(method, format!("{}{path}", address.trim_end_matches('/')));
-
-    if let Some(body) = body {
-      request = request.json(&body);
-    }
-
-    if let Some(key) = key {
-      request = request.bearer_auth(key);
-    }
-
-    let answer = request
-      .send()
-      .await
-      .map_err(|why| unanswered(format!("the speech API at {address} did not answer: {why}")))?;
-    let status = answer.status();
-    let body = answer
-      .bytes()
-      .await
-      .map_err(|why| unanswered(format!("the speech API at {address} broke off its answer: {why}")))?;
+    let (status, body) = match node {
+      Some(shell) => through_node(shell, address, &url, method, body).await?,
+      None => over_http(address, &url, key, method, body).await?,
+    };
 
     if !status.is_success() {
       let said: String = String::from_utf8_lossy(&body).trim().chars().take(MOST_SAID).collect();
@@ -160,7 +155,7 @@ async fn answered(
       });
     }
 
-    Ok((status, body.to_vec()))
+    Ok((status, body))
   };
 
   clocks.within(clocks.speech_answer, asked).await.unwrap_or_else(|| {
@@ -169,4 +164,55 @@ async fn answered(
       node::span(clocks.speech_answer)
     )))
   })
+}
+
+fn silent(address: &str, why: impl std::fmt::Display) -> Unspoken {
+  unanswered(format!("the speech API at {address} did not answer: {why}"))
+}
+
+// One call from this machine, the key its bearer.
+async fn over_http(
+  address: &str,
+  url: &str,
+  key: Option<&str>,
+  method: Method,
+  body: Option<Value>,
+) -> Result<(StatusCode, Vec<u8>), Unspoken> {
+  let client = road_client(address).map_err(|why| unanswered(why.to_string()))?;
+  let mut request = client.request(method, url);
+
+  if let Some(body) = body {
+    request = request.json(&body);
+  }
+
+  if let Some(key) = key {
+    request = request.bearer_auth(key);
+  }
+
+  let answer = request.send().await.map_err(|why| silent(address, why))?;
+  let status = answer.status();
+  let body = answer
+    .bytes()
+    .await
+    .map_err(|why| unanswered(format!("the speech API at {address} broke off its answer: {why}")))?;
+
+  Ok((status, body.to_vec()))
+}
+
+// One call through the shell of the node the API stands on.
+async fn through_node(
+  shell: &NodeShell,
+  address: &str,
+  url: &str,
+  method: Method,
+  body: Option<Value>,
+) -> Result<(StatusCode, Vec<u8>), Unspoken> {
+  let body = body.map(|body| body.to_string());
+  let (status, body) =
+    node::speech_on_node(shell, method.as_str(), url, body.as_deref().map(str::as_bytes))
+      .await
+      .map_err(|why| silent(address, why))?;
+  let status = StatusCode::from_u16(status).map_err(|why| silent(address, why))?;
+
+  Ok((status, body))
 }

@@ -548,6 +548,12 @@ API's own, and its failures are this engine's (`code` and `error`).
   answered as it came. Where no speech server is named, another model is answered 400 `unknown-model`. The speech
   server's 400 is answered 400 `bad-request` and its 404 is answered 404 `not-found`; any other failure of it is 500
   `failed`, the sentence naming its address.
+- **A speech server on a node** (`[speech_server]` with `node`) listens on that node's loopback, `address` being
+  the address as the node sees it, and every forwarded call goes through the node's own shell: `curl` there sends the
+  body under the node's own copy of the token, `~/.config/bmo-voice/speech.token`, and the answer is carried back in
+  slices. Each command answers within the node's answer clock, the call as a whole within the speech answer's clock,
+  and a call let go of is ended on the node. A node out of reach is 500 `failed`, naming it. With no `node` the
+  engine calls `address` itself, under its own token.
 - **A `fish-s2-pro` line is a synthesis** (「Syntheses」) in the voice `voice` names, one of the voices of that
   engine; any other voice is answered 404 `not-found`. `input` is its written and its spoken words at once, said as
   given: nothing converts or reviews it. Its language is the one its words are in, else the voice's. The request is
@@ -686,8 +692,8 @@ The address, the model, the voice and the key's file are the voice's own (`docs/
 any API of this shape serves. The key, where one is named, goes as the bearer. A non-2xx answer fails the line with
 the address, the status and the start of the body; no card is asked for such a line.
 
-The speech server is the one `[speech_server]` names, called with the token in `voice/speech.token` under the data
-root.
+The speech server is the one `[speech_server]` names: called directly with the token in `voice/speech.token` under
+the data root, or, where the table names a `node`, through that node's shell (「The speech API」).
 
 ### bmo-node
 
@@ -927,7 +933,7 @@ tool」).
 | `[units.web]` | `address` and `token_file?` of the account service the script studio signs in against |
 | `[units.agency]` | optional, `address` and `token_file?` of agency, whose co-worker pool reviews what the mechanical conversion left; a line with a word left for the review waits, its `waitingOn` saying so, while none is named, and a line the conversion settles needs no agency at all |
 | `[units.gate]` | optional, `address` and `token_file?` of the gate, whose translator puts a delivery instruction into English (「bmo-gate」); one in another script goes as written while none is named |
-| `[speech_server]` | optional, the speech server the speech API forwards every model but its own to: `address`, its base address, and `node?`, the node it stands on; the engine reads its token from `voice/speech.token` under the data root |
+| `[speech_server]` | optional, the speech server the speech API forwards every model but its own to: `address`, its base address, and `node?`, the node it stands on, on whose loopback `address` then stands (「The speech API」); with no node, the engine reads its token from `voice/speech.token` under the data root |
 | `[units.artifact]` | optional, `address` and `token_file?` of the archive a narration is attached to; `brief-attach` is refused while none is named |
 | `[narration]` | optional, `voice`, the voice `brief-attach` speaks in where its caller names none |
 | `[spoken]` | optional, how the spoken words are derived: `role`, the agency role the slot is asked for (`transliterator`), `line`, the runner line its session goes out on (`search`), and `provider?` and `model?`, the road the slot is asked on, named together or not at all, the role's order picking where they are not |

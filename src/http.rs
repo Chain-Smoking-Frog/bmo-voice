@@ -1053,10 +1053,17 @@ async fn speak_by_api(
 
   let _ = store::syntheses::set_state(&context.db, id, now.state(), None).await;
   let key = speech.key(&context.settings).map_err(|why| why.to_string())?;
-  let sound =
-    api::speak(&context.clocks, &speech.address, key.as_deref(), &speech.model, &speech.voice, text)
-      .await
-      .map_err(|why| why.to_string())?;
+  let sound = api::speak(
+    &context.clocks,
+    &speech.address,
+    None,
+    key.as_deref(),
+    &speech.model,
+    &speech.voice,
+    text,
+  )
+  .await
+  .map_err(|why| why.to_string())?;
 
   tokio::fs::write(out, sound)
     .await

@@ -9,7 +9,9 @@ use axum::response::{IntoResponse, Response};
 
 use super::{Refused, Served, Took, Words, body_of, line_language, sound_path, take_in, within_bounds};
 use crate::context::Context;
+use crate::settings::SpeechServer;
 use crate::speech::api;
+use crate::speech::node::{self, NodeShell};
 use crate::store::syntheses::SpokenFrom;
 use crate::store::{self, voices};
 use crate::wire::{Model, ModelList, NewSpeech, SynthesisState};
@@ -99,6 +101,22 @@ async fn spoken_here(served: &Served, voice: String, input: String) -> Result<Ve
     .map_err(|why| Refused::failed(format!("synthesis {id}'s sound cannot be read: {why}")))
 }
 
+// How the speech server is reached: through the shell of the node the settings name for it, else from this machine
+// under the token kept here.
+async fn road_to(
+  context: &Context,
+  server: &SpeechServer,
+) -> Result<(Option<NodeShell>, Option<String>), Refused> {
+  let Some(name) = &server.node else {
+    return Ok((None, context.settings.speech_token().map_err(Refused::failed)?));
+  };
+  let shell = node::node_shell(&context.units, name.clone(), &context.clocks)
+    .await
+    .map_err(|why| Refused::failed(format!("on {name}: {why}")))?;
+
+  Ok((Some(shell), None))
+}
+
 // A line of any other model, handed on to the speech server as it stands; the server's refusal of the request keeps
 // its status.
 async fn forwarded(context: &Context, asked: &NewSpeech) -> Result<Vec<u8>, Refused> {
@@ -109,11 +127,12 @@ async fn forwarded(context: &Context, asked: &NewSpeech) -> Result<Vec<u8>, Refu
       format!("there is no model {}; the model is {OWN_MODEL}", asked.model),
     ));
   };
-  let key = context.settings.speech_token().map_err(Refused::failed)?;
+  let (shell, key) = road_to(context, server).await?;
 
   api::speak(
     &context.clocks,
     &server.address,
+    shell.as_ref(),
     key.as_deref(),
     &asked.model,
     &asked.voice,
@@ -137,8 +156,8 @@ pub(super) async fn models(State(served): State<Served>) -> Result<Json<ModelLis
   }];
 
   if let Some(server) = &context.settings.speech_server {
-    let key = context.settings.speech_token().map_err(Refused::failed)?;
-    let theirs = api::models(&context.clocks, &server.address, key.as_deref())
+    let (shell, key) = road_to(context, server).await?;
+    let theirs = api::models(&context.clocks, &server.address, shell.as_ref(), key.as_deref())
       .await
       .map_err(Refused::failed)?;
 
