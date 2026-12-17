@@ -17,6 +17,7 @@ use axum::{Json, Router};
 use futures_util::stream::{self, StreamExt};
 use serde::de::DeserializeOwned;
 use tokio::sync::broadcast;
+use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 use tower::ServiceExt;
 use tower_http::services::ServeFile;
@@ -40,6 +41,8 @@ use crate::wire::{
   Health, NewBriefing, NewEncoding, NewScriptReading, NewSynthesis, NewTranscription, Page, PageQuery,
   ScriptReading, Synthesis, SynthesisState, Transcription, Voice, VoiceServer, WaitOn, WireError,
 };
+
+mod speech_api;
 
 /// How often an idle event stream says it is still there.
 const KEEP_ALIVE: Duration = Duration::from_secs(15);
@@ -163,6 +166,8 @@ pub fn router(served: Served) -> Router {
     .route("/encodings", post(create_encoding))
     .route("/script-readings", post(create_script_reading))
     .route("/voice-servers", get(list_voice_servers))
+    .route("/v1/audio/speech", post(speech_api::speech))
+    .route("/v1/models", get(speech_api::models))
     .fallback(no_route)
     .layer(middleware::from_fn_with_state(served.clone(), authorised))
     .with_state(served)
@@ -387,36 +392,63 @@ async fn create_synthesis(
   let words =
     words_of(&served.context, asked.text, asked.spoken.as_deref(), language, asked.asked_by.clone())
       .await?;
+  let mut voice = row;
+  if let Some(style) = asked.style {
+    voice.style = style;
+  }
+  if let Some(seed) = asked.seed {
+    voice.seed = seed;
+  }
+
+  match take_in(&served, voice, words, asked.emotion, key).await? {
+    Took::New(synthesis, _) => {
+      Ok((StatusCode::CREATED, Json(waited(&served.context, synthesis))).into_response())
+    }
+    Took::Held(held) => Ok((StatusCode::OK, Json(read_by_caller(&served.context, &held))).into_response()),
+  }
+}
+
+// What taking a plain synthesis in came to: a new one with the task that speaks it, or the one another call took in
+// under its key.
+enum Took {
+  New(Synthesis, JoinHandle<()>),
+  Held(Box<store::syntheses::Row>),
+}
+
+// A plain synthesis's row written, told as created and set speaking apart, held by its caller's reads from now.
+async fn take_in(
+  served: &Served,
+  voice: voices::VoiceRow,
+  words: Words,
+  emotion: Option<String>,
+  key: Option<&str>,
+) -> Result<Took, Refused> {
   let at = crate::now_ms();
   // Held from the row's insert to its event, so no change told of it is numbered before its creation.
   let writing = served.events.write().await;
   let taken = store::syntheses::Asked {
-    voice_name: &asked.voice_name,
+    voice_name: &voice.name,
     text: &words.text,
     spoken: words.spoken.as_deref(),
-    language: language.code(),
-    emotion: asked.emotion.as_deref(),
+    language: words.language.code(),
+    emotion: emotion.as_deref(),
     key,
-    asked_by: asked.asked_by.as_deref(),
+    asked_by: words.asked_by.as_deref(),
     at,
   };
   let id = match store::syntheses::insert(&served.context.db, &taken).await? {
     store::syntheses::Taken::New(id) => id,
     // Another call with this key took its synthesis in in the moment between: that one is the answer.
-    store::syntheses::Taken::Held(held) => {
-      drop(writing);
-
-      return Ok((StatusCode::OK, Json(read_by_caller(&served.context, &held))).into_response());
-    }
+    store::syntheses::Taken::Held(held) => return Ok(Took::Held(held)),
   };
   let synthesis = Synthesis {
     id,
-    voice_name: asked.voice_name.clone(),
+    voice_name: voice.name.clone(),
     text: words.text.clone(),
     spoken: words.spoken.clone(),
-    emotion: asked.emotion.clone(),
+    emotion: emotion.clone(),
     key: key.map(str::to_owned),
-    asked_by: asked.asked_by.clone(),
+    asked_by: words.asked_by.clone(),
     state: SynthesisState::Waiting,
     wait: None,
     waiting_on: None,
@@ -427,14 +459,6 @@ async fn create_synthesis(
 
   writing.record(SYNTHESIS_CREATED, &synthesis).await?;
   drop(writing);
-
-  let mut voice = row;
-  if let Some(style) = asked.style {
-    voice.style = style;
-  }
-  if let Some(seed) = asked.seed {
-    voice.seed = seed;
-  }
 
   served.context.reads.read(id, served.context.clocks.now());
   eprintln!(
@@ -448,9 +472,9 @@ async fn create_synthesis(
     keep_record(&served.context, id, &record(conversion, words.from)).await;
   }
 
-  speak_apart(Arc::clone(&served.context), served.events.clone(), id, None, voice, words);
+  let speaking = speak_apart(Arc::clone(&served.context), served.events.clone(), id, None, voice, words);
 
-  Ok((StatusCode::CREATED, Json(waited(&served.context, synthesis))).into_response())
+  Ok(Took::New(synthesis, speaking))
 }
 
 // The longest key a caller may name a line by.
@@ -719,7 +743,7 @@ fn speak_apart(
   briefing: Option<i64>,
   voice: voices::VoiceRow,
   words: Words,
-) {
+) -> JoinHandle<()> {
   let stop = context.stops.watch(synthesis);
 
   // Named before the speaking first tells it, so no read finds a synthesis that has not ended waiting on nothing.
@@ -732,12 +756,10 @@ fn speak_apart(
   );
 
   match briefing {
-    Some(briefing) => {
-      tokio::spawn(brief(context, events, briefing, synthesis, voice, words, stop));
-    }
-    None => {
-      tokio::spawn(speak(context, events, synthesis, voice, words, stop, Caller::Held));
-    }
+    Some(briefing) => tokio::spawn(brief(context, events, briefing, synthesis, voice, words, stop)),
+    None => tokio::spawn(async move {
+      speak(context, events, synthesis, voice, words, stop, Caller::Held).await;
+    }),
   }
 }
 
@@ -1033,7 +1055,8 @@ async fn speak_by_api(
   let key = speech.key(&context.settings).map_err(|why| why.to_string())?;
   let sound =
     api::speak(&context.clocks, &speech.address, key.as_deref(), &speech.model, &speech.voice, text)
-      .await?;
+      .await
+      .map_err(|why| why.to_string())?;
 
   tokio::fs::write(out, sound)
     .await

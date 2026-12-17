@@ -205,6 +205,42 @@ impl WaitOn {
   }
 }
 
+/// A line asked in the shape of OpenAI's `POST /v1/audio/speech`, its field names that shape's own.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct NewSpeech {
+  /// `fish-s2-pro`, which the engine speaks itself, or a model of its speech server.
+  pub model: String,
+  /// The voice's name as the model knows it.
+  pub voice: String,
+  /// The words to say, spoken as given, at most 10,000 characters.
+  pub input: String,
+  /// `opus`, which an absent one means.
+  #[serde(default)]
+  pub response_format: Option<String>,
+}
+
+/// One model of the speech API, in the shape of OpenAI's.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Model {
+  pub id: String,
+  #[serde(default = "model_object")]
+  pub object: String,
+  #[serde(default)]
+  pub owned_by: String,
+}
+
+fn model_object() -> String {
+  "model".to_owned()
+}
+
+/// The speech API's models, in the shape of OpenAI's list.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ModelList {
+  pub object: String,
+  pub data: Vec<Model>,
+}
+
 /// A text to speak.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]

@@ -39,6 +39,17 @@ pub struct Units {
   pub gate: Option<Unit>,
 }
 
+/// The speech server the speech API forwards every model the engine does not speak itself (`docs/boundary-api.md`,
+/// 「The speech API」).
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SpeechServer {
+  /// The server's base address, which `/v1/audio/speech` and `/v1/models` stand under.
+  pub address: String,
+  /// The node it stands on, which the scripts that bring it up reach.
+  pub node: Option<String>,
+}
+
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Settings {
@@ -56,6 +67,9 @@ pub struct Settings {
   /// stands in.
   pub synth: Option<PathBuf>,
   pub units: Units,
+  /// The speech server behind the speech API; none where the deployment names none.
+  #[serde(default)]
+  pub speech_server: Option<SpeechServer>,
   /// The script studio's deployment values.
   #[serde(default)]
   pub studio: Studio,
@@ -231,6 +245,11 @@ impl Settings {
     self.voice_folder().join("voice.token")
   }
 
+  /// The token the speech server checks.
+  pub fn speech_token_file(&self) -> PathBuf {
+    self.voice_folder().join("speech.token")
+  }
+
   /// A file under the data root's `env/`.
   pub fn env_file(&self, name: &str) -> PathBuf {
     self.data_root.join("env").join(name)
@@ -238,12 +257,12 @@ impl Settings {
 
   /// The token a file under `env/` holds, trimmed; none where it holds none.
   pub fn token(&self, name: &str) -> Result<Option<String>, Unread> {
-    let path = self.env_file(name);
-    let text =
-      std::fs::read_to_string(&path).map_err(|why| Unread(format!("{}: {why}", path.display())))?;
-    let token = text.trim();
+    token_in(&self.env_file(name))
+  }
 
-    Ok((!token.is_empty()).then(|| token.to_owned()))
+  /// The token the speech server is called with.
+  pub fn speech_token(&self) -> Result<Option<String>, Unread> {
+    token_in(&self.speech_token_file())
   }
 
   /// The token a unit is called with, where it names a file.
@@ -253,4 +272,12 @@ impl Settings {
       None => Ok(None),
     }
   }
+}
+
+// The token a file holds, trimmed; none where it holds none.
+fn token_in(path: &Path) -> Result<Option<String>, Unread> {
+  let text = std::fs::read_to_string(path).map_err(|why| Unread(format!("{}: {why}", path.display())))?;
+  let token = text.trim();
+
+  Ok((!token.is_empty()).then(|| token.to_owned()))
 }
