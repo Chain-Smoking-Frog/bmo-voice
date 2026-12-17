@@ -17,6 +17,8 @@ export interface Settings {
   data_root: string;
   synth?: string;
   units: { node: Unit };
+  // The speech server the engine forwards to, and the node it stands on.
+  speech_server?: { address: string; node?: string };
 }
 
 // Where the voices stand (`weights/checkpoints.toml`): under the data root here, and under the account's home on a
@@ -24,6 +26,7 @@ export interface Settings {
 interface Checkpoints {
   voices: string;
   node_place: string;
+  node_speech_voices: string;
 }
 
 // The top of the release the scripts stand in.
@@ -81,8 +84,16 @@ export function nodeTokenPath(): string {
   return join(voiceFolder(), "voice.token");
 }
 
+// The token the speech server checks, which the engine calls it with.
+export function speechTokenPath(): string {
+  return join(voiceFolder(), "speech.token");
+}
+
 // The server's folder under the account's home on a voice node.
 export const nodePlace: string = checkpoints.node_place;
+
+// The speech server's installed voices under that folder, which no push carries or clears.
+export const nodeSpeechVoices: string = checkpoints.node_speech_voices;
 
 // The folder of the voice's Python side: the one the settings name, else `synth/` beside the scripts.
 export function synthFolder(): string {

@@ -19,12 +19,11 @@
 // directory laid out the same and holding nothing else, which is what lets a request name a voice by its place under
 // that directory. The unit and the token file are the node's own, beside them.
 
-import { createHash } from "node:crypto";
 import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
-import { NodeShellError, nodeHome } from "./lib/node-shell";
+import { awaitBuild, carryFile, digestOf, mustRun, NodeRefused, nodeHome, startBuild, untilAnswers } from "./lib/node-shell";
 import { dataFile, nodeTokenPath, releaseRoot, voicesFolder } from "./lib/settings";
 import { nowSeconds, store } from "./lib/store";
 import {
@@ -65,11 +64,6 @@ const engineFile = join(releaseRoot, "synth/engine.toml");
 const usage = "usage: bun scripts/voice-node.ts nodes | adapter <verb> --node <name> --placed <name,...> | setup|push|sync|health|speak [--node <name>]";
 
 const unit = "bmo-voice-server.service";
-// How often a freshly restarted server is asked again whether it answers, until it does or its process has ended.
-const upPollMs = 1_000;
-// How often the node is asked whether building the engine environment, which downloads torch and the engine's
-// packages, is done.
-const setupPollMs = 5_000;
 // The machine's own certificate store. A node may stand behind a proxy that signs what it passes with a certificate
 // only that store trusts, so the downloads are made to trust it rather than the bundles uv and Python carry.
 const systemCerts = "/etc/ssl/certs/ca-certificates.crt";
@@ -82,9 +76,6 @@ function fail(why: string): never {
   console.error(`voice-node: ${why}`);
   process.exit(1);
 }
-
-// What stops the work on one node. The other nodes go on, and the verb fails once they are done.
-class NodeRefused extends Error {}
 
 // One node being worked on: its name, which opens every line said about it, and its shell.
 interface VoiceNode {
@@ -130,22 +121,7 @@ async function everyNode(work: (node: VoiceNode) => Promise<void>): Promise<void
   }
 }
 
-// One command on the node, which has to succeed; what it printed is passed through.
-async function onNode(node: VoiceNode, command: string, input?: string): Promise<string> {
-  let ran;
-
-  try {
-    ran = await node.shell.run(command, input);
-  } catch (error) {
-    throw new NodeRefused(error instanceof NodeShellError ? error.message : String(error));
-  }
-
-  if (ran.code !== 0) {
-    throw new NodeRefused(`the node refused: ${command.split("\n")[0]}\n${ran.stderr.trim().slice(-2_000)}`);
-  }
-
-  return ran.stdout;
-}
+const onNode = (node: VoiceNode, command: string, input?: string): Promise<string> => mustRun(node.shell, command, input);
 
 // The token every voice node is asked with, made the first time it is wanted and kept 0600 under the voice's folder.
 function token(): string {
@@ -176,24 +152,11 @@ const engine = Bun.TOML.parse(readFileSync(engineFile, "utf8")) as Engine;
 // on its longest piece (docs/voice-plan.md, 「The synthesiser」), so only a 12 GB card takes it.
 const leastCardMib = 12_000;
 
-// What one command carries of a base weight file to a node; a hub node takes a transfer this size whole.
-const sliceBytes = 256 * 1024 * 1024;
-
 // The base weights on this machine: the pinned revision's snapshot in the account's Hugging Face cache.
 function baseSnapshot(): string {
   const hub = process.env.HF_HUB_CACHE ?? join(process.env.HF_HOME ?? join(homedir(), ".cache/huggingface"), "hub");
 
   return join(hub, `models--${engine.base.repository.replace("/", "--")}`, "snapshots", engine.base.revision);
-}
-
-async function digestOf(path: string): Promise<string> {
-  const hash = createHash("sha256");
-
-  for await (const chunk of Bun.file(path).stream()) {
-    hash.update(chunk);
-  }
-
-  return hash.digest("hex");
 }
 
 // Every base weight file this machine holds as the declaration says, checked once for every node a verb sets up.
@@ -225,7 +188,7 @@ async function placeBase(node: VoiceNode): Promise<void> {
   const place = `${VOICE_PLACE}/${BASE_PLACE}`;
   const home = await nodeHome(node.shell);
 
-  await onNode(node, `mkdir -p ~/${place}/.incoming`);
+  await onNode(node, `mkdir -p ~/${place}`);
 
   for (const file of engine.base.file) {
     const standing = (await onNode(node, `sha256sum ~/${place}/${file.name} 2>/dev/null | cut -c1-64 || true`)).trim();
@@ -234,34 +197,10 @@ async function placeBase(node: VoiceNode): Promise<void> {
       continue;
     }
 
-    const source = Bun.file(join(await localBase(), file.name));
-    const slices = Math.max(1, Math.ceil(file.bytes / sliceBytes));
+    const source = join(await localBase(), file.name);
 
-    say(node, `carrying ${file.name} (${(file.bytes / 2 ** 20).toFixed(0)} MiB, ${slices} slices)`);
-
-    for (let at = 0; at < slices; at++) {
-      const bytes = new Uint8Array(await source.slice(at * sliceBytes, Math.min(file.bytes, (at + 1) * sliceBytes)).arrayBuffer());
-
-      try {
-        await node.shell.put(`${home}/${place}/.incoming/${file.name}.${String(at).padStart(4, "0")}`, bytes);
-      } catch (error) {
-        throw new NodeRefused(error instanceof Error ? error.message : String(error));
-      }
-    }
-
-    const joined = (await onNode(node, [
-      `cd ~/${place}/.incoming`,
-      `cat ${file.name}.[0-9][0-9][0-9][0-9] > ${file.name}`,
-      `rm -f ${file.name}.[0-9][0-9][0-9][0-9]`,
-      `sha256sum ${file.name} | cut -c1-64`,
-    ].join(" && "))).trim();
-
-    if (joined !== file.sha256) {
-      await onNode(node, `rm -f ~/${place}/.incoming/${file.name}`);
-      throw new NodeRefused(`${file.name} arrived with another digest than synth/engine.toml declares`);
-    }
-
-    await onNode(node, `mv ~/${place}/.incoming/${file.name} ~/${place}/${file.name}`);
+    say(node, `carrying ${file.name} (${(file.bytes / 2 ** 20).toFixed(0)} MiB)`);
+    await carryFile(node.shell, source, `${home}/${place}`, file.name, file.sha256);
   }
 
   say(node, `the base weights ${engine.base.repository}@${engine.base.revision.slice(0, 8)} stand under ~/${place}, every file checked`);
@@ -303,9 +242,6 @@ function unitText(): string {
   ].join("\n");
 }
 
-// Building takes longer than a hub node lets one command run, so it runs apart on the node, its output in
-// `setup.log` and its exit in `setup.code`, while the base weights are carried beside it; the node is then asked after
-// until the code is there.
 async function setup(node: VoiceNode): Promise<void> {
   const code = engine.code;
   const steps = [
@@ -322,35 +258,11 @@ async function setup(node: VoiceNode): Promise<void> {
     `(cd fish-speech && UV_SYSTEM_CERTS=1 SSL_CERT_FILE=${systemCerts} ~/.local/bin/uv sync --frozen --python ${code.python} --extra ${code.extra} ${code.leave_out.map((name) => `--no-install-package ${name}`).join(" ")})`,
   ].join(" && ");
 
-  // The build holds setup.lock from before this returns until it has written its exit, so a lock let go with no exit
-  // written is the build gone without one; a second setup waits on the lock for the first to end.
-  await onNode(node, `mkdir -p ~/${VOICE_PLACE} && cd ~/${VOICE_PLACE} && exec 9> setup.lock && flock 9 && rm -f setup.code && (setsid sh -c '${steps}; echo $? > setup.code' > setup.log 2>&1 < /dev/null &) && exec 9>&-`);
+  await startBuild(node.shell, VOICE_PLACE, "setup", steps);
   say(node, `building on the node; its output is ~/${VOICE_PLACE}/setup.log there`);
   await placeBase(node);
-
-  for (;;) {
-    const done = (await onNode(node, `cd ~/${VOICE_PLACE} && if [ -f setup.code ]; then cat setup.code; elif flock -n -s setup.lock true 2>/dev/null; then [ -f setup.code ] && cat setup.code || echo gone; fi`)).trim();
-
-    if (done === "gone") {
-      throw new NodeRefused(`building ended without writing its exit; ~/${VOICE_PLACE}/setup.log on the node says how far it got`);
-    }
-
-    if (done !== "") {
-      const tail = await onNode(node, `tail -n 15 ~/${VOICE_PLACE}/setup.log`);
-
-      console.log(tail);
-
-      if (done !== "0") {
-        throw new NodeRefused(`building ended with ${done}`);
-      }
-
-      say(node, `the engine environment of fish-speech@${code.commit.slice(0, 8)} is on the node`);
-
-      return;
-    }
-
-    await Bun.sleep(setupPollMs);
-  }
+  await awaitBuild(node.shell, VOICE_PLACE, "setup");
+  say(node, `the engine environment of fish-speech@${code.commit.slice(0, 8)} is on the node`);
 }
 
 // What a push would bring a node now, as the stamp it leaves there.
@@ -419,38 +331,17 @@ async function sync(node: VoiceNode): Promise<void> {
   await push(node);
 }
 
-// The server's health, said. Waiting, as after a restart, it is asked again until it answers, however long that
-// takes, and only the server's process ending ends the wait: its unit failed or stopped, or restarting it after a
-// crash. Otherwise one answer that is not there throws.
+// The server's health, said. Waiting, as after a restart, it is asked again until it answers or its process has
+// ended. Otherwise one answer that is not there throws.
 async function health(node: VoiceNode, waiting = false): Promise<void> {
-  let restarts: string | null = null;
+  const ask = () => voiceNodeHealth(node.shell);
+  const answered = waiting
+    ? await untilAnswers(node.shell, unit, ask)
+    : await ask().catch((error: unknown) => {
+        throw new NodeRefused(`the server did not answer: ${error instanceof Error ? error.message : String(error)}`);
+      });
 
-  for (;;) {
-    try {
-      say(node, JSON.stringify(await voiceNodeHealth(node.shell)));
-
-      return;
-    } catch (error) {
-      const why = error instanceof Error ? error.message : String(error);
-
-      if (!waiting) {
-        throw new NodeRefused(`the server did not answer: ${why}`);
-      }
-
-      const shown = await onNode(node, `systemctl --user show -p ActiveState -p SubState -p NRestarts ${unit} || true`);
-      const state = new Map(shown.split("\n").filter((line) => line.includes("=")).map((line) => [line.slice(0, line.indexOf("=")), line.slice(line.indexOf("=") + 1).trim()]));
-      const active = state.get("ActiveState") ?? "";
-      const crashed = state.get("SubState") === "auto-restart" || (restarts !== null && state.get("NRestarts") !== restarts);
-
-      if (active === "failed" || active === "inactive" || crashed) {
-        throw new NodeRefused(`the server's unit is ${crashed ? "restarting it after it ended" : active} and the server did not answer: ${why}`);
-      }
-
-      restarts ??= state.get("NRestarts") ?? null;
-    }
-
-    await Bun.sleep(upPollMs);
-  }
+  say(node, JSON.stringify(answered));
 }
 
 // The voice node list, shown. Which nodes it holds is the card arbiter's to change, through the adapter below.

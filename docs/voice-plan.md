@@ -659,6 +659,49 @@ the voice nodes. What a caller does with the sound is the caller's.
 - **A piece the card runs out of memory for is spoken once more,** as its sentences one by one on an emptied cache,
   each cut at its clauses into parts of at most 170 characters; only a second shortfall fails the line.
 
+## The speech server
+
+- **It is a speech API in the shape of OpenAI's,** `synth/voice-speech.py`, whose one model is `supertonic-rvc`:
+  Supertonic 3 reads the line in one of its built-in voices and Applio's RVC v2 converter gives it an installed
+  voice's timbre. The engine forwards to it every model but its own (`docs/boundary-api.md`, 「The speech API」), and
+  any client of that shape may call it.
+- **It listens on the address `[speech_server]` names,** on the node that table names, over plain HTTP, and every
+  call carries its token as the bearer: the one in `voice/speech.token` under the data root, made the first time the
+  scripts want it.
+
+| Route | What it answers |
+|---|---|
+| `POST /v1/audio/speech` with `model`, `voice`, `input`, `response_format?` | the line whole, OGG/Opus at 48 kHz; `opus` is the one format |
+| `GET /v1/models` | the list, `supertonic-rvc` alone |
+| `GET /v1/voices` | `voices`, the installed voices' names |
+
+- **A refusal is `{"error": {"code", "message"}}`:** `unauthorized` (401), `bad-request` (400), `unknown-model`
+  (400), `unsupported-format` (400), `unsayable-input` (400, characters Supertonic reads none of),
+  `voice-not-installed` (404) and `speaking-failed` (500).
+- **A voice is installed by name,** a folder under `bmo-voice/speech-voices/` on the node holding the RVC
+  `model.pth`, its `model.index` and `voice.toml`: `engine = "supertonic-rvc"`, `base_voice` (the Supertonic voice
+  that reads), `language` (the language Supertonic reads in), `f0_median_hz` (the median pitch of the voice),
+  `index_rate` and `protect` (RVC's own). The folders are read at every call, so an installed or replaced voice is
+  spoken in from the next line on with nothing restarted. A voice stands on that node alone: no push of this server
+  or of the voice servers carries or clears it.
+- **A line is read a sentence at a time,** cut as the mouth cuts one, each sentence shifted by the whole semitones,
+  an octave at most either way, that bring its median pitch to the voice's `f0_median_hz`, and the sentences are
+  joined with a pause.
+- **Each line is spoken by a process of its own, one at a time,** which tries the card lock (「How it holds the
+  card」) once, without waiting: where it gets it, the converter runs on the card until the line ends; otherwise, and
+  again from the start where the card runs out of memory, it runs on the processor. Supertonic runs on the
+  processor. It asks the card arbiter for no turn and never makes a resting model give way, and between lines
+  nothing of it is on the card. The line's words are never logged.
+- **Its environment** is `bmo-voice/applio/`, Applio checked out at the commit `synth/speech.toml` pins with its
+  virtual environment inside, which also holds the Supertonic package that file pins; Supertonic's model stands in
+  `bmo-voice/supertonic/`.
+- **`scripts/voice-speech.ts` builds and feeds it,** on the node `--node` names or else `[speech_server]`'s: `setup`
+  builds the environment and fetches the models; `push` copies the server file and the token, writes the unit
+  `bmo-voice-speech.service`, restarts it, waits until it answers and leaves the stamp `bmo-voice/speech-pushed`;
+  `sync` pushes only where that stamp differs; `install <name> --from <folder>` carries a voice's three files,
+  checks each by its digest, puts the folder in place whole and asks the server to list the name; `voices` and
+  `health` ask the running server.
+
 ## What the sound carries
 
 - **Nothing is laid over the voice:** no band filter, bit reduction, noise or imitation, on any road. The one change

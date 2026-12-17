@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+
 import { hubDownload, hubExec, hubUpload } from "./hub";
 import { nodeLogin } from "./node";
 
@@ -205,4 +207,136 @@ export async function nodeHome(shell: NodeShell): Promise<string> {
   }
 
   return home;
+}
+
+// ------------------------------------------------------------------------- what the node scripts build on a shell
+
+// What stops the work on one node: a command that failed there, or a server that did not come up.
+export class NodeRefused extends Error {}
+
+// How often a freshly restarted server is asked again whether it answers, until it does or its process has ended.
+const upPollMs = 1_000;
+// How often the node is asked whether a build, which downloads torch and a model's packages, is done.
+const buildPollMs = 5_000;
+// What one command carries of a large file to a node; a hub node takes a transfer this size whole.
+const sliceBytes = 256 * 1024 * 1024;
+
+// One command on the node, which has to succeed; what it printed is passed through.
+export async function mustRun(shell: NodeShell, command: string, input?: string): Promise<string> {
+  let ran;
+
+  try {
+    ran = await shell.run(command, input);
+  } catch (error) {
+    throw new NodeRefused(error instanceof NodeShellError ? error.message : String(error));
+  }
+
+  if (ran.code !== 0) {
+    throw new NodeRefused(`the node refused: ${command.split("\n")[0]}\n${ran.stderr.trim().slice(-2_000)}`);
+  }
+
+  return ran.stdout;
+}
+
+export async function digestOf(path: string): Promise<string> {
+  const hash = createHash("sha256");
+
+  for await (const chunk of Bun.file(path).stream()) {
+    hash.update(chunk);
+  }
+
+  return hash.digest("hex");
+}
+
+// A file of this machine carried into `folder`, an absolute path on the node, under `name`: sent a slice a command,
+// joined apart and checked by its digest before it takes the name.
+export async function carryFile(shell: NodeShell, source: string, folder: string, name: string, sha256: string): Promise<void> {
+  const file = Bun.file(source);
+  const apart = `${shellWord(folder)}/.incoming`;
+  const word = shellWord(name);
+
+  await mustRun(shell, `mkdir -p ${apart}`);
+
+  for (let at = 0; at < Math.max(1, Math.ceil(file.size / sliceBytes)); at++) {
+    const bytes = new Uint8Array(await file.slice(at * sliceBytes, Math.min(file.size, (at + 1) * sliceBytes)).arrayBuffer());
+
+    try {
+      await shell.put(`${folder}/.incoming/${name}.${String(at).padStart(4, "0")}`, bytes);
+    } catch (error) {
+      throw new NodeRefused(error instanceof Error ? error.message : String(error));
+    }
+  }
+
+  const joined = (await mustRun(shell, [
+    `cd ${apart}`,
+    `cat ${word}.[0-9][0-9][0-9][0-9] > ${word}`,
+    `rm -f ${word}.[0-9][0-9][0-9][0-9]`,
+    `sha256sum ${word} | cut -c1-64`,
+  ].join(" && "))).trim();
+
+  if (joined !== sha256) {
+    await mustRun(shell, `rm -f ${apart}/${word}`);
+    throw new NodeRefused(`${name} arrived with another digest than it left with`);
+  }
+
+  await mustRun(shell, `mv ${apart}/${word} ${shellWord(folder)}/${word}`);
+}
+
+// Building takes longer than a hub node lets one command run, so `steps` run apart on the node, in `place` under the
+// account's home, their output in `<name>.log` and their exit in `<name>.code`. The build holds `<name>.lock` from
+// before this returns until it has written its exit, so a lock let go with no exit written is the build gone without
+// one; a second build waits on the lock for the first to end.
+export async function startBuild(shell: NodeShell, place: string, name: string, steps: string): Promise<void> {
+  const apart = shellWord(`${steps}; echo $? > ${name}.code`);
+
+  await mustRun(shell, `mkdir -p ~/${place} && cd ~/${place} && exec 9> ${name}.lock && flock 9 && rm -f ${name}.code && (setsid sh -c ${apart} > ${name}.log 2>&1 < /dev/null &) && exec 9>&-`);
+}
+
+// The build started as `name` waited for to its exit, which has to be 0; the end of its log is passed through.
+export async function awaitBuild(shell: NodeShell, place: string, name: string): Promise<void> {
+  for (;;) {
+    const done = (await mustRun(shell, `cd ~/${place} && if [ -f ${name}.code ]; then cat ${name}.code; elif flock -n -s ${name}.lock true 2>/dev/null; then [ -f ${name}.code ] && cat ${name}.code || echo gone; fi`)).trim();
+
+    if (done === "gone") {
+      throw new NodeRefused(`building ended without writing its exit; ~/${place}/${name}.log on the node says how far it got`);
+    }
+
+    if (done !== "") {
+      console.log(await mustRun(shell, `tail -n 15 ~/${place}/${name}.log`));
+
+      if (done !== "0") {
+        throw new NodeRefused(`building ended with ${done}`);
+      }
+
+      return;
+    }
+
+    await Bun.sleep(buildPollMs);
+  }
+}
+
+// A freshly restarted server asked with `ask` until it answers, however long that takes; only the server's process
+// ending ends the wait: its unit failed or stopped, or restarting it after a crash.
+export async function untilAnswers<T>(shell: NodeShell, unit: string, ask: () => Promise<T>): Promise<T> {
+  let restarts: string | null = null;
+
+  for (;;) {
+    try {
+      return await ask();
+    } catch (error) {
+      const why = error instanceof Error ? error.message : String(error);
+      const shown = await mustRun(shell, `systemctl --user show -p ActiveState -p SubState -p NRestarts ${unit} || true`);
+      const state = new Map(shown.split("\n").filter((line) => line.includes("=")).map((line) => [line.slice(0, line.indexOf("=")), line.slice(line.indexOf("=") + 1).trim()]));
+      const active = state.get("ActiveState") ?? "";
+      const crashed = state.get("SubState") === "auto-restart" || (restarts !== null && state.get("NRestarts") !== restarts);
+
+      if (active === "failed" || active === "inactive" || crashed) {
+        throw new NodeRefused(`the server's unit is ${crashed ? "restarting it after it ended" : active} and the server did not answer: ${why}`);
+      }
+
+      restarts ??= state.get("NRestarts") ?? null;
+    }
+
+    await Bun.sleep(upPollMs);
+  }
 }

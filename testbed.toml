@@ -114,6 +114,12 @@ id = "voice-nodes"
 phase = "after-health"
 command = "bun scripts/voice-node.ts sync"
 
+# The speech server's node brought up to date the same way, where the settings name one; no voice is carried.
+[[deploy.step]]
+id = "speech-server"
+phase = "after-health"
+command = "bun scripts/voice-speech.ts sync"
+
 # This service's standing line in every agent's brain, declared once the service is up (the brain's
 # docs/boundary-api.md, 「Declarations and holders」); a machine with no brain passes.
 [[deploy.step]]

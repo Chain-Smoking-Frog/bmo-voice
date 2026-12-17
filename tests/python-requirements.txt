@@ -2,5 +2,6 @@
 # (synth/voice-node-requirements.txt). The declaration's setup makes tests/.venv from this file.
 numpy==1.26.4
 soundfile==0.14.0
+soxr==1.1.0
 cffi==2.1.1
 pycparser==3.0

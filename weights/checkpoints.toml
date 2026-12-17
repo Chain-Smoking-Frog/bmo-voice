@@ -15,6 +15,10 @@ references = "voice/voices/reference"
 # (`s2-pro/`), which `synth/engine.toml` pins.
 node_place = "bmo-voice"
 
+# Under that folder on the speech server's node: the voices installed there, one folder each, holding `voice.toml`,
+# `model.pth` and `model.index`. They are put there by name and stand on that node alone.
+node_speech_voices = "speech-voices"
+
 # The base weights stand on the operations machine as their pinned revision's snapshot in the account's Hugging Face
 # cache, where `setup` carries them to each node from.
 base_model_cache = "huggingface"

@@ -34,6 +34,8 @@
 |---|---|---|
 | Fish Audio S2-Pro 베이스 가중치 | `synth/engine.toml`이 고정한 리비전의 [`fishaudio/s2-pro`](https://huggingface.co/fishaudio/s2-pro). `setup`이 각 노드로 옮깁니다 | Fish Audio Research License: 연구·비상업 용도만 |
 | 엔진 코드 fish-speech | `synth/engine.toml`이 고정한 커밋의 [`fishaudio/fish-speech`](https://github.com/fishaudio/fish-speech) | 자체 라이선스 |
+| 음성 API 서버가 읽는 데 쓰는 Supertonic 3 | `synth/speech.toml`이 고정한 리비전의 [`Supertone/supertonic-3`](https://huggingface.co/Supertone/supertonic-3). 서버의 `setup`이 받아 옵니다 | OpenRAIL-M |
+| 음성 API 서버의 RVC 변환기 Applio | `synth/speech.toml`이 고정한 커밋의 [`IAHispano/Applio`](https://github.com/IAHispano/Applio) | MIT |
 | 받아쓰기와 목소리 측정용 Whisper | [`openai/whisper-large-v3-turbo`](https://huggingface.co/openai/whisper-large-v3-turbo) | MIT |
 | 학습된 목소리 | 이 저장소의 스크립트로 내 에이전트의 녹음에 직접 학습하거나, BMO 목소리 [`ahas-io/bmo-voice`](https://huggingface.co/ahas-io/bmo-voice)를 voices 폴더 아래에 복사 | 베이스와 같음: Fish Audio Research License |
 
@@ -52,7 +54,7 @@
 | `scripts/` | 노드 및 학습 스크립트. 독립된 Bun 프로젝트로, 음성 노드 설치·푸시·동기화·상태 확인·발화·카드 어댑터, 음성 설치와 검사, 음성 이름, 카드에 배치되는 학습 단계, 학습 대사 작성을 담고 있습니다 |
 | `src/` | 크레이트. 설정, 저장소, 이벤트 로그, 클라이언트, MCP 서버, OpenAPI 문서, 스크립트 규칙, 음성 노드, 라우트, 문서 낭독, 스크립트 스튜디오 서버, 그리고 `voice-server`, `bmo-voice`, `script-studio` 바이너리 |
 | `studio/` | 스크립트 스튜디오의 미디어 도구. Python 스크립트가 함께 있는 Bun 프로젝트(`studio/lib/`, `studio/scripts/`, `studio/fixtures/`)이며, 화면인 `studio/client/`는 bmo-ui 기반 Nuxt 프로젝트입니다 |
-| `synth/` | 실제로 말하는 부분. Fish S2-Pro 발화기와 음성 서버, 엔진의 고정 설치본(`engine.toml`), 인코더, 전사기, 명료도 측정, 도구 엔트리와 그 스키마, 음성 환경의 고정된 패키지 목록 |
+| `synth/` | 실제로 말하는 부분. Fish S2-Pro 발화기와 음성 서버, 엔진의 고정 설치본(`engine.toml`), 음성 API 서버와 그 고정 환경(`speech.toml`), 인코더, 전사기, 명료도 측정, 도구 엔트리와 그 스키마, 음성 환경의 고정된 패키지 목록 |
 | `tests/` | 이 저장소의 크레이트와 노드 스크립트에 대한 모든 테스트(언어 무관) |
 | `tools/` | 음성의 호스팅 도구. 각각 매니페스트·스키마·테스트를 갖춘 워크스페이스 크레이트이며, `tools/servers/`는 세션이 음성 서버 상태를 읽는 `voice/servers` 엔트리입니다 |
 | `weights/` | 음성 가중치에 대한 선언. 음성 서버의 카드 선언과 음성 및 기반 모델의 위치를 담으며, 가중치 자체는 넣지 않습니다 |

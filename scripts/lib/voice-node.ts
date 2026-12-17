@@ -174,6 +174,23 @@ export function voicesLaying(place: string): string {
   ].join(" && ");
 }
 
+// The node's line that puts the voice uploaded into `.incoming-<name>` under the speech voices folder, a place under
+// the account's home, in the place of the voice of that name. The speech server lists no hidden folder, so it never
+// meets half a voice.
+export function speechVoiceLaying(folder: string, name: string): string {
+  const incoming = shellWord(`.incoming-${name}`);
+  const previous = shellWord(`.previous-${name}`);
+  const standing = shellWord(name);
+
+  return [
+    `cd ~/${shellWord(folder)}`,
+    `rm -rf ${previous} ${incoming}/.incoming`,
+    `if [ -e ${standing} ]; then mv ${standing} ${previous}; fi`,
+    `mv ${incoming} ${standing}`,
+    `rm -rf ${previous}`,
+  ].join(" && ");
+}
+
 // The stamp of one push, as the hex of a digest. The token goes in only as its own digest, so the stamp standing on
 // the node says nothing about it beyond whether it moved.
 export function voicePushStamp(push: VoicePush): string {

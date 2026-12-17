@@ -23,6 +23,7 @@ mod script_figures;
 mod service_token;
 mod speech_api;
 mod speech_road;
+mod speech_server;
 mod spoken_kept_words;
 mod spoken_numbers;
 mod spoken_words;
