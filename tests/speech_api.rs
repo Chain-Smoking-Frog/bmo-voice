@@ -318,6 +318,34 @@ async fn a_request_the_speech_api_does_not_take_is_refused_and_nothing_taken_in(
   assert_eq!(listed["data"].as_array().map(Vec::len), Some(1), "{listed}");
 }
 
+#[tokio::test]
+async fn a_speech_server_that_is_down_fails_the_list_of_models_naming_it() {
+  let scratch = Scratch::new().await;
+  let mut served = served_with(&scratch, None, None, Clocks::default()).await;
+  // A port bound and let go, so nothing answers on it.
+  let at = {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("a port");
+
+    listener.local_addr().expect("its address")
+  };
+
+  name_server(&scratch, &mut served, at).await;
+
+  let (status, refused) = call(&router(served), "GET", "/v1/models", None).await;
+
+  assert_eq!(
+    (status, &refused["code"]),
+    (StatusCode::INTERNAL_SERVER_ERROR, &json!("failed")),
+    "{refused}"
+  );
+  assert!(
+    refused["error"]
+      .as_str()
+      .is_some_and(|why| why.contains(&format!("http://{at} did not answer"))),
+    "{refused}"
+  );
+}
+
 /// Ends once `holds` does, looked at again for a bounded while.
 async fn until(what: &str, mut holds: impl AsyncFnMut() -> bool) {
   for _ in 0..400 {
