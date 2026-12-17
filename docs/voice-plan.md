@@ -665,9 +665,10 @@ the voice nodes. What a caller does with the sound is the caller's.
   Supertonic 3 reads the line in one of its built-in voices and Applio's RVC v2 converter gives it an installed
   voice's timbre. The engine forwards to it every model but its own (`docs/boundary-api.md`, 「The speech API」), and
   any client of that shape may call it.
-- **It listens on the address `[speech_server]` names,** on the node that table names, over plain HTTP, and every
-  call carries its token as the bearer: the one in `voice/speech.token` under the data root, made the first time the
-  scripts want it.
+- **It listens on the address `[speech_server]` names,** on the loopback of the node that table names, over plain
+  HTTP, and is reached only through that node's shell: the engine and the scripts ask it from the node. Every call
+  carries its token as the bearer: the one in `voice/speech.token` under the data root, made the first time the
+  scripts want it, of which `push` leaves the node its own copy, `~/.config/bmo-voice/speech.token`.
 
 | Route | What it answers |
 |---|---|
@@ -697,11 +698,10 @@ the voice nodes. What a caller does with the sound is the caller's.
   `bmo-voice/supertonic/`.
 - **`scripts/voice-speech.ts` builds and feeds it,** on the node `--node` names or else `[speech_server]`'s: `setup`
   builds the environment and fetches the models; `push` copies the server file and the token, writes the unit
-  `bmo-voice-speech.service`, restarts it, waits until it answers on its node, fails where this machine then cannot
-  reach it at its address, and leaves the stamp `bmo-voice/speech-pushed`;
-  `sync` pushes only where that stamp differs; `install <name> --from <folder>` carries a voice's three files,
-  checks each by its digest, puts the folder in place whole and asks the server to list the name; `voices` and
-  `health` ask the running server.
+  `bmo-voice-speech.service`, restarts it, waits until it answers on its node, and leaves the stamp
+  `bmo-voice/speech-pushed`; `sync` pushes only where that stamp differs; `install <name> --from <folder>` carries a
+  voice's three files, checks each by its digest, puts the folder in place whole and asks the server to list the
+  name; `voices` and `health` ask the running server.
 
 ## What the sound carries
 

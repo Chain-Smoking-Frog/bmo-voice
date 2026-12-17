@@ -9,9 +9,9 @@
 //   bun scripts/voice-speech.ts install <name> --from <folder> [--node <name>]
 //       the folder's `voice.toml`, `model.pth` and `model.index` put on the node as the voice `<name>`
 //
-// The server is the one the settings' `[speech_server]` names: it listens on that address, and the node is the one it
-// names where `--node` names none. With no such table, or no node named, `sync` does nothing. No push carries a
-// voice: a voice stands on the node from its install on.
+// The server is the one the settings' `[speech_server]` names: it listens on that address on its node, and is asked
+// only through that node's shell; the node is the one the table names where `--node` names none. With no such table,
+// or no node named, `sync` does nothing. No push carries a voice: a voice stands on the node from its install on.
 
 import { existsSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
@@ -78,7 +78,7 @@ async function theNode(): Promise<Node> {
   return { name, shell: await voiceNodeShell(name) };
 }
 
-// The server's address as the settings give it, which it listens on and is asked at.
+// The server's address as the settings give it, which it listens on and is asked at on its node.
 function address(): URL {
   const server = settings().speech_server;
 
@@ -109,29 +109,16 @@ function token(): string {
   return kept.token;
 }
 
-async function ask<T>(path: string): Promise<T> {
-  const answer = await fetch(new URL(path, address()), {
-    headers: { authorization: `Bearer ${token()}` },
-    signal: AbortSignal.timeout(askMs),
-  });
-
-  if (!answer.ok) {
-    throw new Error(`the server answered ${answer.status}`);
-  }
-
-  return (await answer.json()) as T;
-}
-
-const installedVoices = async (): Promise<string[]> => (await ask<{ voices: string[] }>("/v1/voices")).voices;
-
-// The server asked from its own node, which no firewall between the machines stands in the way of; the token is read
-// there and handed to curl on its standard input.
-async function voicesOnNode(node: Node): Promise<string[]> {
-  const url = shellWord(new URL("/v1/voices", address()).href);
+// The server asked from its own node, the one road to it; the token is read there and handed to curl on its standard
+// input.
+async function askOnNode<T>(node: Node, path: string): Promise<T> {
+  const url = shellWord(new URL(path, address()).href);
   const said = await mustRun(node.shell, `printf 'header = "Authorization: Bearer %s"\\n' "$(cat ~/${tokenPlace})" | curl -sS -f --max-time ${askMs / 1000} -K - ${url}`);
 
-  return (JSON.parse(said) as { voices: string[] }).voices;
+  return JSON.parse(said) as T;
 }
+
+const installedVoices = async (node: Node): Promise<string[]> => (await askOnNode<{ voices: string[] }>(node, "/v1/voices")).voices;
 
 function unitText(): string {
   const url = address();
@@ -208,13 +195,9 @@ async function push(node: Node): Promise<void> {
   await mustRun(node.shell, `systemctl --user daemon-reload && systemctl --user enable --quiet ${unit} && systemctl --user restart ${unit}`);
   say(node, `pushed and restarted ${unit} under ${home}`);
 
-  const voices = await untilAnswers(node.shell, unit, () => voicesOnNode(node));
+  const voices = await untilAnswers(node.shell, unit, () => installedVoices(node));
 
   say(node, `the server answers with ${voices.length === 0 ? "no voice installed" : `the voices ${voices.join(", ")}`}`);
-  // The engine calls it across the network, which is asked once: a closed road would never open by waiting.
-  await installedVoices().catch((error: unknown) => {
-    throw new Error(`the server answers on its node but not from this machine at ${address().origin}: ${error instanceof Error ? error.message : String(error)}`);
-  });
   // Only a server that answered is stamped, so a push that fell over short of it is still due.
   await mustRun(node.shell, `cat > ~/${stampPlace}`, `${stamp}\n`);
 }
@@ -273,7 +256,7 @@ async function install(): Promise<void> {
 
   await mustRun(node.shell, speechVoiceLaying(voicesPlace, name));
 
-  if (!(await installedVoices()).includes(name)) {
+  if (!(await installedVoices(node)).includes(name)) {
     throw new Error(`the server does not list ${name}: its voice.toml needs base_voice, language, f0_median_hz, index_rate and protect (the server's journal says which)`);
   }
 
@@ -292,13 +275,14 @@ try {
       await sync();
       break;
     case "health": {
-      const models = (await ask<{ data: { id: string }[] }>("/v1/models")).data.map((model) => model.id);
+      const node = await theNode();
+      const models = (await askOnNode<{ data: { id: string }[] }>(node, "/v1/models")).data.map((model) => model.id);
 
-      console.log(JSON.stringify({ models, voices: await installedVoices() }));
+      console.log(JSON.stringify({ models, voices: await installedVoices(node) }));
       break;
     }
     case "voices":
-      console.log((await installedVoices()).join("\n"));
+      console.log((await installedVoices(await theNode())).join("\n"));
       break;
     case "install":
       await install();
