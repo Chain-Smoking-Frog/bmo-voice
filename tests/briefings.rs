@@ -70,7 +70,7 @@ async fn silent_speech_api() -> std::net::SocketAddr {
 }
 
 /// The engine's routes on the scratch store, with one voice whose speech API is out of reach, so every line in it
-/// fails to be spoken; one, `voice-b`, under the voices root, whose speech API answers no line; and one, `voice-c`,
+/// fails to be spoken; one, `voice-b`, whose speech API answers no line; and one, `voice-c`,
 /// whose folder declares no engine, as a retired voice's does.
 async fn engine(scratch: &Scratch) -> axum::Router {
   router(served(scratch).await)

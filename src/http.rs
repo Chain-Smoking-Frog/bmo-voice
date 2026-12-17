@@ -31,14 +31,13 @@ use crate::policy::POLICY;
 use crate::script::convert::Converted;
 use crate::script::reading::Language;
 use crate::script::{spoken, unconverted};
-use crate::speech::{api, card, node, synth};
+use crate::speech::{api, node, synth};
 use crate::store::syntheses::{Record, SpokenFrom};
 use crate::store::{self, StoreError, voices};
-use crate::units::arbiter::Ask;
 use crate::wire::{
   Briefing, BriefingLine, BriefingQuery, BriefingStop, BriefingsStopped, Encoding, Event, EventQuery,
   Health, NewBriefing, NewEncoding, NewScriptReading, NewSynthesis, NewTranscription, Page, PageQuery,
-  ScriptReading, Synthesis, SynthesisState, Transcription, Voice, VoiceServer, WaitOn, WireError,
+  ScriptReading, Synthesis, SynthesisState, Transcription, Voice, VoiceServer, WireError,
 };
 
 mod speech_api;
@@ -391,15 +390,8 @@ async fn create_synthesis(
   let words =
     words_of(&served.context, asked.text, asked.spoken.as_deref(), language, asked.asked_by.clone())
       .await?;
-  let mut voice = row;
-  if let Some(style) = asked.style {
-    voice.style = style;
-  }
-  if let Some(seed) = asked.seed {
-    voice.seed = seed;
-  }
 
-  match take_in(&served, voice, words, asked.emotion, key).await? {
+  match take_in(&served, row, words, asked.emotion, key).await? {
     Took::New(synthesis) => {
       Ok((StatusCode::CREATED, Json(waited(&served.context, *synthesis))).into_response())
     }
@@ -745,13 +737,14 @@ fn speak_apart(
   let stop = context.stops.watch(synthesis);
 
   // Named before the speaking first tells it, so no read finds a synthesis that has not ended waiting on nothing.
-  context.waits.set(
-    synthesis,
-    match words.spoken {
-      Some(_) => first_wait(&voice),
-      None => Wait::words(crate::speech::spoken::DERIVING),
-    },
-  );
+  let first = match words.spoken {
+    Some(_) => first_wait(&voice),
+    None => Some(Wait::words(crate::speech::spoken::DERIVING)),
+  };
+
+  if let Some(wait) = first {
+    context.waits.set(synthesis, wait);
+  }
 
   match briefing {
     Some(briefing) => {
@@ -765,13 +758,10 @@ fn speak_apart(
   }
 }
 
-// What a line whose spoken words stand waits on first: its voice's speech API, or else its card. A voice whose
-// folder does not say fails as it is spoken, which tells why.
-fn first_wait(voice: &voices::VoiceRow) -> Wait {
-  match api::of(voice) {
-    Ok(Some(speech)) => Told::Speech(speech.address).wait(),
-    _ => Wait::asking(),
-  }
+// What a line whose spoken words stand waits on first: its voice's speech API. A voice with none fails as it is
+// spoken, which tells why.
+fn first_wait(voice: &voices::VoiceRow) -> Option<Wait> {
+  api::of(voice).ok().map(|speech| Wait::speech(&speech.address))
 }
 
 // Whether a synthesis is held by its caller's reads, and so ends once its caller is gone.
@@ -789,9 +779,8 @@ enum Ended {
 }
 
 // One synthesis spoken unless its stop signal or its caller's clock comes first: either drops its speaking where it
-// stands, the derivation, the wait for its card or the call on its node, ends that call on the node, and gives back
-// whatever card its line holds. The stop's own route has written and told its end; a caller gone fails the synthesis
-// here, saying so. Answers whether it ran to its own end.
+// stands, the derivation or the call of its speech API, and closes that call. The stop's own route has written and
+// told its end; a caller gone fails the synthesis here, saying so. Answers whether it ran to its own end.
 async fn speak(
   context: Arc<Context>,
   events: Events,
@@ -820,8 +809,6 @@ async fn speak(
   let stood = context.waits.stood(id);
 
   context.waits.clear(id);
-  card::give_back_work(&context.units.arbiter, &context.settings.demands_folder(), &node::work_key(id))
-    .await;
 
   // A derivation ended under its try leaves its slot and session to its owner's release.
   if derives && let Some(agency) = &context.units.agency {
@@ -857,7 +844,7 @@ async fn caller_gone(context: &Context, id: i64) {
 }
 
 // Where a synthesis stood as it ended, as its journal line names it after its end's word; nothing where it waited on
-// nothing or its reason names the node itself.
+// nothing or its reason says it all.
 fn standing(stood: Option<&str>) -> String {
   stood.map(|stood| format!(" {stood}")).unwrap_or_default()
 }
@@ -878,104 +865,13 @@ async fn failed(context: &Context, events: Events, id: i64, stood: Option<&str>,
   }
 }
 
-// Where a line stands as its speaking tells it: waiting for its card, on the node of the card granted, or asked of
-// its voice's speech API, named by the API's address.
-enum Told {
-  Card(String),
-  Node {
-    demand: i64,
-    node: String,
-    stage: String,
-    said: String,
-  },
-  Speech(String),
-}
-
-impl Told {
-  fn of(stage: node::Stage<'_>) -> Self {
-    match stage {
-      node::Stage::Waiting(why) => Self::Card(why.to_owned()),
-      node::Stage::OnNode {
-        demand,
-        node,
-        stage,
-      } => Self::Node {
-        demand,
-        node: node.to_owned(),
-        stage: stage.stage.clone(),
-        said: stage.said.clone(),
-      },
-    }
-  }
-
-  fn state(&self) -> SynthesisState {
-    match self {
-      Self::Card(_) => SynthesisState::Waiting,
-      Self::Node { .. } | Self::Speech(_) => SynthesisState::Speaking,
-    }
-  }
-
-  fn wait(&self) -> Wait {
-    match self {
-      Self::Card(why) => Wait {
-        on: WaitOn::Demand,
-        node: None,
-        demand: None,
-        said: why.clone(),
-      },
-      Self::Node {
-        demand, node, said, ..
-      } => Wait {
-        on: WaitOn::Node,
-        node: Some(node.clone()),
-        demand: Some(*demand),
-        said: format!("{node}: {said}"),
-      },
-      Self::Speech(address) => Wait {
-        on: WaitOn::Speech,
-        node: None,
-        demand: None,
-        said: format!("asked of the speech API at {address}"),
-      },
-    }
-  }
-
-  // What the journal tells of it: a line for each change in kind, the card's reason, or the node and the stage of
-  // the line there, and none for a piece of a long line, which is the same stage spoken on.
-  fn kind(&self) -> String {
-    match self {
-      Self::Card(why) => format!("waits for its card: {why}"),
-      Self::Node {
-        demand,
-        node,
-        stage,
-        ..
-      } => format!("on {node} (demand {demand}): {stage}"),
-      Self::Speech(address) => format!("asked of the speech API at {address}"),
-    }
-  }
-
-  fn journal(&self, id: i64) {
-    match self {
-      Self::Card(why) => eprintln!("voice: synthesis {id} waits for its card: {why}"),
-      Self::Node {
-        demand, node, said, ..
-      } => eprintln!("voice: synthesis {id} on {node} (demand {demand}): {said}"),
-      Self::Speech(address) => eprintln!("voice: synthesis {id} asked of the speech API at {address}"),
-    }
-  }
-}
-
-// One synthesis spoken on the road its voice's engine names, its state, what it waits on and the event of its end
-// told as they come. A synthesis that ended meanwhile, stopped, takes no state and tells no end of its own.
+// One synthesis spoken by its voice's speech API, its state, what it waits on and the event of its end told as they
+// come. A synthesis that ended meanwhile, stopped, takes no state and tells no end of its own.
 async fn speak_line(context: &Context, events: Events, id: i64, voice: voices::VoiceRow, words: Words) {
   let text = match &words.spoken {
     Some(spoken) => spoken.clone(),
     None => match derived_words(context, id, &words).await {
-      Ok(derived) => {
-        context.waits.set(id, first_wait(&voice));
-        derived
-      }
+      Ok(derived) => derived,
       Err(why) => {
         context.waits.clear(id);
 
@@ -988,23 +884,16 @@ async fn speak_line(context: &Context, events: Events, id: i64, voice: voices::V
     let _ = tokio::fs::create_dir_all(folder).await;
   }
 
-  let ended = match api::of(&voice) {
-    Ok(Some(speech)) => speak_by_api(context, id, &speech, &text, &out)
-      .await
-      .map(|()| Spoke::Api(speech.address))
-      .map_err(|why| (None, why)),
-    Ok(None) => speak_on_node(context, id, &voice, &text, words.language, &out).await.map(Spoke::Node),
-    Err(why) => Err((None, why)),
-  };
+  let ended = speak_by_api(context, id, &voice, &text, &out).await;
 
   context.waits.clear(id);
 
-  let (spoke, duration_ms) = match ended {
-    Ok(spoke) => match synth::sound_seconds(&out).await {
-      Ok(seconds) => (spoke, Some((seconds * 1_000.0).round().max(0.0) as i64)),
+  let (address, duration_ms) = match ended {
+    Ok(address) => match synth::sound_seconds(&out).await {
+      Ok(seconds) => (address, Some((seconds * 1_000.0).round().max(0.0) as i64)),
       Err(why) => return failed(context, events, id, None, &why).await,
     },
-    Err((stood, why)) => return failed(context, events, id, stood.as_deref(), &why).await,
+    Err(why) => return failed(context, events, id, None, &why).await,
   };
 
   let writing = events.write().await;
@@ -1013,19 +902,7 @@ async fn speak_line(context: &Context, events: Events, id: i64, voice: voices::V
     Ok(true) => {
       let sound = duration_ms.unwrap_or_default();
 
-      match spoke {
-        Spoke::Node(heard) => eprintln!(
-          "voice: synthesis {id} done on {}: {sound} ms of sound, {} ms waited for its card, the node loaded the voice in {} and spoke in {} ({})",
-          heard.node,
-          heard.waited_ms,
-          measured(heard.spoken.load_seconds),
-          measured(heard.spoken.speak_seconds),
-          heard.spoken.load_parts.as_deref().unwrap_or("no parts reported")
-        ),
-        Spoke::Api(address) => {
-          eprintln!("voice: synthesis {id} done by the speech API at {address}: {sound} ms of sound");
-        }
-      }
+      eprintln!("voice: synthesis {id} done by the speech API at {address}: {sound} ms of sound");
 
       let _ = ended_synthesis(&writing, &context.db, id).await;
     }
@@ -1034,26 +911,21 @@ async fn speak_line(context: &Context, events: Events, id: i64, voice: voices::V
   }
 }
 
-// Who spoke a line, for the journal of its end.
-enum Spoke {
-  Node(node::Heard),
-  Api(String),
-}
-
-// The line asked of its voice's speech API and its answer kept at `out`. No card is asked for it.
+// The line asked of its voice's speech API and its answer kept at `out`; answers the API's address. No card is asked
+// for it here.
 async fn speak_by_api(
   context: &Context,
   id: i64,
-  speech: &api::Speech,
+  voice: &voices::VoiceRow,
   text: &str,
   out: &std::path::Path,
-) -> Result<(), String> {
-  let now = Told::Speech(speech.address.clone());
+) -> Result<String, String> {
+  let speech = api::of(voice)?;
 
-  context.waits.set(id, now.wait());
-  now.journal(id);
+  context.waits.set(id, Wait::speech(&speech.address));
+  eprintln!("voice: synthesis {id} asked of the speech API at {}", speech.address);
 
-  let _ = store::syntheses::set_state(&context.db, id, now.state(), None).await;
+  let _ = store::syntheses::set_state(&context.db, id, SynthesisState::Speaking, None).await;
   let key = speech.key(&context.settings).map_err(|why| why.to_string())?;
   let sound = api::speak(
     &context.clocks,
@@ -1069,76 +941,9 @@ async fn speak_by_api(
 
   tokio::fs::write(out, sound)
     .await
-    .map_err(|why| format!("the speech API's sound could not be written: {why}"))
-}
+    .map_err(|why| format!("the speech API's sound could not be written: {why}"))?;
 
-// The line spoken on the card the arbiter's master grants it, each change in kind of where it stands written to the
-// journal. A failure comes back with its reason and, unless the reason names its node, where the line stood.
-async fn speak_on_node(
-  context: &Context,
-  id: i64,
-  voice: &voices::VoiceRow,
-  text: &str,
-  language: Language,
-  out: &std::path::Path,
-) -> Result<node::Heard, (Option<String>, String)> {
-  let ask = Ask {
-    service_name: node::SERVICE.to_owned(),
-    count: 1,
-    work_key: Some(node::work_key(id)),
-    reference: Some(format!("voice synthesis {id} in {}", voice.name)),
-  };
-  let speech = node::Speech {
-    units: &context.units,
-    settings: &context.settings,
-    voice,
-    text,
-    language,
-    out,
-    ask: &ask,
-    clocks: &context.clocks,
-  };
-  // Each stage is handed over as it changes and written here, since the speaking cannot wait on the store.
-  let (said, mut heard) = tokio::sync::mpsc::unbounded_channel::<Told>();
-  let mut told = move |stage: node::Stage<'_>| {
-    let _ = said.send(Told::of(stage));
-  };
-  let speaking = node::speak_on_card(speech, &mut told);
-  let mut state = SynthesisState::Waiting;
-  let mut kind = String::new();
-
-  tokio::pin!(speaking);
-
-  let ended = loop {
-    tokio::select! {
-      ended = &mut speaking => break ended,
-      Some(now) = heard.recv() => {
-        context.waits.set(id, now.wait());
-
-        if now.kind() != kind {
-          now.journal(id);
-          kind = now.kind();
-        }
-
-        if now.state() != state {
-          let _ = store::syntheses::set_state(&context.db, id, now.state(), None).await;
-          state = now.state();
-        }
-      }
-    }
-  };
-
-  ended.map_err(|why| {
-    // A node's failure names its node in its reason; any other is told with where the line stood.
-    let stood = context.waits.stood(id).filter(|_| !matches!(why, node::NotSpoken::OnNode(..)));
-
-    (stood, why.to_string())
-  })
-}
-
-// A time the node measured, in seconds, or that it reported none.
-fn measured(seconds: Option<f64>) -> String {
-  seconds.map_or_else(|| "no time reported".to_owned(), |seconds| format!("{seconds:.1} s"))
+  Ok(speech.address)
 }
 
 // A synthesis's end told as `synthesis.ended`, within the hold its end was written under.

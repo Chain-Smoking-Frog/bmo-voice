@@ -23,7 +23,7 @@ pub struct Unit {
 pub struct Units {
   /// How each voice node is reached, and its login.
   pub node: Unit,
-  /// The arbiter's master, which grants every synthesis the card it is spoken on.
+  /// The arbiter's master, which grants every forwarded speech line the card it is spoken on.
   pub arbiter: Unit,
   /// The account service the script studio signs a person in against.
   pub web: Unit,
@@ -33,14 +33,10 @@ pub struct Units {
   /// The archive a document's narration is attached to; none where the deployment names none.
   #[serde(default)]
   pub artifact: Option<Unit>,
-  /// The gate, whose translator puts a voice's delivery instruction into English; none where the deployment names
-  /// none, and the instruction then goes as written.
-  #[serde(default)]
-  pub gate: Option<Unit>,
 }
 
-/// The speech server on every voice node, which the speech API forwards every model the engine does not speak itself
-/// (`docs/boundary-api.md`, 「The speech API」).
+/// The speech server on every voice node, which the speech API forwards every model to (`docs/boundary-api.md`,
+/// 「The speech API」).
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SpeechServer {

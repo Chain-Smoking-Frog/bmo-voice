@@ -112,7 +112,7 @@ pub async fn speak(
   answered(call_entry(settings, "voice/mouth", mouth_arguments(words, out, voice)).await)
 }
 
-/// A wav a node spoke written out as OGG/Opus by the voice's `voice/encoder` entry. It stands in no line, since no
+/// A wav written out as OGG/Opus by the voice's `voice/encoder` entry. It stands in no line, since no
 /// model is loaded and the card is not touched.
 pub async fn encode(wav: &Path, out: &Path, settings: &Settings) -> Result<(), String> {
   answered(call_entry(settings, "voice/encoder", json!({ "from_wav": wav, "out": out })).await)

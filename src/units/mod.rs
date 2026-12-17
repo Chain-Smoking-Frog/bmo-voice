@@ -4,7 +4,6 @@
 pub mod agency;
 pub mod arbiter;
 pub mod artifact;
-pub mod gate;
 pub mod hub;
 pub mod node;
 pub mod web;
@@ -31,14 +30,12 @@ const KEEP_ALIVE: Duration = Duration::from_secs(30);
 pub struct Units {
   /// The node service: how each voice node is reached.
   pub node: node::Node,
-  /// The arbiter's master: which node's card a synthesis is spoken on.
+  /// The arbiter's master: which node's card a forwarded speech line is spoken on.
   pub arbiter: arbiter::Arbiter,
   /// The account service the script studio signs a person in against.
   pub web: web::Web,
   /// Agency, whose co-worker pool derives a line's spoken words; none where the settings name none.
   pub agency: Option<agency::Agency>,
-  /// The gate, whose translator puts a voice's delivery instruction into English; none where the settings name none.
-  pub gate: Option<gate::Gate>,
 }
 
 /// A client for calls to `address`, on the road the base's transport gives the unit standing there:
@@ -74,10 +71,6 @@ impl Units {
       web: web::Web::new(caller("web", &units.web)?),
       agency: match &units.agency {
         Some(unit) => Some(agency::Agency::new(caller("agency", unit)?)),
-        None => None,
-      },
-      gate: match &units.gate {
-        Some(unit) => Some(gate::Gate::new(caller("gate", unit)?)),
         None => None,
       },
     })

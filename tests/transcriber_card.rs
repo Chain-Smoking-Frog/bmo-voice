@@ -1,10 +1,10 @@
-//! Where the transcriber hears (`tests/transcriber_card.py`), run on the Python tests' own interpreter as the mouth's
-//! tests are (docs/voice-plan.md, 「Where a transcription runs」).
+//! Where the transcriber hears (`tests/transcriber_card.py`), run on the Python tests' own interpreter
+//! (docs/voice-plan.md, 「Where a transcription runs」).
 
 use std::path::PathBuf;
 use std::process::Command;
 
-use super::mouth_long_line::voice_python;
+use super::support::voice_python;
 
 #[test]
 fn a_card_held_or_out_of_memory_hands_the_transcription_to_the_processor() {

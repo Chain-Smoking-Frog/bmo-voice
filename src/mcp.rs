@@ -139,10 +139,10 @@ struct Speaking {
   language: Option<String>,
   #[serde(default)]
   emotion: Option<String>,
-  /// A delivery instruction laid over the voice, where it names one, written in English; one written in another script
-  /// is put into English through the gate's translator before the voice server reads it.
+  /// A delivery instruction for the line. A speech API takes none, so it is not used.
   #[serde(default)]
   style: Option<String>,
+  /// A seed for the line. A speech API takes none, so it is not used.
   #[serde(default)]
   seed: Option<i64>,
   /// The caller's key for the line: asked again while its synthesis has not failed, that synthesis answers.

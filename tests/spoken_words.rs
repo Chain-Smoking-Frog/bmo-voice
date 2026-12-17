@@ -139,7 +139,7 @@ address = "http://[::1]:9"
   let db = bmo_voice::store::connect(&settings.database, 4).await.expect("the store opens");
 
   bmo_voice::store::migrate(&db).await.expect("the store migrates");
-  // The one voice, served, its folder outside the voices root, so a line in it is never spoken.
+  // The one voice, served, its speech API out of reach, so a line in it is never spoken.
   let folder = scratch.root.join("elsewhere").join("voice-a");
 
   std::fs::create_dir_all(&folder).expect("the voice folder is made");

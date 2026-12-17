@@ -16,8 +16,8 @@ pub async fn serve() -> Result<(), String> {
   raise_open_files();
 
   let context = Context::open(8).await?;
-  let works = [node::WORK, node::SPEECH_WORK];
-  let left = card::give_back_left(&context.units.arbiter, &context.settings.demands_folder(), &works).await;
+  let left =
+    card::give_back_left(&context.units.arbiter, &context.settings.demands_folder(), &[node::WORK]).await;
 
   if left > 0 {
     eprintln!("voice-server: gave back {left} demands an earlier process left");

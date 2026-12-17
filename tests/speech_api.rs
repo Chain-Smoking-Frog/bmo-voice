@@ -21,7 +21,7 @@ use base64::engine::general_purpose::STANDARD;
 use bmo_voice::context::Clocks;
 use bmo_voice::http::{Served, router};
 use bmo_voice::settings::Settings;
-use bmo_voice::speech::node::SPEECH_WORK;
+use bmo_voice::speech::node::WORK;
 use bmo_voice::store;
 use sea_orm::ConnectionTrait;
 use serde_json::{Value, json};
@@ -109,7 +109,7 @@ async fn nobody_at() -> SocketAddr {
 }
 
 /// The engine's settings read again with the speech server at `at`.
-async fn name_server(scratch: &Scratch, served: &mut Served, at: SocketAddr) {
+pub(crate) async fn name_server(scratch: &Scratch, served: &mut Served, at: SocketAddr) {
   let path = scratch.root.join("env").join("voice.toml");
   let text = std::fs::read_to_string(&path).expect("the settings stand");
 
@@ -121,7 +121,7 @@ async fn name_server(scratch: &Scratch, served: &mut Served, at: SocketAddr) {
 }
 
 /// `POST /v1/audio/speech`: the answer's status, content type and body.
-async fn say(engine: &Router, key: Option<&str>, body: Value) -> (StatusCode, String, Vec<u8>) {
+pub(crate) async fn say(engine: &Router, key: Option<&str>, body: Value) -> (StatusCode, String, Vec<u8>) {
   let mut request = Request::builder()
     .method("POST")
     .uri("/v1/audio/speech")
@@ -148,11 +148,11 @@ async fn say(engine: &Router, key: Option<&str>, body: Value) -> (StatusCode, St
   (status, kind, bytes.to_vec())
 }
 
-fn asked_for(model: &str, voice: &str) -> Value {
+pub(crate) fn asked_for(model: &str, voice: &str) -> Value {
   json!({ "model": model, "voice": voice, "input": INPUT })
 }
 
-fn code(body: &[u8]) -> String {
+pub(crate) fn code(body: &[u8]) -> String {
   serde_json::from_slice::<Value>(body).expect("an error body")["code"]
     .as_str()
     .unwrap_or_default()
@@ -339,7 +339,7 @@ async fn every_other_model_is_forwarded_to_the_speech_server_on_the_node_of_the_
   let keys: BTreeSet<&str> = asked.iter().filter_map(|ask| ask["workKey"].as_str()).collect();
 
   assert_eq!(keys.len(), 3, "each line asks under a key of its own: {asked:?}");
-  assert!(keys.iter().all(|key| key.starts_with(SPEECH_WORK)), "{keys:?}");
+  assert!(keys.iter().all(|key| key.starts_with(WORK)), "{keys:?}");
   assert_eq!(
     (&asked[0]["serviceName"], &asked[0]["count"], &asked[0]["ref"]),
     (&json!("voice"), &json!(1), &json!("voice speech in tester"))

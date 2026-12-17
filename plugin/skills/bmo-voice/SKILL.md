@@ -51,10 +51,8 @@ These reach the engine directly, for a harness that holds the `bmo-voice` MCP se
      naming the first one.
    - `language`: `ko` or `en`; default: English where more of the words are English than Korean, Korean for
      any other mix, the voice's own language for a line of neither.
-   - `emotion`, `seed`: optional.
-   - `style`: optional, a delivery instruction laid over the voice, written in English. One in another language
-     is put into English through the gate's translator before the voice reads it; `text` and `spoken` stay as
-     written.
+   - `emotion`: optional.
+   - `seed`, `style`: taken and not used; a speech API takes neither.
    - `key`: your own name for the line. Asked again with a `key` whose synthesis has not failed, the engine
      answers that same synthesis and speaks nothing new, so a retry never speaks the line twice. With a `key`
      whose synthesis failed, or with no `key`, it takes in a new synthesis every time.

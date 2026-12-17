@@ -99,5 +99,5 @@ why = "The testbed probes the unit's health."
 # no relation: the script studio's sign-in posts a person's own name and password under the account service's
 #   token, and its sign-out ends that session the same way; a refusal there is the answer to the password, so no
 #   second try is made under a key.
-# no relation: the voice's calls of the node, arbiter, agency, gate and artifact services are calls on those
+# no relation: the voice's calls of the node, arbiter, agency and artifact services are calls on those
 #   units' objects, which they declare and judge.

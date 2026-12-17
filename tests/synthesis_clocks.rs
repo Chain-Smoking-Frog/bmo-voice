@@ -14,7 +14,7 @@ use bmo_voice::context::{Clock, Clocks, Wait, Waits};
 use bmo_voice::http::router;
 use bmo_voice::store;
 use bmo_voice::store::syntheses::Taken;
-use bmo_voice::wire::{SynthesisState, WaitOn};
+use bmo_voice::wire::SynthesisState;
 use serde_json::{Value, json};
 use tokio::sync::watch;
 use tokio::time::Instant;
@@ -23,7 +23,6 @@ use super::briefings::{SPOKEN, call, left_line, served_with};
 use super::scratch::Scratch;
 
 const LONG: Duration = Duration::from_secs(600);
-const IN_USE: &str = "Every card of voice is in use: song.";
 
 /// A clock that stands still until the test moves it.
 #[derive(Debug)]
@@ -77,7 +76,6 @@ pub(crate) fn long_on(hand: &Arc<HandClock>) -> Clocks {
     caller_gone: LONG,
     node_service: LONG,
     node_answer: LONG,
-    node_still: LONG,
     speech_answer: LONG,
     spoken: Clocks::default().spoken,
     clock: Arc::clone(hand) as Arc<dyn Clock>,
@@ -181,24 +179,12 @@ async fn a_synthesis_whose_caller_stops_reading_it_fails_as_its_caller_gone() {
 #[test]
 fn the_end_of_a_waiting_synthesis_names_where_it_stood_and_nothing_once_it_waits_on_nothing() {
   let waits = Waits::default();
-  let on_card = Wait {
-    on: WaitOn::Demand,
-    node: None,
-    demand: None,
-    said: IN_USE.to_owned(),
-  };
-  let on_node = Wait {
-    on: WaitOn::Node,
-    node: Some("node-a".to_owned()),
-    demand: Some(100),
-    said: "node-a: loads the voice".to_owned(),
-  };
 
-  waits.set(7, on_card);
-  assert_eq!(waits.stood(7).as_deref(), Some("waiting for its card"));
+  waits.set(7, Wait::words("its words are being derived"));
+  assert_eq!(waits.stood(7).as_deref(), Some("waiting on its spoken words"));
 
-  waits.set(7, on_node);
-  assert_eq!(waits.stood(7).as_deref(), Some("on node-a (demand 100)"));
+  waits.set(7, Wait::speech("http://[::1]:9"));
+  assert_eq!(waits.stood(7).as_deref(), Some("waiting on its speech API"));
 
   waits.clear(7);
   assert_eq!(waits.stood(7), None);
@@ -219,19 +205,11 @@ async fn a_synthesis_is_answered_in_the_state_its_wait_makes_it_and_with_no_wait
     panic!("a new synthesis is taken in");
   };
 
-  context.waits.set(
-    id,
-    Wait {
-      on: WaitOn::Node,
-      node: Some("node-a".to_owned()),
-      demand: Some(100),
-      said: "node-a: loads the voice".to_owned(),
-    },
-  );
+  context.waits.set(id, Wait::speech("http://[::1]:9"));
 
   let (_, read) = call(&engine, "GET", &format!("/syntheses/{id}"), None).await;
 
-  assert_eq!((&read["state"], &read["wait"]["on"]), (&json!("speaking"), &json!("node")), "{read}");
+  assert_eq!((&read["state"], &read["wait"]["on"]), (&json!("speaking"), &json!("speech")), "{read}");
 
   // Ended while its wait is still held: the end stands and nothing is waited on.
   store::syntheses::fail(&context.db, id, "it ended").await.expect("the store answers");

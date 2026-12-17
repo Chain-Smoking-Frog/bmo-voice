@@ -1,6 +1,6 @@
 # The voice
 
-How a text becomes sound: the synthesiser, the road it takes to the voice nodes or to a speech API, how a written
+How a text becomes sound: the synthesiser, the speech API a line is asked of, how a written
 line is made a script for speaking, the trained voices and their table, where the voices are trained, and the voice servers on
 the voice nodes. What a caller does with the sound is the caller's.
 
@@ -309,9 +309,7 @@ the voice nodes. What a caller does with the sound is the caller's.
 - **The voices table says which one speaks** (`docs/store.md`): one row per voice, at most one current. The current
   voice is the chat agent's where its registration names none.
 - **The instruction is the row's to change:** `scripts/voice-install.ts --style <name> '<words>'`. The mouth puts it
-  in brackets before the words, where S2-Pro reads a tag it is given; it is never spoken aloud. It reaches the server
-  in English, put into English through the gate where it is written in another script (`docs/boundary-api.md`,
-  「bmo-gate」).
+  in brackets before the words, where S2-Pro reads a tag it is given; it is never spoken aloud.
 - **The seed is the row's too:** `--seed <name> <n>`. A seed names one delivery of one line; every piece of the line
   is spoken on it, so the same line, seed and settings give back the same take every time on one server; a
   server compiled apart may give another (「How the model is loaded」).
@@ -458,61 +456,25 @@ the voice nodes. What a caller does with the sound is the caller's.
   named only in the arbiter's placement, never here.
 - **The list is the card arbiter's to change,** through the voice's adapter: `bmo-arbiter place voice --to <node>`
   and `bmo-arbiter remove voice --from <node>`. A node taken off keeps its installation, its server stopped; putting it
-  back is all it takes to speak there again. An empty list places `voice` nowhere, and a synthesis fails.
+  back is all it takes to speak there again. An empty list places `voice` nowhere, and a forwarded line fails.
 - **A node whose reservation does not name `voice` is never a voice node:** named on the list all the same, it is
   out of reach.
-- **A fish voice's server** is asked on port 7432 of its node's loopback and nowhere else, through the node's own
-  shell, `ssh` for an ssh node and the hub's exec and file transfer for a hub node, as the node service's target gives
-  it.
 
 ### Which node speaks a line
 
 - **The arbiter's master says which node speaks a line** (`docs/boundary-api.md`, 「The voice servers and the
-  card」): every synthesis asks it for one card of `voice`, naming no node, and is spoken on the node of the card
-  granted. The master grants a card where `voice` stands with no demand on it and holds one demand on a card at a
-  time, so syntheses set off together are spoken side by side where `voice` stands on several nodes, and one after
-  another where it stands on one.
-- **The card is held for the whole of the line** and given back as the line ends, spoken or failed.
-- **Waiting for a card has no end but its grant:** in the line behind the demands asked before it, while every card
-  of `voice` is in use or held by a claim or a lower tier, or while the master is not reached. The synthesis stays
-  `waiting`, and its `waitingOn` says why.
-- **The speaking ends** when the node answers with the line's sound or with a failure, or when one of the engine's
-  clocks ends it: the node not answering a call, or the line standing still on the node, its stage and every line of
-  its server unchanged for the span (`docs/boundary-api.md`, 「The clocks」). A line that keeps moving is spoken
-  however long it is.
-- **On the node** the server waits for its turn in the card arbiter's hold queue through the turn client, and once
-  the turn has come, for the card's memory to take the model, writing each of those stages where the engine reads
-  it (「How a line crosses」). Where the node's arbiter
-  gives the voice no place on the card it answers 503, and the run reads its demand again until the card is granted
-  again and asks the line of that card's node once more.
-- **A line the engine lets go of** ends on the node too: its asker is ended and the server drops it rather than
-  take the card for it (「How a line crosses」).
-- **A granted node out of reach fails the run at once,** naming the node and what it met. It is not spoken on the
+  card」): every line the speech API forwards asks it for one card of `voice`, naming no node, and is spoken by the
+  speech server on the node of the card granted. The master grants a card where `voice` stands with no demand on it
+  and holds one demand on a card at a time, so lines set off together are spoken side by side where `voice` stands on
+  several nodes, and one after another where it stands on one.
+- **The card is held for the whole of the line** and given back as the line ends, spoken or failed, or as its caller
+  goes.
+- **Waiting for a card has no end but its grant or the caller going:** in the line behind the demands asked before it,
+  while every card of `voice` is in use or held by a claim or a lower tier, or while the master is not reached.
+- **The node is reached through its own shell,** `ssh` for an ssh node and the hub's exec for a hub node, as the node
+  service's target gives it (`docs/boundary-api.md`, 「The speech API」).
+- **A granted node out of reach fails the line at once,** naming the node and what it met. It is not spoken on the
   operations machine's card instead: a line quietly spoken elsewhere would hide the fault.
-
-### How a line crosses
-
-- **The request goes in on the node's standard input,** never on a command line. The node writes it into `spoken/`
-  and starts the asker apart in a process group of its own, `voice-fish.py --ask`, keeping its process id beside the
-  call's files; the asker posts the line to the server on loopback with the token and the call's stage file, and
-  writes the answer's wav beside it with one line of JSON: the status, the reason, the headers.
-- **The server writes the line's stage** into the call's stage file each time it changes, and never otherwise:
-  behind another line on the server, waiting for its turn, waiting for room on the card with the memory free and
-  needed, loading the voice, and each piece spoken of how many. Each stage is one line of JSON, its kind, its count
-  of steps and an English sentence; the words of the line are never in it. A stage file outside `spoken/` is
-  refused.
-- **The operations machine hears of that line** by waiting on the asker's lock on the node, each wait a short piece
-  inside what a hub node lets a command run, asked again until the asker lets go, each look reading the line's stage
-  and the newest stage file of every call in `spoken/`, the moment the server last moved any line; then it fetches
-  the wav a slice at a time, four MiB to a command, every byte counted back, and removes every file of the call.
-- **A call the operations machine lets go of,** ended by a clock, a stop or a failure, has its asker's process group
-  ended and its files removed. The server reads the asker's connection before it takes the card and while it waits
-  for room, and drops a line whose asker has gone, answering nothing. Each call first sweeps
-  away the files a call left behind once its asker has let go of its lock and nothing of it has been written for an
-  hour; a call whose asker still holds its lock is never swept, however long it runs.
-- **Why apart:** a hub node stops a command after five minutes, and a long line from a cold server can take longer.
-- **How a failure is named:** unreachable (the shell, the hub or the server not there), refused (a wrong token, a
-  voice the node does not hold), failed (the line not spoken), a bad answer (not a wav).
 
 ### What it answers
 

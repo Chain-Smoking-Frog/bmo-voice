@@ -52,11 +52,13 @@ struct Declared {
   speech: Speech,
 }
 
-/// The `[speech]` table of a voice a speech API speaks; none for a voice of another engine, and the reason where its
-/// folder does not say.
-pub fn of(voice: &VoiceRow) -> Result<Option<Speech>, String> {
-  if voice.engine()? != ENGINE {
-    return Ok(None);
+/// The `[speech]` table of a voice a speech API speaks, or why there is none: its engine is another, or its folder
+/// does not say.
+pub fn of(voice: &VoiceRow) -> Result<Speech, String> {
+  let engine = voice.engine()?;
+
+  if engine != ENGINE {
+    return Err(format!("{} is a {engine} voice, which no speech API speaks", voice.name));
   }
 
   let file = Path::new(&voice.checkpoint).join("voice.toml");
@@ -64,7 +66,7 @@ pub fn of(voice: &VoiceRow) -> Result<Option<Speech>, String> {
     std::fs::read_to_string(&file).map_err(|why| format!("{} cannot be read: {why}", file.display()))?;
 
   toml::from_str::<Declared>(&text)
-    .map(|declared| Some(declared.speech))
+    .map(|declared| declared.speech)
     .map_err(|why| format!("{} does not read: {why}", file.display()))
 }
 

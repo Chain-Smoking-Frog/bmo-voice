@@ -1,10 +1,10 @@
-//! The speech server (`tests/speech_server.py`), run on the Python tests' own interpreter as the mouth's tests are
-//! (docs/voice-plan.md, 「The speech server」).
+//! The speech server (`tests/speech_server.py`), run on the Python tests' own interpreter (docs/voice-plan.md,
+//! 「The speech server」).
 
 use std::path::PathBuf;
 use std::process::Command;
 
-use super::mouth_long_line::voice_python;
+use super::support::voice_python;
 
 #[test]
 fn the_speech_server_speaks_an_installed_voice_under_its_token_on_a_free_card_or_the_processor() {

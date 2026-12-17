@@ -1,7 +1,6 @@
 //! The card a line is spoken on (`docs/boundary-api.md`, 「The voice servers and the card」): a demand for one card
 //! of the voice's service asked of the arbiter's master and waited on however long its grant takes, each reason it
-//! waits on told as it changes; read again where the card was held from under the line; and given back as the line
-//! ends. A line holds one demand at a time and forgets it only where the master answers `404` for it by its id or
+//! waits on told as it changes; and given back as the line ends. A line holds one demand at a time and forgets it only where the master answers `404` for it by its id or
 //! answers its give-back. Every demand asked stands in the ledger, one file under `voice/demands/` named by its id,
 //! until then, so one a process left behind is given back as the next one starts, with every demand of the voice's
 //! work the master holds.
@@ -181,38 +180,6 @@ pub async fn hold(
 ) -> Result<Held, String> {
   let mut said = None;
   let demand = asked(arbiter, ledger, ask, &mut said, waiting).await?;
-
-  granted(arbiter, ledger, demand, ask, &mut said, waiting).await
-}
-
-/// The card of a demand held already, read again until it is granted again: where other work held the card from
-/// under the line, or a lower tier took it. A refusal of the master's gives the demand back before it ends the wait.
-pub async fn again(
-  arbiter: &Arbiter,
-  ledger: &Path,
-  held: &Held,
-  ask: &Ask,
-  waiting: &mut (dyn FnMut(&str) + Send),
-) -> Result<Held, String> {
-  let mut said = None;
-  let demand = loop {
-    match arbiter.demand(held.demand).await {
-      Ok(Some(demand)) => break demand,
-      Ok(None) => {
-        forget(ledger, held.demand);
-        break asked(arbiter, ledger, ask, &mut said, waiting).await?;
-      }
-      Err(why) if !unreached(&why) => {
-        give_back(arbiter, ledger, held.demand).await;
-
-        return Err(format!("the arbiter's master refused to read the demand {}: {why}", held.demand));
-      }
-      Err(_) => {
-        tell(&mut said, UNREACHED.to_owned(), waiting);
-        tokio::time::sleep(AGAIN).await;
-      }
-    }
-  };
 
   granted(arbiter, ledger, demand, ask, &mut said, waiting).await
 }

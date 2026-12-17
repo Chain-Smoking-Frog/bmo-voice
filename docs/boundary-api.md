@@ -127,8 +127,8 @@ asking `Accept: application/json`.
   they stand; 「The spoken words」), `emotion`, `key` (the caller's key, null where none was given), `askedBy`
   (who the caller said asks the line, null where it named none), `state`, `wait`, `waitingOn`, `failure`,
   `durationMs` (null until done) and `createdAt`.
-- **A synthesis is answered at once;** the speaking runs apart, on the voice server of the card the arbiter's
-  master grants it (「The voice servers and the card」) or by the speech API its voice names (「A speech API」), and
+- **A synthesis is answered at once;** the speaking runs apart, by the speech API its voice names
+  (「A speech API」), and
   the caller reads the member again until its state is `done` or `failed`. `done` carries `durationMs`, the sound's length read from its Ogg pages; a sound whose length cannot be read fails
   the synthesis, naming its file.
 
@@ -137,17 +137,16 @@ asking `Accept: application/json`.
 ```mermaid
 flowchart TD
   T[taken in] --> W[waiting]
-  W -->|card granted, or speech API asked| S[speaking]
-  S -->|the node's arbiter gives no place| W
+  W -->|speech API asked| S[speaking]
   S -->|sound kept| D[done]
-  W -->|refused, caller gone| F[failed]
-  S -->|node silent or still, API refused or silent, caller gone| F
+  W -->|words not derived, caller gone| F[failed]
+  S -->|API refused or silent, caller gone| F
   W -->|its briefing stopped| X[stopped]
   S -->|its briefing stopped| X
 ```
 
-- **`waiting`:** taken in, its spoken words being derived or its card not yet granted.
-- **`speaking`:** its card is granted and the line is on that card's node, or the line is asked of its speech API.
+- **`waiting`:** taken in, its spoken words being derived.
+- **`speaking`:** the line is asked of its speech API.
 - **`done`:** its sound stands. **`failed`:** it ended without one, and `failure` says why.
   **`stopped`:** its briefing was stopped before it ended (「Briefings」); it has no sound and is never spoken again.
 - **`done`, `failed` and `stopped` are ends:** a synthesis that reached one never moves again.
@@ -155,38 +154,30 @@ flowchart TD
 ### What it waits on
 
 - **`wait` says what a synthesis that has not ended waits on,** and is null on one that ended:
-  - `on`: `words` while its spoken words are derived, `demand` while its card is not granted, `node` once the
-    line is on the node of the card granted, `speech` once the line is asked of its speech API, the synthesis asking
-    no card for it;
-  - `node`: the node of the card granted, null before;
-  - `demandId`: the master's demand the line holds its card by, null before the grant;
+  - `on`: `words` while its spoken words are derived, `speech` once the line is asked of its speech API; `demand`
+    and `node` are members of the kind no synthesis waits on;
+  - `node` and `demandId`: null, a synthesis holding no card of its own;
   - `since`: when the synthesis began to wait on what it waits on now.
 - **`waitingOn` is an English sentence saying the same,** for a person or a log:
   - while its words are derived, how the derivation stands (「How the engine derives the spoken words」), and while
     it waits for a slot of the pool, which try of how many stands in the role's line and what agency holds it for;
-  - while its card is not granted, that the card is being asked of the master until it first answers, then the
-    master's reason (every card in use, a card held by a claim or a lower tier, the service starting), its place in
-    the line, or the master not reached;
-  - once the line is on its node, that node and where the line stands there: asked of the node, behind another
-    line on its voice server, waiting for its turn on the card, waiting for room on the card for the model,
-    loading the voice, the piece it speaks of how many, its sound carried back;
   - once the line is asked of its speech API, that it is, with the API's address.
 - **Both are this process's:** a synthesis taken up by a new process names its wait again as that process waits.
 - **`state` and `wait` are answered as one:** a synthesis that has not ended is `speaking` while its `wait` is on
-  `node` or `speech` and `waiting` while it is on anything else, in the same answer, whatever moment the read falls on.
-- **`failure` is an English sentence saying why a `failed` synthesis ended,** naming the node, the stage and the
-  clock where one of them ended it, or `its reason was not kept` where the engine never held one; null on every
+  `speech` and `waiting` while it is on `words`, in the same answer, whatever moment the read falls on.
+- **`failure` is an English sentence saying why a `failed` synthesis ended,** naming the API's address
+  where the API ended it, or `its reason was not kept` where the engine never held one; null on every
   other.
 
 ### The clocks
 
-Five clocks end a synthesis that nothing else would end. Their spans are the policy's (「The policy」).
+Three clocks end a synthesis that nothing else would end. Their spans are the policy's (「The policy」), as is
+`node_answer_seconds`, 60, within which each call made to reach a voice node answers: the node service's target for
+it, and each command on the node's shell (「The speech API」, 「Voice servers」).
 
 | Clock | Span | What it bounds | `failure` |
 |---|---|---|---|
 | the caller's | `caller_gone_seconds`, 120 | a synthesis taken in through `POST /syntheses` that its caller has not read for the span | its caller has gone, not having read it for the span |
-| the node's answer | `node_answer_seconds`, 60 | each call the line makes to reach its node: the node service's target for it, and each command on the node's shell | the node, and that it did not answer within the span |
-| the node's progress | `node_still_seconds`, 600 | a line on its node that stands still: its stage on the voice server unchanged and no line of that server moving | the node, the stage the line stood at, and the span |
 | the speech answer's | `speech_answer_seconds`, 600 | the whole of one call of a speech API, its sound read to the end | the API's address, and that it did not answer within the span |
 | the spoken words' tries | `spoken_first_wait_seconds`, 5, doubled up to `spoken_longest_wait_seconds`, 300, over `spoken_tries`, 10, with `spoken_same_cause_tries`, 3 | a line whose spoken words are derived: how long its try may stand in the pool's line for a slot and the wait after each try that failed — one span, serving both — how many tries fail before the line does, and how many tries in a row the same cause is asked again before the line is given up on (「How the engine derives the spoken words」) | that its spoken words did not stand after so many tries, and why the last one failed; where the road refused one cause on try after try, that the rest of its tries were not asked |
 
@@ -194,20 +185,17 @@ Five clocks end a synthesis that nothing else would end. Their spans are the pol
   each read starts the caller's clock again. A synthesis taken in starts it, and so does one taken up as the
   service starts. A briefing's synthesis has no caller's clock: its caller is the room, and its end is the stop's
   (「Briefings」).
-- **Nothing else bounds a synthesis.** A wait for the card ends only by its grant, a refusal of the master's, its
-  caller's clock or its briefing's stop; a line on its node that keeps moving is spoken however long it is.
-- **A synthesis a clock ends** gives back its card, ends the call on its node, and is told as `synthesis.ended`,
+- **Nothing else bounds a synthesis.**
+- **A synthesis a clock ends** closes the call of its speech API, and is told as `synthesis.ended`,
   state `failed`, its `failure` saying which clock and why.
 
 ### What the journal says
 
-- **The service writes a line to its journal for each synthesis** as it is taken in or taken up, each time what
-  it waits on changes in kind (its words, its card's reason, the node granted and the line's stage there), and
-  as it ends `done`, `failed` or `stopped`. Each line opens with `voice: synthesis <id>` and names the node and the
-  demand where they stand; a piece of a long line does not take a line of its own.
-- **The line of its end says where it stood:** one a clock or its stop ends names the node and the demand its
-  line was on, or what it waited for where it had no node yet (its spoken words, its card); one its node failed
-  names that node in its reason.
+- **The service writes a line to its journal for each synthesis** as it is taken in or taken up, each time it waits
+  on its spoken words, as it is asked of its speech API, and
+  as it ends `done`, `failed` or `stopped`. Each line opens with `voice: synthesis <id>`.
+- **The line of its end says where it stood:** one a clock or its stop ends names what it waited for, its spoken
+  words or its speech API.
 - **The line of its taking in names the stage its spoken words came from,** where they already stand: its caller's own
   words, the rules' own words where the mechanical conversion settled every word of the line, or that its words are
   left for the review.
@@ -219,18 +207,12 @@ Five clocks end a synthesis that nothing else would end. Their spans are the pol
   either longer is answered 400 `bad-request`. A `spoken` given that holds nothing, or that fails the check, is
   answered 422 `unconverted-run` (「The spoken words」). A voice no list holds is answered 404 `not-found`; a voice
   that is not served is answered 422 `retired-voice`; an `emotion` outside the voice's is answered 422
-  `unknown-emotion`. `style` and `seed` are laid over the voice's row for this one synthesis.
+  `unknown-emotion`. `style` and `seed` are taken and not used: a speech API takes neither.
 - **A line the conversion settles is spoken from the moment it is taken in.** Where the caller gave no `spoken`, the
   mechanical conversion left no word, and the converted words pass the check, those words are the line's `spoken` in
-  the answer, the line asks its card at once, and no model is ever asked about it (「The spoken words」).
-- **A delivery instruction is written in English.** Whatever its source, the row's own or a synthesis's `style`,
-  it is handed to the voice server in English: one holding a letter outside the Latin script is put into English
-  through the gate (「bmo-gate」) as the line is asked of its node, and the line's `text` and `spoken` stay as
-  written. Nothing is refused for its language.
-- **A line taken in is spoken whatever its length.** Its voice server is handed the spoken words whole and speaks
-  them piece by piece into one sound (`docs/voice-plan.md`, 「What a long line takes of the card」); no line within
-  the bounds above is refused or cut off for its length: the node's clocks bound a node that does not answer or a
-  line that stands still on it, never a line that keeps moving (「The clocks」).
+  the answer, the line is asked of its speech API at once, and no model is ever asked about it (「The spoken words」).
+- **A line taken in is handed to its speech API whole,** and no line within the bounds above is refused for its
+  length; the speech answer's clock bounds the call (「The clocks」).
 - **The sound** is answered only once the state is `done`; before that, and where a failed synthesis left
   none, 404 `not-found`. A sound is kept under the data root, never in the database.
 - **A line a stopped process left is taken up by the next.** As the service starts, every synthesis still
@@ -249,7 +231,7 @@ Five clocks end a synthesis that nothing else would end. Their spans are the pol
 ## The spoken words
 
 Every line the engine speaks, a synthesis's and a briefing's alike, is two texts, and no line reaches a voice
-server any other way.
+any other way.
 
 - **`text` is the written words:** what people read of the line, the caption, the reading a road folds under a
   voice note, a transcript. The engine keeps them as they were given, and a briefing's as the script its reading
@@ -448,7 +430,7 @@ server any other way.
   as long for each one after, and never longer than five minutes. The same span serves both, so the tries bound a
   road that cannot carry the work as surely as they bound an answer that will not stand. While it waits, `waitingOn`
   says which it was, why, which try of how many it was and how long the next is waited for. Spoken words that stand
-  are kept as the synthesis's `spoken`, and its card is asked after.
+  are kept as the synthesis's `spoken`, and its speech API is asked.
 - **A cause the road has already refused is asked three times over, no further.** A try that failed because the road
   would not carry it — its send ended with no answer, a slot or a session agency refused, or no agency is named —
   whose own sentence comes back unchanged for `spoken_same_cause_tries` tries running ends the line there, its
@@ -496,7 +478,7 @@ server any other way.
   `askedBy` the caller names is its synthesis's (「Conventions」). Its `state`,
   `durationMs` and `failure` are its synthesis's, and `synthesisId` names it, whose `wait` and `waitingOn` say what
   it waits on; the `failure` a briefing carries is its own sentence for why it was never voiced, naming where it
-  ended — its spoken words never standing, or the line on its node — so its caller, which owns what the room hears
+  ended — its spoken words never standing, or its speech API — so its caller, which owns what the room hears
   of those words, is told without reading past it. `text` must hold something to say, within a synthesis's bounds (「Syntheses」); a `spoken` that is empty or
   fails the check is 422 `unconverted-run`, a voice no list holds is 404 `not-found`, a voice that is not served is
   422 `retired-voice`, and an emotion outside the policy's is 422 `unknown-emotion`.
@@ -513,7 +495,7 @@ server any other way.
   every room where the body names none, of the kind `kind` names, or of every kind where it names none, that has
   not ended: one `waiting` and one `speaking` alike, and one whose synthesis is done but whose end is not yet told.
   A `kind` other than `summary`, `full` and `speech` is answered 400 `bad-request`. Each is `stopped` from that moment, its `finishedAt` the
-  moment it was stopped; its speaking is ended where it runs, its card given back, what a derivation of its spoken
+  moment it was stopped; its speaking is ended where it runs, what a derivation of its spoken
   words holds of agency given back (「How the engine derives the spoken words」), and no sound of it is served. Each is told as `briefing.ended`, its synthesis as `synthesis.ended`, and then one `briefings.stopped`
   names the room, the kind and the briefings it stopped, told even where it stopped none. A stopped briefing never plays and
   is never spoken again, whatever its caller does next: its key stays held, so a `POST` naming the key answers it,
@@ -625,21 +607,16 @@ its `GET /v1/voices` through its node's shell with no card.
 
 ## The voice servers and the card
 
-- **Each voice node runs `synth/voice-fish.py` on the engine environment** as the user unit
-  `bmo-voice-server.service`, listening on the node's loopback and taking a line on the node's own shell
-  (`docs/voice-plan.md`, 「The voice nodes」).
-- **A voice server takes its turn on the node's card through the card arbiter's own turn client,** installed
-  on the node by the arbiter, and holds the card lock while it speaks.
 - **The card declaration** is `weights/voice.card.toml`: the service `voice`, standing on every node its placement
   names (`spread` `many`), not alone and at a priority below every service that stands alone on the GPU nodes, so it
   joins the reservation of the node it is placed on (`docs/voice-plan.md`, 「Where they run」), yielding the card by
   its turn, its adapter the node scripts' own. The master reads it from
   this repository's deploy tree (`docs/deploy.md`); no node is named in it.
-- **Which node speaks a line is the arbiter's master's to say.** Every synthesis asks the master a demand for
-  one card of the service `voice`, naming no node, with the work key `voice:synthesis:<synthesisId>` and a
-  reference naming the synthesis and its voice. The line is spoken on the node of the card granted, reached as
+- **Which node speaks a line is the arbiter's master's to say.** Every line the speech API forwards asks the master
+  a demand for one card of the service `voice`, naming no node, with the work key `voice:speech:<random>` and a
+  reference naming the voice. The line is spoken on the node of the card granted, reached as
   the node service's answer for that node says, and the demand is given back once the line ends, spoken or
-  failed. A forwarded line of the speech API asks its card the same way (「The speech API」).
+  failed (「The speech API」). A synthesis asks no card of its own.
 - **One read of the master serves every waiting line.** No waiting line holds a request of its own open: while any
   line waits, the engine reads every demand the master holds once a second, and each waiting line takes its
   demand's state from that read. However many lines wait, the master is read through one request at a time.
@@ -650,33 +627,18 @@ its `GET /v1/voices` through its node's shell with no card.
   read for one of the line's work key: the first found is the line's demand, and any beyond it are given back.
 - **Every line runs on the service's one runtime and through its one HTTP client,** whose idle connections are
   kept to a bound, so a waiting line holds no thread, poller or socket of its own.
-- **The wait for the card ends only by its grant,** a refusal of the master's, the caller's clock or a briefing's
-  stop (「Syntheses」, 「The clocks」). While the master holds the demand in line, or cannot be reached, the
-  synthesis stays `waiting`, its `wait` on `demand` and its `waitingOn` saying why. A master that answers `404` for the demand, one
-  restarted, is asked a new one. `voice` placed on no node (`no-place`) and any other refusal of the master's
-  fail the synthesis at once, the demand it held given back.
-- **A card the node's arbiter keeps from the line:** where the node's server answers that its card arbiter gives the
-  voice no place on the card (503), the demand is read again until its card is granted again, and the line is asked of
-  that card's node once more, the synthesis `waiting` on its demand meanwhile.
+- **The wait for the card ends only by its grant,** a refusal of the master's or the caller going. While the master
+  holds the demand in line, or cannot be reached, each reason it waits on is written to the journal. A master that
+  answers `404` for the demand, one restarted, is asked a new one. `voice` placed on no node (`no-place`) and any
+  other refusal of the master's fail the line at once, the demand it held given back.
 - **Every demand the engine holds stands in its ledger** (`docs/store.md`, 「The folder」) from its asking until
   the master answers its give-back, `204` or `404`, or answers `404` for it by its id; a give-back the master
   refuses leaves it there.
 - **The master is the truth at start.** Before any line of the new process asks, every demand the ledger holds
-  is given back, and so is every demand the master holds whose work key is `voice:synthesis:<synthesisId>` or
-  `voice:speech:<random>`, since no line of the new process holds one yet: what a process left behind, in the ledger or not.
-- **A node's answer to a line names the sound's `seconds`;** one that names none fails the synthesis. The node's other
-  measurements, the voice's load time, the speaking time, the load's parts and the checkpoint, are carried as absent
-  where its answer names none.
-- **A node out of reach is never quietly replaced by this machine's card:** the synthesis fails, naming the node
+  is given back, and so is every demand the master holds whose work key is `voice:speech:<random>`, since no line
+  of the new process holds one yet: what a process left behind, in the ledger or not.
+- **A node out of reach is never quietly replaced by this machine's card:** the line fails, naming the node
   and what it met.
-- **A line on its node is followed by its stage.** The voice server writes where each line it holds stands, beside
-  the call's files on the node, each time that changes: behind another line, waiting for its turn on the card,
-  waiting for room on the card, loading the voice, each piece spoken. Every look the engine takes at the call reads
-  the line's stage and the moment any line of that server last moved; the line's `waitingOn` names the stage, and
-  the node's progress clock ends a line whose stage and server both stand still for its span (「The clocks」).
-- **A line the engine lets go of is ended on its node:** where a clock or a stop ends it, or it ends any other way,
-  the asker started for it on the node is ended with its process group and the call's files are removed, and the
-  voice server drops a line whose asker has gone rather than take the card for it.
 
 ## What the engine calls
 
@@ -711,9 +673,9 @@ The arbiter's master (its `docs/api.md`, 「Demands」).
 
 | Call | Route | Used for |
 |---|---|---|
-| a demand | `POST /demands` with `serviceName` `voice`, `count` 1, `workKey` and `ref` | a card of `voice` for one synthesis or forwarded speech line: `201` granted, `202` waiting, `422` `no-place` where `voice` is placed on no node |
-| the demands read | `GET /demands` | every demand the master holds: read once a second while any line waits, each waiting line's demand as it stands; read for a line's work key where its ask was not answered; and read once as the service starts, for the demands of `voice:synthesis:` and `voice:speech:` work keys an earlier process left |
-| a demand read | `GET /demands/{demandId}` | a line's demand as it stands where a read of every demand did not hold it, or once other work held its card from under the line; `404` alone is the master holding it no more |
+| a demand | `POST /demands` with `serviceName` `voice`, `count` 1, `workKey` and `ref` | a card of `voice` for one forwarded speech line: `201` granted, `202` waiting, `422` `no-place` where `voice` is placed on no node |
+| the demands read | `GET /demands` | every demand the master holds: read once a second while any line waits, each waiting line's demand as it stands; read for a line's work key where its ask was not answered; and read once as the service starts, for the demands of `voice:speech:` work keys an earlier process left |
+| a demand read | `GET /demands/{demandId}` | a line's demand as it stands where a read of every demand did not hold it; `404` alone is the master holding it no more |
 | the demand given back | `DELETE /demands/{demandId}` | `204`, or `404` where it is given back already |
 
 - **A granted card** is the first of `cards` on a demand `granted` with nothing `taken`; its `nodeName` is the
@@ -735,20 +697,6 @@ The co-worker pool and its role's sessions (its `docs/api.md`, 「slots, reserva
 | a session | `POST /sessions` with `scope` `role`, `slot` the slot's token, `line`, `systemPrompt`, `labels` naming the synthesis and `toolsAllowed` empty | the derivation's role's session, on the slot's role, provider, model and effort, agency binding the slot to it; `422` `slot-not-active` or `contradicts-slot` and `503` `line-not-carried` give the slot back and a new one is asked |
 | its sends | `POST /sessions/{sessionId}/messages` with `prompt`, `resume` `fresh`, `name`, `title`, `chat` 0 (the derivation stands under no room), `hearsWords` false and `variables` empty | one try on the session's road, answered once it ends; its `answer` is the model's, and where it wrote nothing its `outcome` and `reason` say how it ended |
 | its end | `DELETE /sessions/{sessionId}` | the session ended once the spoken words stand; one still busy is asked again |
-
-### bmo-gate
-
-The gate's translator (its `docs/api.md`, 「Translations」), for a delivery instruction the voice server reads.
-
-| Call | Route | Used for |
-|---|---|---|
-| a reading | `POST /translations` with `language` `en` and `originals` the one instruction | the instruction in English, asked as a line is asked of its node where the instruction holds a letter outside the Latin script; an instruction of Latin letters alone is handed over as written with no call |
-
-- **The call is waited on for at most 120 seconds,** since the gate's translator works through a queue.
-- **Nothing is refused for its language.** A reading the gate gives whole goes on in English; one it gives only in
-  part goes on as the gate gave it, the parts it could not render as written; with no gate named, no answer
-  within the ceiling, a refusal or an answer that does not read, the instruction goes on as written. The journal
-  says once for each line which of these it was.
 
 ### bmo-web
 
@@ -909,8 +857,9 @@ declares the nouns `listen`, `brief` and `brief-attach` when asked `nouns`, so t
 `policy/voice.toml` holds the engine's own policy values, read once at start: `emotions`, the emotions a voice may be
 asked to speak with; `engines`, the engines a served voice may belong to (`openai-speech`);
 `token_prefix`, what every token the voice makes as a credential opens with (`sk-bmo-`, 「Tokens」); and `clocks`, the
-spans of the five clocks that end a synthesis (「Syntheses」, 「The clocks」): `caller_gone_seconds`,
-`node_answer_seconds`, `node_still_seconds`, `speech_answer_seconds`, and the spoken words' `spoken_first_wait_seconds`, `spoken_longest_wait_seconds`,
+spans of the clocks that end a synthesis (「Syntheses」, 「The clocks」) and of each call to a voice node: `caller_gone_seconds`,
+`node_answer_seconds`,
+`speech_answer_seconds`, and the spoken words' `spoken_first_wait_seconds`, `spoken_longest_wait_seconds`,
 `spoken_tries` and `spoken_same_cause_tries`. No route serves them; the voices list the emotions, and a synthesis
 outside them is refused.
 
@@ -929,11 +878,10 @@ tool」).
 | `data_root` | the runtime data root; everything the engine keeps stands under its `voice/` folder |
 | `synth` | optional, the folder of the engine's Python side, `synth/` where it is not in the release |
 | `[units.node]` | `address` and `token_file?` of the node service |
-| `[units.arbiter]` | `address` and `token_file?` of the arbiter's master, which grants every synthesis its card |
+| `[units.arbiter]` | `address` and `token_file?` of the arbiter's master, which grants every forwarded speech line its card |
 | `[units.web]` | `address` and `token_file?` of the account service the script studio signs in against |
 | `[units.agency]` | optional, `address` and `token_file?` of agency, whose co-worker pool reviews what the mechanical conversion left; a line with a word left for the review waits, its `waitingOn` saying so, while none is named, and a line the conversion settles needs no agency at all |
-| `[units.gate]` | optional, `address` and `token_file?` of the gate, whose translator puts a delivery instruction into English (「bmo-gate」); one in another script goes as written while none is named |
-| `[speech_server]` | optional, the speech server on every voice node, which the speech API forwards every model but its own to: `address`, its base address on each node's loopback (「The speech API」) |
+| `[speech_server]` | optional, the speech server on every voice node, which the speech API forwards every model to: `address`, its base address on each node's loopback (「The speech API」) |
 | `[units.artifact]` | optional, `address` and `token_file?` of the archive a narration is attached to; `brief-attach` is refused while none is named |
 | `[narration]` | optional, `voice`, the voice `brief-attach` speaks in where its caller names none |
 | `[spoken]` | optional, how the spoken words are derived: `role`, the agency role the slot is asked for (`transliterator`), `line`, the runner line its session goes out on (`search`), and `provider?` and `model?`, the road the slot is asked on, named together or not at all, the role's order picking where they are not |

@@ -31,13 +31,10 @@ pub struct Context {
   pub stops: Stops,
 }
 
-/// What a synthesis waits on as its speaking tells it: its kind, the node and the demand where they stand, and an
-/// English sentence saying it.
+/// What a synthesis waits on as its speaking tells it: its kind and an English sentence saying it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Wait {
   pub on: WaitOn,
-  pub node: Option<String>,
-  pub demand: Option<i64>,
   pub said: String,
 }
 
@@ -46,36 +43,27 @@ impl Wait {
   pub fn words(said: &str) -> Self {
     Self {
       on: WaitOn::Words,
-      node: None,
-      demand: None,
       said: said.to_owned(),
     }
   }
 
-  /// A wait on its card, before the master first answers for it.
-  pub fn asking() -> Self {
+  /// A wait on the speech API at `address`, asked for the line.
+  pub fn speech(address: &str) -> Self {
     Self {
-      on: WaitOn::Demand,
-      node: None,
-      demand: None,
-      said: "its card is being asked of the arbiter's master".to_owned(),
+      on: WaitOn::Speech,
+      said: format!("asked of the speech API at {address}"),
     }
   }
 
-  /// Where a synthesis stood while it waited so, as the journal line of its end names it: the node and the demand
-  /// once its line is on a node, and otherwise what it waited for.
+  /// Where a synthesis stood while it waited so, as the journal line of its end names it.
   pub fn stood(&self) -> String {
-    match (&self.node, self.demand) {
-      (Some(node), Some(demand)) => format!("on {node} (demand {demand})"),
-      (Some(node), None) => format!("on {node}"),
-      (None, _) => match self.on {
-        WaitOn::Words => "waiting on its spoken words",
-        WaitOn::Demand => "waiting for its card",
-        WaitOn::Node => "waiting on its node",
-        WaitOn::Speech => "waiting on its speech API",
-      }
-      .to_owned(),
+    match self.on {
+      WaitOn::Words => "waiting on its spoken words",
+      WaitOn::Demand => "waiting for its card",
+      WaitOn::Node => "waiting on its node",
+      WaitOn::Speech => "waiting on its speech API",
     }
+    .to_owned()
   }
 }
 
@@ -116,8 +104,8 @@ impl Waits {
     Some((
       SynthesisWait {
         on: wait.on,
-        node: wait.node.clone(),
-        demand_id: wait.demand,
+        node: None,
+        demand_id: None,
         since: *since,
       },
       wait.said.clone(),
@@ -177,12 +165,10 @@ impl Clock for RuntimeClock {
 pub struct Clocks {
   /// How long a synthesis its caller has not read waits before it fails.
   pub caller_gone: Duration,
-  /// How long the node service may take to say how a line's node is reached.
+  /// How long the node service may take to say how a voice node is reached.
   pub node_service: Duration,
-  /// How long one command on a line's node may take.
+  /// How long one command on a voice node may take.
   pub node_answer: Duration,
-  /// How long a line on its node may stand still.
-  pub node_still: Duration,
   /// How long a speech API may take to answer a line.
   pub speech_answer: Duration,
   /// How the tries of a line's derivation are paced, and how many fail before the line does.
@@ -221,7 +207,6 @@ impl Default for Clocks {
       caller_gone: Duration::from_secs(spans.caller_gone_seconds),
       node_service: Duration::from_secs(spans.node_answer_seconds),
       node_answer: Duration::from_secs(spans.node_answer_seconds),
-      node_still: Duration::from_secs(spans.node_still_seconds),
       speech_answer: Duration::from_secs(spans.speech_answer_seconds),
       spoken: crate::speech::spoken::Pacing {
         first_wait: Duration::from_secs(spans.spoken_first_wait_seconds),

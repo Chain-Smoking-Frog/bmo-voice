@@ -96,9 +96,9 @@ pub struct Voice {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "kebab-case")]
 pub enum SynthesisState {
-  /// Taken in, its spoken words being derived or its card not yet granted.
+  /// Taken in, its spoken words being derived.
   Waiting,
-  /// Its card is granted and the line is on that card's node, or the line is asked of its speech API.
+  /// The line is asked of its speech API.
   Speaking,
   /// Its sound stands at `/syntheses/{synthesisId}/sound`.
   Done,
@@ -152,7 +152,7 @@ pub struct Synthesis {
   #[serde(default)]
   pub asked_by: Option<String>,
   pub state: SynthesisState,
-  /// What a synthesis that has not ended waits on: its words, its card, its node or its speech API; null once it ended.
+  /// What a synthesis that has not ended waits on: its words or its speech API; null once it ended.
   #[serde(default)]
   pub wait: Option<SynthesisWait>,
   /// What it waits on, an English sentence; null once it ended.
@@ -172,9 +172,9 @@ pub struct Synthesis {
 #[serde(rename_all = "camelCase")]
 pub struct SynthesisWait {
   pub on: WaitOn,
-  /// The node of the card granted; null before the grant.
+  /// Null: a synthesis holds no card of its own.
   pub node: Option<String>,
-  /// The master's demand the line holds its card by; null before the grant.
+  /// Null: a synthesis holds no demand of its own.
   pub demand_id: Option<i64>,
   /// Epoch milliseconds of when it began to wait on what it waits on now.
   pub since: i64,
@@ -186,17 +186,16 @@ pub struct SynthesisWait {
 pub enum WaitOn {
   /// Its spoken words being derived.
   Words,
-  /// Its card, not yet granted.
+  /// A card not yet granted; no synthesis waits on it.
   Demand,
-  /// The node of the card granted, where the line stands.
+  /// A voice node the line stands on; no synthesis waits on it.
   Node,
   /// The speech API its voice names, asked for the line.
   Speech,
 }
 
 impl WaitOn {
-  /// The state of a synthesis that waits so: `speaking` once its line is on its node or asked of its speech API,
-  /// `waiting` before.
+  /// The state of a synthesis that waits so: `speaking` on `node` and `speech`, `waiting` on the others.
   pub fn state(self) -> SynthesisState {
     match self {
       Self::Node | Self::Speech => SynthesisState::Speaking,
@@ -257,10 +256,10 @@ pub struct NewSynthesis {
   /// One of the voice's emotions; the voice's own where absent.
   #[serde(default)]
   pub emotion: Option<String>,
-  /// A delivery instruction laid over the voice, where it names one, written in English; one written in another script
-  /// is put into English through the gate's translator before the voice server reads it.
+  /// A delivery instruction for the line. A speech API takes none, so it is not used.
   #[serde(default)]
   pub style: Option<String>,
+  /// A seed for the line. A speech API takes none, so it is not used.
   #[serde(default)]
   pub seed: Option<i64>,
   /// The caller's key for the line: a second call naming it while its synthesis has not failed answers that one.

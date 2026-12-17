@@ -1,4 +1,4 @@
-//! What the key tests share: a data root of a test's own and the keys kept in it.
+//! What tests share: a data root of a test's own, the keys kept in it, and the Python tests' interpreter.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -22,6 +22,15 @@ impl DataRoot {
 impl Drop for DataRoot {
   fn drop(&mut self) {
     let _ = std::fs::remove_dir_all(&self.0);
+  }
+}
+
+/// The Python tests' own interpreter: the one `BMO_VOICE_PYTHON` names, else `tests/.venv`, which the declaration's
+/// setup makes from `tests/python-requirements.txt` (README.md, 「Tests」).
+pub(crate) fn voice_python() -> PathBuf {
+  match std::env::var_os("BMO_VOICE_PYTHON") {
+    Some(named) => PathBuf::from(named),
+    None => PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/.venv/bin/python"),
   }
 }
 

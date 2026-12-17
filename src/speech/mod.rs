@@ -1,6 +1,6 @@
-//! Where a line becomes sound (`docs/voice-plan.md`): this machine's card behind its one line, the card of a voice
-//! node the arbiter's master grants a line, the voice servers on the voice nodes reached through each node's own
-//! shell, and a speech API asked for a line over HTTP.
+//! Where a line becomes sound (`docs/voice-plan.md`): a speech API asked for a line over HTTP, the card of a voice
+//! node the arbiter's master grants a forwarded line, the speech server on that node reached through the node's own
+//! shell, and the voice's tool entry on this machine.
 
 pub mod api;
 pub mod card;

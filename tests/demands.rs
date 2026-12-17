@@ -17,14 +17,17 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 use bmo_voice::context::Clocks;
-use bmo_voice::script::reading::Language;
+use bmo_voice::http::router;
 use bmo_voice::settings::Settings;
 use bmo_voice::speech::card::{self, Held};
-use bmo_voice::speech::node::{self, NotSpoken, Speech, Stage};
-use bmo_voice::store::voices::VoiceRow;
+use bmo_voice::speech::node;
 use bmo_voice::units::Units;
 use bmo_voice::units::arbiter::Ask;
 use serde_json::{Value, json};
+
+use super::briefings::{TOKEN, served_with};
+use super::scratch::Scratch;
+use super::speech_api::{asked_for, code, name_server, say};
 
 static MADE: AtomicU32 = AtomicU32::new(0);
 
@@ -295,8 +298,8 @@ fn asking() -> Ask {
   Ask {
     service_name: "voice".to_owned(),
     count: 1,
-    work_key: Some("voice:synthesis:7".to_owned()),
-    reference: Some("voice synthesis 7 in voice-a".to_owned()),
+    work_key: Some("voice:speech:07".to_owned()),
+    reference: Some("voice speech in tester".to_owned()),
   }
 }
 
@@ -341,7 +344,7 @@ async fn a_demand_granted_at_once_names_its_node_stands_in_the_ledger_and_is_giv
   assert_eq!(
     asked,
     [
-      json!({ "serviceName": "voice", "count": 1, "workKey": "voice:synthesis:7", "ref": "voice synthesis 7 in voice-a" })
+      json!({ "serviceName": "voice", "count": 1, "workKey": "voice:speech:07", "ref": "voice speech in tester" })
     ]
   );
 
@@ -431,7 +434,7 @@ async fn an_ask_whose_answer_was_lost_is_found_by_its_work_key_not_asked_twice()
 #[tokio::test]
 async fn a_line_finding_two_demands_of_its_work_key_keeps_one() {
   let stand = Stand {
-    live: Mutex::new(vec![(99, Some("voice:synthesis:7".to_owned()))]),
+    live: Mutex::new(vec![(99, Some("voice:speech:07".to_owned()))]),
     unanswered: Mutex::new(1),
     ..Stand::default()
   };
@@ -464,58 +467,30 @@ async fn a_refused_read_gives_the_demand_back_before_the_line_fails() {
 }
 
 #[tokio::test]
-async fn a_line_gives_its_card_back_however_it_ends_and_says_each_stage() {
+async fn a_forwarded_line_whose_granted_node_is_out_of_reach_fails_and_gives_its_card_back() {
+  let scratch = Scratch::new().await;
   let (stand, at) = master(Answer::Waiting, vec![Answer::Granted]).await;
-  let (_root, settings) = settings(at);
-  let units = Units::new(&settings).expect("the units are named");
-  let voices = settings.voices_folder();
-  let voice = VoiceRow {
-    name: "voice-a".to_owned(),
-    language: "ko".to_owned(),
-    set_at: 0,
-    checkpoint: voices.join("voice-a").to_string_lossy().into_owned(),
-    reference: voices.join("reference/voice-a.wav").to_string_lossy().into_owned(),
-    cfg: 2.0,
-    steps: 10,
-    style: String::new(),
-    seed: 0,
-    prompts: vec![],
-    by_sentence: false,
-  };
-  let out = settings.voice_folder().join("syntheses/7.ogg");
-  let ask = asking();
-  let mut stages = vec![];
-  let spoken = node::speak_on_card(
-    Speech {
-      units: &units,
-      settings: &settings,
-      voice: &voice,
-      text: "A short line.",
-      language: Language::En,
-      out: &out,
-      ask: &ask,
-      clocks: &Clocks::default(),
-    },
-    &mut |stage| {
-      stages.push(match stage {
-        Stage::Waiting(why) => format!("waiting: {why}"),
-        Stage::OnNode {
-          demand,
-          node,
-          stage,
-        } => format!("on {node} by {demand}: {}", stage.stage),
-      })
-    },
-  )
-  .await;
+  let mut served = served_with(&scratch, Some(at), None, Clocks::default()).await;
 
-  assert!(
-    matches!(spoken, Err(NotSpoken::OnNode(_, _))),
-    "the granted node is out of reach, so the line fails: {spoken:?}"
-  );
-  assert_eq!(stages, [format!("waiting: {WAITING}"), format!("on node-a by 101: {}", node::ASKED)]);
+  name_server(&scratch, &mut served, "[::1]:9".parse().expect("an address")).await;
+
+  let ledger = served.context.settings.demands_folder();
+  let (status, _, bytes) = say(&router(served), Some(TOKEN), asked_for("model-b", "tester")).await;
+  let said = String::from_utf8_lossy(&bytes);
+
+  assert_eq!((status, code(&bytes).as_str()), (StatusCode::INTERNAL_SERVER_ERROR, "failed"));
+  assert!(said.contains("on node-a: voice node unreachable"), "{said}");
+
+  for _ in 0..400 {
+    if *stand.given.lock().unwrap() == [101] {
+      break;
+    }
+
+    tokio::time::sleep(Duration::from_millis(25)).await;
+  }
+
   assert_eq!(*stand.given.lock().unwrap(), [101], "the card is given back as the line ends");
-  assert!(ledger(&settings).is_empty());
+  assert!(std::fs::read_dir(&ledger).expect("the ledger stands").next().is_none());
 }
 
 #[tokio::test]
@@ -523,8 +498,8 @@ async fn the_demands_a_process_left_are_given_back_at_the_next_start_from_the_le
   let left = |id: i64, key: &str| (id, Some(key.to_owned()));
   let stand = Stand {
     live: Mutex::new(vec![
-      left(41, "voice:synthesis:5"),
-      left(43, "voice:synthesis:9"),
+      left(41, "voice:speech:5"),
+      left(43, "voice:speech:9"),
       left(46, "voice:speech:0011223344556677"),
       left(44, "research:run:1"),
       (45, None),
@@ -540,7 +515,7 @@ async fn the_demands_a_process_left_are_given_back_at_the_next_start_from_the_le
   std::fs::write(folder.join("41"), "").expect("a demand is left");
   std::fs::write(folder.join("42"), "").expect("a demand is left");
 
-  let given = card::give_back_left(&units.arbiter, &folder, &[node::WORK, node::SPEECH_WORK]).await;
+  let given = card::give_back_left(&units.arbiter, &folder, &[node::WORK]).await;
   let mut back = stand.given.lock().unwrap().clone();
 
   back.sort_unstable();

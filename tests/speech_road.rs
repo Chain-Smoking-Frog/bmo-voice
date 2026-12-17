@@ -16,12 +16,15 @@ use axum::routing::post;
 use axum::{Json, Router};
 use bmo_voice::context::{Clocks, Context};
 use bmo_voice::http::{Served, router};
+use bmo_voice::speech::api;
+use bmo_voice::store::voices::VoiceRow;
 use sea_orm::ConnectionTrait;
 use serde_json::{Value, json};
 use tower::ServiceExt;
 
 use super::briefings::{SPOKEN, TOKEN, call, ended, served_with};
 use super::scratch::Scratch;
+use super::support::DataRoot;
 use super::synthesis_clocks::{HandClock, long_on};
 
 const KEY: &str = "a-speech-key";
@@ -291,6 +294,34 @@ async fn a_stop_ends_a_line_its_speech_api_has_not_answered_and_closes_the_call(
   let (_, read) = call(&engine, "GET", &format!("/syntheses/{}", briefing["synthesisId"]), None).await;
 
   assert_eq!((&read["state"], &read["wait"]), (&json!("stopped"), &Value::Null), "{read}");
+}
+
+#[test]
+fn a_voice_of_another_engine_has_no_speech_api_and_says_so() {
+  let root = DataRoot::new("speech_road");
+  let folder = root.0.join("voice-d");
+
+  std::fs::create_dir_all(&folder).expect("the voice folder is made");
+  std::fs::write(folder.join("voice.toml"), "engine = \"fish-s2-pro\"\n").expect("the voice is declared");
+
+  let voice = VoiceRow {
+    name: "voice-d".to_owned(),
+    language: "ko".to_owned(),
+    set_at: 0,
+    checkpoint: folder.to_string_lossy().into_owned(),
+    reference: String::new(),
+    cfg: 0.0,
+    steps: 0,
+    style: String::new(),
+    seed: 0,
+    prompts: vec![],
+    by_sentence: false,
+  };
+
+  assert_eq!(
+    api::of(&voice).expect_err("no speech API speaks it"),
+    "voice-d is a fish-s2-pro voice, which no speech API speaks"
+  );
 }
 
 /// The install script run from the repository's top on the engine's settings, bringing in the folder `from`.

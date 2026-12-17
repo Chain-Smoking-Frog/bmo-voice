@@ -3,7 +3,7 @@
   "info": {
     "title": "bmo-voice",
     "version": "0.0.0",
-    "description": "The voice engine: trained voices, speech synthesis on the voice servers of the nodes and by speech APIs, transcription, speaker encodings and scripts for the ear. A synthesis is answered at once and the sound follows. Bodies are JSON with camelCase keys, times are integers of epoch milliseconds and spans of milliseconds end in Ms. A list is a page, `after` being the last member's name. Every failure is a non-2xx answer whose body is `code` and `error`. The harness plugin's tools, each a thin call of one route, are stated under `x-tools`. A briefing is a line spoken for a room, kept with the room and the line its caller names and told on the event stream for its listeners to play; when one is spoken, and what it says, is its caller's decision."
+    "description": "The voice engine: trained voices, speech synthesis by speech APIs, the engine's own on the voice nodes among them, transcription, speaker encodings and scripts for the ear. A synthesis is answered at once and the sound follows. Bodies are JSON with camelCase keys, times are integers of epoch milliseconds and spans of milliseconds end in Ms. A list is a page, `after` being the last member's name. Every failure is a non-2xx answer whose body is `code` and `error`. The harness plugin's tools, each a thin call of one route, are stated under `x-tools`. A briefing is a line spoken for a room, kept with the room and the line its caller names and told on the event stream for its listeners to play; when one is spoken, and what it says, is its caller's decision."
   },
   "servers": [
     {
@@ -1098,7 +1098,7 @@
             "default": null
           },
           "style": {
-            "description": "A delivery instruction laid over the voice, where it names one, written in English; one written in another script\nis put into English through the gate's translator before the voice server reads it.",
+            "description": "A delivery instruction for the line. A speech API takes none, so it is not used.",
             "type": [
               "string",
               "null"
@@ -1106,6 +1106,7 @@
             "default": null
           },
           "seed": {
+            "description": "A seed for the line. A speech API takes none, so it is not used.",
             "type": [
               "integer",
               "null"
@@ -1442,7 +1443,7 @@
               "string",
               "null"
             ],
-            "description": "A delivery instruction laid over the voice, where it names one, written in English; one written in another script\nis put into English through the gate's translator before the voice server reads it.",
+            "description": "A delivery instruction for the line. A speech API takes none, so it is not used.",
             "default": null
           },
           "seed": {
@@ -1451,6 +1452,7 @@
               "null"
             ],
             "format": "int64",
+            "description": "A seed for the line. A speech API takes none, so it is not used.",
             "default": null
           },
           "key": {
@@ -1532,7 +1534,7 @@
                 "type": "null"
               }
             ],
-            "description": "What a synthesis that has not ended waits on: its words, its card, its node or its speech API; null once it ended.",
+            "description": "What a synthesis that has not ended waits on: its words or its speech API; null once it ended.",
             "default": null
           },
           "waitingOn": {
@@ -1579,12 +1581,12 @@
           {
             "type": "string",
             "const": "waiting",
-            "description": "Taken in, its spoken words being derived or its card not yet granted."
+            "description": "Taken in, its spoken words being derived."
           },
           {
             "type": "string",
             "const": "speaking",
-            "description": "Its card is granted and the line is on that card's node, or the line is asked of its speech API."
+            "description": "The line is asked of its speech API."
           },
           {
             "type": "string",
@@ -1615,7 +1617,7 @@
               "string",
               "null"
             ],
-            "description": "The node of the card granted; null before the grant."
+            "description": "Null: a synthesis holds no card of its own."
           },
           "demandId": {
             "type": [
@@ -1623,7 +1625,7 @@
               "null"
             ],
             "format": "int64",
-            "description": "The master's demand the line holds its card by; null before the grant."
+            "description": "Null: a synthesis holds no demand of its own."
           },
           "since": {
             "type": "integer",
@@ -1647,12 +1649,12 @@
           {
             "type": "string",
             "const": "demand",
-            "description": "Its card, not yet granted."
+            "description": "A card not yet granted; no synthesis waits on it."
           },
           {
             "type": "string",
             "const": "node",
-            "description": "The node of the card granted, where the line stands."
+            "description": "A voice node the line stands on; no synthesis waits on it."
           },
           {
             "type": "string",

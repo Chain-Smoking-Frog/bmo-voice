@@ -82,7 +82,7 @@ async fn forwarded(context: &Arc<Context>, asked: &NewSpeech) -> Result<Vec<u8>,
       format!("there is no model {}; no speech server is named", asked.model),
     ));
   };
-  let work_key = format!("{}{:016x}", node::SPEECH_WORK, rand::random::<u64>());
+  let work_key = format!("{}{:016x}", node::WORK, rand::random::<u64>());
   let ask = Ask {
     service_name: node::SERVICE.to_owned(),
     count: 1,
