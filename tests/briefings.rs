@@ -168,7 +168,7 @@ pub(crate) async fn call(
   (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
 }
 
-async fn ended(engine: &axum::Router, id: i64) -> Value {
+pub(crate) async fn ended(engine: &axum::Router, id: i64) -> Value {
   for _ in 0..400 {
     let (_, briefing) = call(engine, "GET", &format!("/briefings/{id}"), None).await;
 

@@ -3,7 +3,7 @@
   "info": {
     "title": "bmo-voice",
     "version": "0.0.0",
-    "description": "The voice engine: trained voices, speech synthesis on the voice servers of the nodes, transcription, speaker encodings and scripts for the ear. A synthesis is answered at once and the sound follows. Bodies are JSON with camelCase keys, times are integers of epoch milliseconds and spans of milliseconds end in Ms. A list is a page, `after` being the last member's name. Every failure is a non-2xx answer whose body is `code` and `error`. The harness plugin's tools, each a thin call of one route, are stated under `x-tools`. A briefing is a line spoken for a room, kept with the room and the line its caller names and told on the event stream for its listeners to play; when one is spoken, and what it says, is its caller's decision."
+    "description": "The voice engine: trained voices, speech synthesis on the voice servers of the nodes and by speech APIs, transcription, speaker encodings and scripts for the ear. A synthesis is answered at once and the sound follows. Bodies are JSON with camelCase keys, times are integers of epoch milliseconds and spans of milliseconds end in Ms. A list is a page, `after` being the last member's name. Every failure is a non-2xx answer whose body is `code` and `error`. The harness plugin's tools, each a thin call of one route, are stated under `x-tools`. A briefing is a line spoken for a room, kept with the room and the line its caller names and told on the event stream for its listeners to play; when one is spoken, and what it says, is its caller's decision."
   },
   "servers": [
     {
@@ -1298,7 +1298,7 @@
           },
           "served": {
             "type": "boolean",
-            "description": "Whether it is spoken: true where its engine is the one the voice speaks."
+            "description": "Whether it is spoken: true where its engine is one the voice speaks."
           },
           "emotions": {
             "type": "array",
@@ -1454,7 +1454,7 @@
                 "type": "null"
               }
             ],
-            "description": "What a synthesis that has not ended waits on: its words, its card or its node; null once it ended.",
+            "description": "What a synthesis that has not ended waits on: its words, its card, its node or its speech API; null once it ended.",
             "default": null
           },
           "waitingOn": {
@@ -1506,7 +1506,7 @@
           {
             "type": "string",
             "const": "speaking",
-            "description": "Its card is granted and the line is on that card's node."
+            "description": "Its card is granted and the line is on that card's node, or the line is asked of its speech API."
           },
           {
             "type": "string",
@@ -1575,6 +1575,11 @@
             "type": "string",
             "const": "node",
             "description": "The node of the card granted, where the line stands."
+          },
+          {
+            "type": "string",
+            "const": "speech",
+            "description": "The speech API its voice names, asked for the line."
           }
         ],
         "description": "What kind of thing a synthesis waits on."

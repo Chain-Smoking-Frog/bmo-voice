@@ -3,12 +3,13 @@
 //
 // The weights are trained in an experiment directory, a scratch area another job may prune, rewrite or clean. The
 // engine is a live service, so what it speaks with lives in the runtime data root instead: outside every checkout,
-// taken by the deploy's own backup. This copies what a voice needs, its folder's `voice.toml` and its adapter
-// `lora.pt`, and nothing else.
+// taken by the deploy's own backup. This copies what a voice needs, its folder's `voice.toml` and, for a voice
+// spoken on a node, its adapter `lora.pt`, and nothing else.
 //
-// `--add <name> --checkpoint <dir>` brings one trained adapter in under a name of its own; a folder whose `voice.toml`
-// names another engine than the policy's is refused, and a voice speaks with no reference clip. The first voice on an
-// empty table is the current one; any later one is not, so it can be heard by name and then chosen with `--use`.
+// `--add <name> --checkpoint <dir>` brings one voice in under a name of its own, a trained adapter or a speech API's
+// voice; a folder whose `voice.toml` names an engine the policy does not is refused, and so is a speech API's voice
+// whose `[speech]` table names no `address`, `model` or `voice`. A voice speaks with no reference clip. The first
+// voice on an empty table is the current one; any later one is not, so it can be heard by name and then chosen with `--use`.
 // Running it again for a name the table holds is refused, and a file already in place is left alone.
 //
 // The current voice speaks wherever nothing names another; `--use <name>` moves the mark and copies nothing, and a
@@ -31,7 +32,7 @@ import { basename, dirname, join } from "node:path";
 
 import { voicesFolder } from "./lib/settings";
 import { nowSeconds, store } from "./lib/store";
-import { deliveryRefusal, servedEngine, voiceEngine } from "./lib/voice";
+import { deliveryRefusal, servedEngines, speechEngine, speechUnnamed, voiceEngine } from "./lib/voice";
 
 const args = process.argv.slice(2);
 const argValue = (name: string): string | null => {
@@ -53,7 +54,7 @@ async function list(): Promise<void> {
     const engine = voiceEngine(row.checkpoint);
     const style = row.style === "" ? "no delivery instruction" : `[${row.style}]`;
     const spoken = row.bySentence ? "a sentence at a time" : "in passes";
-    const served = engine === servedEngine ? engine : `${engine}, retired and never spoken`;
+    const served = servedEngines.includes(engine) ? engine : `${engine}, retired and never spoken`;
 
     console.log(`voice-install: ${row.current ? ">" : " "} ${row.name} · ${served} · ${row.checkpoint} · seed ${row.seed} · ${style} · ${spoken}`);
   }
@@ -130,7 +131,7 @@ if (use !== null) {
   const row = (await store().voice(use)) ?? (await refuseUnknown(use));
   const engine = voiceEngine(row.checkpoint);
 
-  if (engine !== servedEngine) {
+  if (!servedEngines.includes(engine)) {
     refuse(`${use} is a ${engine} voice, an engine the voice no longer speaks; it is kept and never made current`);
   }
 
@@ -142,9 +143,6 @@ if (use !== null) {
   await list();
   process.exit(0);
 }
-
-// What a voice is made of on disk, and the whole of what gets copied.
-const voiceFiles = ["voice.toml", "lora.pt"];
 
 function bring(from: string, to: string): void {
   if (existsSync(to)) {
@@ -177,17 +175,27 @@ if (added !== null) {
   }
 
   if (from === "") {
-    refuse("--add <name> --checkpoint <dir>: the folder the adapter and its voice.toml come from");
+    refuse("--add <name> --checkpoint <dir>: the folder the voice.toml, and the adapter where the voice has one, come from");
   }
+
+  const engine = voiceEngine(from);
+  // What a voice is made of on disk, and the whole of what gets copied: a speech API's voice has no weights here.
+  const voiceFiles = engine === speechEngine ? ["voice.toml"] : ["voice.toml", "lora.pt"];
 
   if (voiceFiles.some((file) => !existsSync(join(from, file)))) {
     refuse(`${from} does not hold ${voiceFiles.join(" and ")}`);
   }
 
-  const engine = voiceEngine(from);
+  if (!servedEngines.includes(engine)) {
+    refuse(`${from} is a ${engine} voice, and the voice speaks ${servedEngines.join(" and ")} voices only`);
+  }
 
-  if (engine !== servedEngine) {
-    refuse(`${from} is a ${engine} voice, and the voice speaks ${servedEngine} voices only`);
+  if (engine === speechEngine) {
+    const unnamed = speechUnnamed(from);
+
+    if (unnamed.length > 0) {
+      refuse(`${from}'s voice.toml names no ${unnamed.join(", ")} under [speech]`);
+    }
   }
 
   if (await store().voice(added) !== null) {

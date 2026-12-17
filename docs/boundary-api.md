@@ -108,7 +108,7 @@ asking `Accept: application/json`.
 
 - **A voice:** `name` (its key), `language` (the language data's code for the language it speaks),
   `checkpoint` (where its weights stand), `engine` (the engine its folder's `voice.toml` names, `voxcpm2` for a
-  folder that names none; a `voice.toml` that does not read is answered 500 `failed`, naming it), `served` (true where that engine is the one the voice speaks, the policy's `engine`),
+  folder that names none; a `voice.toml` that does not read is answered 500 `failed`, naming it), `served` (true where that engine is one the voice speaks, among the policy's `engines`),
   `emotions` (the emotions it may be asked to speak with) and `changedAt` (epoch milliseconds of its last change).
 - **The cursor is the last voice's `name`.** A name no voice holds is answered 404 `not-found`.
 - **The emotions are the engine's policy values** (`policy/voice.toml`, 「The policy」), the same for every
@@ -127,9 +127,9 @@ asking `Accept: application/json`.
   they stand; 「The spoken words」), `emotion`, `key` (the caller's key, null where none was given), `askedBy`
   (who the caller said asks the line, null where it named none), `state`, `wait`, `waitingOn`, `failure`,
   `durationMs` (null until done) and `createdAt`.
-- **A synthesis is answered at once;** the speaking runs apart on the voice server of the card the arbiter's
-  master grants it (「The voice servers and the card」), and the caller reads the member again until its
-  state is `done` or `failed`. `done` carries `durationMs`, the sound's length read from its Ogg pages; a sound whose length cannot be read fails
+- **A synthesis is answered at once;** the speaking runs apart, on the voice server of the card the arbiter's
+  master grants it (「The voice servers and the card」) or by the speech API its voice names (「A speech API」), and
+  the caller reads the member again until its state is `done` or `failed`. `done` carries `durationMs`, the sound's length read from its Ogg pages; a sound whose length cannot be read fails
   the synthesis, naming its file.
 
 ### Its states
@@ -137,17 +137,17 @@ asking `Accept: application/json`.
 ```mermaid
 flowchart TD
   T[taken in] --> W[waiting]
-  W -->|card granted| S[speaking]
+  W -->|card granted, or speech API asked| S[speaking]
   S -->|the node's arbiter gives no place| W
   S -->|sound kept| D[done]
   W -->|refused, caller gone| F[failed]
-  S -->|node silent or still, caller gone| F
+  S -->|node silent or still, API refused or silent, caller gone| F
   W -->|its briefing stopped| X[stopped]
   S -->|its briefing stopped| X
 ```
 
 - **`waiting`:** taken in, its spoken words being derived or its card not yet granted.
-- **`speaking`:** its card is granted and the line is on that card's node.
+- **`speaking`:** its card is granted and the line is on that card's node, or the line is asked of its speech API.
 - **`done`:** its sound stands. **`failed`:** it ended without one, and `failure` says why.
   **`stopped`:** its briefing was stopped before it ended (「Briefings」); it has no sound and is never spoken again.
 - **`done`, `failed` and `stopped` are ends:** a synthesis that reached one never moves again.
@@ -156,7 +156,7 @@ flowchart TD
 
 - **`wait` says what a synthesis that has not ended waits on,** and is null on one that ended:
   - `on`: `words` while its spoken words are derived, `demand` while its card is not granted, `node` once the
-    line is on the node of the card granted;
+    line is on the node of the card granted, `speech` once the line is asked of its speech API, which asks no card;
   - `node`: the node of the card granted, null before;
   - `demandId`: the master's demand the line holds its card by, null before the grant;
   - `since`: when the synthesis began to wait on what it waits on now.
@@ -168,23 +168,25 @@ flowchart TD
     the line, or the master not reached;
   - once the line is on its node, that node and where the line stands there: asked of the node, behind another
     line on its voice server, waiting for its turn on the card, waiting for room on the card for the model,
-    loading the voice, the piece it speaks of how many, its sound carried back.
+    loading the voice, the piece it speaks of how many, its sound carried back;
+  - once the line is asked of its speech API, that it is, with the API's address.
 - **Both are this process's:** a synthesis taken up by a new process names its wait again as that process waits.
 - **`state` and `wait` are answered as one:** a synthesis that has not ended is `speaking` while its `wait` is on
-  `node` and `waiting` while it is on anything else, in the same answer, whatever moment the read falls on.
+  `node` or `speech` and `waiting` while it is on anything else, in the same answer, whatever moment the read falls on.
 - **`failure` is an English sentence saying why a `failed` synthesis ended,** naming the node, the stage and the
   clock where one of them ended it, or `its reason was not kept` where the engine never held one; null on every
   other.
 
 ### The clocks
 
-Four clocks end a synthesis that nothing else would end. Their spans are the policy's (「The policy」).
+Five clocks end a synthesis that nothing else would end. Their spans are the policy's (「The policy」).
 
 | Clock | Span | What it bounds | `failure` |
 |---|---|---|---|
 | the caller's | `caller_gone_seconds`, 120 | a synthesis taken in through `POST /syntheses` that its caller has not read for the span | its caller has gone, not having read it for the span |
 | the node's answer | `node_answer_seconds`, 60 | each call the line makes to reach its node: the node service's target for it, and each command on the node's shell | the node, and that it did not answer within the span |
 | the node's progress | `node_still_seconds`, 600 | a line on its node that stands still: its stage on the voice server unchanged and no line of that server moving | the node, the stage the line stood at, and the span |
+| the speech answer's | `speech_answer_seconds`, 120 | the whole of one call of a speech API, its sound read to the end | the API's address, and that it did not answer within the span |
 | the spoken words' tries | `spoken_first_wait_seconds`, 5, doubled up to `spoken_longest_wait_seconds`, 300, over `spoken_tries`, 10, with `spoken_same_cause_tries`, 3 | a line whose spoken words are derived: how long its try may stand in the pool's line for a slot and the wait after each try that failed — one span, serving both — how many tries fail before the line does, and how many tries in a row the same cause is asked again before the line is given up on (「How the engine derives the spoken words」) | that its spoken words did not stand after so many tries, and why the last one failed; where the road refused one cause on try after try, that the rest of its tries were not asked |
 
 - **A caller reads its synthesis** by `GET /syntheses/{synthesisId}`, by its sound, or by a `POST` naming its key;
@@ -489,7 +491,7 @@ server any other way.
 - **It is spoken as a synthesis is.** `POST /briefings` answers at once, state `waiting`; the engine reads the
   words into a script by its own reading rules (「Script readings」), and the script is the written words of a
   synthesis in the named voice, `spoken` its spoken words where the caller gave them and derived where it did
-  not (「The spoken words」), spoken on the voice server of the card granted it. `text` is the script, and the
+  not (「The spoken words」), spoken on its voice's road as any synthesis is (「Syntheses」). `text` is the script, and the
   `askedBy` the caller names is its synthesis's (「Conventions」). Its `state`,
   `durationMs` and `failure` are its synthesis's, and `synthesisId` names it, whose `wait` and `waitingOn` say what
   it waits on; the `failure` a briefing carries is its own sentence for why it was never voiced, naming where it
@@ -642,6 +644,16 @@ It asks no model, takes no card turn and keeps nothing. A language other than `k
   voice server drops a line whose asker has gone rather than take the card for it.
 
 ## What the engine calls
+
+### A speech API
+
+| Call | Route | Used for |
+|---|---|---|
+| a line's sound | `POST <address>/v1/audio/speech` with `model`, `voice`, `input` and `response_format` `opus` | the whole sound of a line in an `openai-speech` voice, OGG/Opus, `input` being its spoken words |
+
+The address, the model, the voice and the key's file are the voice's own (`docs/voice-plan.md`, 「The voices」), so
+any API of this shape serves. The key, where one is named, goes as the bearer. A non-2xx answer fails the line with
+the address, the status and the start of the body; no card is asked for such a line.
 
 ### bmo-node
 
@@ -855,10 +867,10 @@ declares the nouns `listen`, `brief` and `brief-attach` when asked `nouns`, so t
 ## The policy
 
 `policy/voice.toml` holds the engine's own policy values, read once at start: `emotions`, the emotions a voice may be
-asked to speak with; `engine`, the engine every served voice belongs to (`fish-s2-pro`); `token_prefix`, what every
-token the voice makes as a credential opens with (`sk-bmo-`, 「Tokens」); and `clocks`, the spans of
-the four clocks that end a synthesis (「Syntheses」, 「The clocks」): `caller_gone_seconds`, `node_answer_seconds`,
-`node_still_seconds`, and the spoken words' `spoken_first_wait_seconds`, `spoken_longest_wait_seconds`,
+asked to speak with; `engines`, the engines a served voice may belong to (`fish-s2-pro` and `openai-speech`);
+`token_prefix`, what every token the voice makes as a credential opens with (`sk-bmo-`, 「Tokens」); and `clocks`, the
+spans of the five clocks that end a synthesis (「Syntheses」, 「The clocks」): `caller_gone_seconds`,
+`node_answer_seconds`, `node_still_seconds`, `speech_answer_seconds`, and the spoken words' `spoken_first_wait_seconds`, `spoken_longest_wait_seconds`,
 `spoken_tries` and `spoken_same_cause_tries`. No route serves them; the voices list the emotions, and a synthesis
 outside them is refused.
 

@@ -30,13 +30,13 @@ const LONG: Duration = Duration::from_secs(600);
 
 /// A clock that stands still until the test moves it.
 #[derive(Debug)]
-struct HandClock {
+pub(crate) struct HandClock {
   start: Instant,
   moved: watch::Sender<Duration>,
 }
 
 impl HandClock {
-  fn new() -> Arc<Self> {
+  pub(crate) fn new() -> Arc<Self> {
     Arc::new(Self {
       start: Instant::now(),
       moved: watch::Sender::new(Duration::ZERO),
@@ -44,7 +44,7 @@ impl HandClock {
   }
 
   /// The clock moved on by `by`, waking every wait it reaches.
-  fn advance(&self, by: Duration) {
+  pub(crate) fn advance(&self, by: Duration) {
     self.moved.send_modify(|moved| *moved += by);
   }
 }
@@ -75,12 +75,13 @@ impl Clock for HandClock {
 }
 
 /// Every clock that ends a synthesis long, counted on `hand`.
-fn long_on(hand: &Arc<HandClock>) -> Clocks {
+pub(crate) fn long_on(hand: &Arc<HandClock>) -> Clocks {
   Clocks {
     caller_gone: LONG,
     node_service: LONG,
     node_answer: LONG,
     node_still: LONG,
+    speech_answer: LONG,
     spoken: Clocks::default().spoken,
     clock: Arc::clone(hand) as Arc<dyn Clock>,
   }

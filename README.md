@@ -4,8 +4,9 @@
 
 The voice engine, as one service of its own:
 
-- **the voices:** trained voices kept by name, each a Fish S2-Pro adapter that speaks with no reference clip;
-  the retired VoxCPM2 voices kept as data and never served;
+- **the voices:** voices kept by name, each a Fish S2-Pro adapter that speaks with no reference clip or a voice of
+  a speech API in the shape of OpenAI's `/v1/audio/speech`; the retired VoxCPM2 voices kept as data and never
+  served;
 - **synthesis:** a text spoken in a trained voice on one of the voice nodes, the sound following the answer
   at once;
 - **transcription and encodings:** spoken files taken down in one language, and a reference recording

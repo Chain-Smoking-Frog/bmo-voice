@@ -19,7 +19,7 @@ use crate::wire::{
 /// Where the schemas the routes refer to stand in the document.
 const SCHEMAS: &str = "/components/schemas";
 
-const DESCRIPTION: &str = "The voice engine: trained voices, speech synthesis on the voice servers of the nodes, \
+const DESCRIPTION: &str = "The voice engine: trained voices, speech synthesis on the voice servers of the nodes and by speech APIs, \
   transcription, speaker encodings and scripts for the ear. A synthesis is answered at once and the sound follows. \
   Bodies are JSON with camelCase keys, times are integers of epoch milliseconds and spans of milliseconds end in \
   Ms. A list is a page, `after` being the last member's name. Every failure is a non-2xx answer whose body is \

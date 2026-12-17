@@ -4,15 +4,15 @@
 # synthesis naming any other is refused.
 emotions = ["neutral", "happy", "sad", "surprised", "angry", "sleepy", "laughing", "worried", "hurt", "straining"]
 
-# The engine every served voice belongs to (docs/voice-plan.md, 「The synthesiser」): a voice whose folder's
+# The engines a served voice may belong to (docs/voice-plan.md, 「The synthesiser」): a voice whose folder's
 # `voice.toml` names another, or a folder with none, is kept and never spoken.
-engine = "fish-s2-pro"
+engines = ["fish-s2-pro", "openai-speech"]
 
 # What every token the voice makes as a credential opens with, the voice nodes' token and a studio session's, so a
 # secret-shape sweep finds it by its prefix alone; random hex follows it.
 token_prefix = "sk-bmo-"
 
-# The spans of the four clocks that end a synthesis nothing else would end (docs/boundary-api.md, 「The clocks」).
+# The spans of the five clocks that end a synthesis nothing else would end (docs/boundary-api.md, 「The clocks」).
 [clocks]
 # A synthesis taken in through POST /syntheses that its caller has not read for this long fails: its caller has gone.
 caller_gone_seconds = 120
@@ -21,6 +21,8 @@ caller_gone_seconds = 120
 node_answer_seconds = 60
 # A line on its node whose stage and whose server's every line stand still for this long fails: it stood still.
 node_still_seconds = 600
+# A speech API asked for a line answers its whole sound within this, or the line fails: it did not answer.
+speech_answer_seconds = 120
 # A line whose spoken words are derived waits this long after its first try that failed, twice as long after each
 # one after it up to the longest wait, and fails once this many tries have failed: its spoken words did not stand.
 # Once the road has refused the very same cause this many tries running it is given up on there, without asking the

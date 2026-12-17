@@ -1,19 +1,20 @@
 # The voice
 
-How a text becomes sound: the synthesiser, the road it takes to the voice nodes, how a written line is made a
-script for speaking, the trained voices and their table, where the voices are trained, and the voice servers on
+How a text becomes sound: the synthesiser, the road it takes to the voice nodes or to a speech API, how a written
+line is made a script for speaking, the trained voices and their table, where the voices are trained, and the voice servers on
 the voice nodes. What a caller does with the sound is the caller's.
 
 ## The synthesiser
 
-- **Fish Audio S2-Pro is the one synthesiser.** Every line is spoken in a trained voice, a LoRA fine-tune of
-  S2-Pro's slow autoregressive model on an agent's own recorded lines (「The voices」), at 48 kHz, with no
-  reference clip: the voice is carried by the adapter alone.
-- **Where no trained voice can speak a line, nothing is said.** There is no other synthesiser to fall back on.
+- **Fish Audio S2-Pro is the one synthesiser the voice nodes run.** A voice of it is a LoRA fine-tune of S2-Pro's
+  slow autoregressive model on an agent's own recorded lines (「The voices」), at 48 kHz, with no reference clip: the
+  voice is carried by the adapter alone. A voice of a speech API is spoken by that API's own model (「Which road
+  speaks a line」).
+- **Where a line's voice cannot speak it, nothing is said.** There is no other synthesiser to fall back on.
 - **VoxCPM2 is retired.** Its voices stay under the voices folder as data, known as its by holding no `voice.toml`
   (「The voices」), and none of them is served: a synthesis or a briefing naming one is refused 422 `retired-voice`
-  (`docs/boundary-api.md`, 「Errors」). The engine a voice must name to be spoken is the policy's `engine`
-  (`policy/voice.toml`).
+  (`docs/boundary-api.md`, 「Errors」). The engine a voice must name to be spoken is one of the policy's `engines`
+  (`policy/voice.toml`): `fish-s2-pro` or `openai-speech`.
 - **What it costs:** the server's process peaks at about 11,100 MiB while it speaks a line, and up to 11,800 MiB for a
   piece of about a thousand frames, about 10.3 GiB of it resident once the model is loaded, so a voice node lends a 12 GB card whole for as long as the model is up; a smaller card
   does not take it. On an RTX 4070 it makes about 25 frames a second, a little faster than real time: about 1.1
@@ -43,8 +44,15 @@ the voice nodes. What a caller does with the sound is the caller's.
 
 ## Which road speaks a line
 
-- **Every line is spoken in a trained voice,** one row of the voices table, named by the synthesis itself. Where
-  it is spoken is the arbiter's master's to say (「Which node speaks a line」):
+- **Every line is spoken in a voice,** one row of the voices table, named by the synthesis itself. The engine its
+  folder's `voice.toml` names picks the road, never the voice's name.
+- **An `openai-speech` voice is spoken by a speech API:** the engine asks `POST /v1/audio/speech` of the API its
+  `[speech]` table names, for its model and voice, with the line's spoken words and `response_format` `opus`, and
+  keeps the OGG/Opus sound answered as it stands. No card is asked for and no node is reached; the style, the seed
+  and the emotion are not sent. An API that refuses, answers no OGG/Opus sound or does not answer within the speech
+  answer's clock fails the synthesis, naming its address, and a stopped line's call is closed.
+- **A `fish-s2-pro` voice is spoken on a voice node,** and where is the arbiter's master's to say (「Which node
+  speaks a line」):
   - `voice` placed on a voice node: spoken on the voice server of the node the master grants the synthesis a card
     of `voice` on, and encoded on the operations machine by the `voice/encoder` entry;
   - `voice` placed on no node: the synthesis fails. The engine keeps no fallback onto the operations machine's
@@ -278,6 +286,9 @@ the voice nodes. What a caller does with the sound is the caller's.
 
 ## The voices
 
+- **A speech API's voice is a declaration.** Its folder under the voices folder holds `voice.toml` alone, with
+  `engine = "openai-speech"` and a `[speech]` table: `address`, the API's base address, `model` and `voice`, as the
+  API knows them, and `key_file?`, the file under the data root's `env/` whose key is sent as the bearer.
 - **A trained voice is a LoRA fine-tune of S2-Pro** on an agent's recorded lines: an adapter on each attention and
   feed-forward linear of the slow autoregressive model, the fast one and the codec left as they are. Its folder
   under the voices folder holds:
@@ -329,9 +340,10 @@ the voice nodes. What a caller does with the sound is the caller's.
   the line rather than being drawn afresh at every sentence.
 - **No served voice takes a continuation prompt.** `--prompt` and `--prompt-en` are refused; the prompt columns
   stand only on the retired VoxCPM2 rows.
-- **A trained adapter joins by name:** `--add <name> --checkpoint <dir>` copies its folder's `voice.toml` and
-  `lora.pt` under the voices folder and adds a row, the current one where the table held none and not current
-  otherwise. A folder whose `voice.toml` names another engine than the policy's is refused. Listed with no flag,
+- **A voice joins by name:** `--add <name> --checkpoint <dir>` copies its folder's `voice.toml`, and a trained
+  voice's `lora.pt`, under the voices folder and adds a row, the current one where the table held none and not
+  current otherwise. A folder whose `voice.toml` names an engine the policy does not is refused, as is a speech
+  API's whose `[speech]` table names no `address`, `model` or `voice`. Listed with no flag,
   the script shows every voice, marks the current one and says which are retired. **Switching is one command:**
   `--use <name>` makes that row the one current, and a retired row is refused.
 

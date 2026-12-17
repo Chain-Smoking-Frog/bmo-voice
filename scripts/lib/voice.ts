@@ -9,21 +9,31 @@ import { releaseRoot, settings, synthFolder } from "./settings";
 import type { VoiceRow } from "./store";
 
 // What the scripts share with the service about speaking a line (docs/voice-plan.md): the line in front of this
-// machine's card, the engine a served voice belongs to, and the voice's own entries
+// machine's card, the engines a served voice may belong to, and the voice's own entries
 // in `synth/`, which do the speaking, encoding and transcribing.
 
 // The voice's own policy values (`policy/voice.toml`).
 const policy = Bun.TOML.parse(readFileSync(join(releaseRoot, "policy/voice.toml"), "utf8")) as {
   emotions: string[];
-  engine: string;
+  engines: string[];
   token_prefix: string;
 };
 
 // What every token the voice makes as a credential opens with (`policy/voice.toml`).
 export const tokenPrefix = policy.token_prefix;
 
-// The engine every served voice belongs to (`policy/voice.toml`, docs/voice-plan.md 「The synthesiser」).
-export const servedEngine = policy.engine;
+// The engines a served voice may belong to (`policy/voice.toml`, docs/voice-plan.md 「The synthesiser」).
+export const servedEngines: readonly string[] = policy.engines;
+
+// The engine of a voice whose lines a speech API speaks.
+export const speechEngine = "openai-speech";
+
+// The fields its `voice.toml`'s `[speech]` table must name that a folder's does not.
+export function speechUnnamed(folder: string): string[] {
+  const { speech } = Bun.TOML.parse(readFileSync(join(folder, "voice.toml"), "utf8")) as { speech?: Record<string, unknown> };
+
+  return ["address", "model", "voice"].filter((field) => typeof speech?.[field] !== "string" || speech[field] === "");
+}
 
 // The engine a voice folder's `voice.toml` names; `voxcpm2` for a folder that holds none, which is what VoxCPM2's
 // folders are (docs/voice-plan.md, 「The voices」).

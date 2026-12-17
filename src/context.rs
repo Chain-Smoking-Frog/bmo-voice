@@ -72,6 +72,7 @@ impl Wait {
         WaitOn::Words => "waiting on its spoken words",
         WaitOn::Demand => "waiting for its card",
         WaitOn::Node => "waiting on its node",
+        WaitOn::Speech => "waiting on its speech API",
       }
       .to_owned(),
     }
@@ -182,6 +183,8 @@ pub struct Clocks {
   pub node_answer: Duration,
   /// How long a line on its node may stand still.
   pub node_still: Duration,
+  /// How long a speech API may take to answer a line.
+  pub speech_answer: Duration,
   /// How the tries of a line's derivation are paced, and how many fail before the line does.
   pub spoken: crate::speech::spoken::Pacing,
   /// The clock every span is counted on.
@@ -219,6 +222,7 @@ impl Default for Clocks {
       node_service: Duration::from_secs(spans.node_answer_seconds),
       node_answer: Duration::from_secs(spans.node_answer_seconds),
       node_still: Duration::from_secs(spans.node_still_seconds),
+      speech_answer: Duration::from_secs(spans.speech_answer_seconds),
       spoken: crate::speech::spoken::Pacing {
         first_wait: Duration::from_secs(spans.spoken_first_wait_seconds),
         longest_wait: Duration::from_secs(spans.spoken_longest_wait_seconds),
