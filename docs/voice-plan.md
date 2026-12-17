@@ -697,7 +697,8 @@ the voice nodes. What a caller does with the sound is the caller's.
   `bmo-voice/supertonic/`.
 - **`scripts/voice-speech.ts` builds and feeds it,** on the node `--node` names or else `[speech_server]`'s: `setup`
   builds the environment and fetches the models; `push` copies the server file and the token, writes the unit
-  `bmo-voice-speech.service`, restarts it, waits until it answers and leaves the stamp `bmo-voice/speech-pushed`;
+  `bmo-voice-speech.service`, restarts it, waits until it answers on its node, fails where this machine then cannot
+  reach it at its address, and leaves the stamp `bmo-voice/speech-pushed`;
   `sync` pushes only where that stamp differs; `install <name> --from <folder>` carries a voice's three files,
   checks each by its digest, puts the folder in place whole and asks the server to list the name; `voices` and
   `health` ask the running server.

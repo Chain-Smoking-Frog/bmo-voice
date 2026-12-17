@@ -124,6 +124,15 @@ async function ask<T>(path: string): Promise<T> {
 
 const installedVoices = async (): Promise<string[]> => (await ask<{ voices: string[] }>("/v1/voices")).voices;
 
+// The server asked from its own node, which no firewall between the machines stands in the way of; the token is read
+// there and handed to curl on its standard input.
+async function voicesOnNode(node: Node): Promise<string[]> {
+  const url = shellWord(new URL("/v1/voices", address()).href);
+  const said = await mustRun(node.shell, `printf 'header = "Authorization: Bearer %s"\\n' "$(cat ~/${tokenPlace})" | curl -sS -f --max-time ${askMs / 1000} -K - ${url}`);
+
+  return (JSON.parse(said) as { voices: string[] }).voices;
+}
+
 function unitText(): string {
   const url = address();
 
@@ -199,9 +208,13 @@ async function push(node: Node): Promise<void> {
   await mustRun(node.shell, `systemctl --user daemon-reload && systemctl --user enable --quiet ${unit} && systemctl --user restart ${unit}`);
   say(node, `pushed and restarted ${unit} under ${home}`);
 
-  const voices = await untilAnswers(node.shell, unit, installedVoices);
+  const voices = await untilAnswers(node.shell, unit, () => voicesOnNode(node));
 
   say(node, `the server answers with ${voices.length === 0 ? "no voice installed" : `the voices ${voices.join(", ")}`}`);
+  // The engine calls it across the network, which is asked once: a closed road would never open by waiting.
+  await installedVoices().catch((error: unknown) => {
+    throw new Error(`the server answers on its node but not from this machine at ${address().origin}: ${error instanceof Error ? error.message : String(error)}`);
+  });
   // Only a server that answered is stamped, so a push that fell over short of it is still due.
   await mustRun(node.shell, `cat > ~/${stampPlace}`, `${stamp}\n`);
 }
