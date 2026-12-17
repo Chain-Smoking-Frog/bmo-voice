@@ -213,7 +213,7 @@ impl Agency {
     Ok(started.id)
   }
 
-  /// One send sent into a session, answered once it ends: what it wrote, or, where it wrote nothing and did not end
+  /// One send put into a session, answered once it ends: what it wrote, or, where it wrote nothing and did not end
   /// answered, how it ended.
   pub async fn send(&self, session: &str, ask: &SendAsk) -> Result<Sent, UnitError> {
     let request = self.caller.request(Method::POST, &["sessions", session, "messages"]).json(ask);
