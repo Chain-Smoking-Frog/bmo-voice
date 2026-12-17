@@ -231,7 +231,8 @@ export function sqlOptions(database: string): string | Bun.SQL.Options {
     path: `${host.replace(/\/$/, "")}/.s.PGSQL.${url.searchParams.get("port") ?? (url.port || "5432")}`,
     database: decodeURIComponent(url.pathname.replace(/^\//, "")) || undefined,
   };
-  if (url.username) options.username = decodeURIComponent(url.username);
+  // Named always: with `USER` unset Bun asks as `postgres`, which peer authentication refuses.
+  options.username = url.searchParams.get("user") || decodeURIComponent(url.username) || Bun.spawnSync(["id", "-un"]).stdout.toString().trim();
   if (url.password) options.password = decodeURIComponent(url.password);
 
   return options;
