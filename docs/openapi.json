@@ -53,6 +53,9 @@
     },
     {
       "name": "voice-servers"
+    },
+    {
+      "name": "speech"
     }
   ],
   "paths": {
@@ -937,6 +940,81 @@
               "type": "integer"
             }
           }
+        ]
+      }
+    },
+    "/v1/audio/speech": {
+      "post": {
+        "operationId": "createSpeech",
+        "tags": [
+          "speech"
+        ],
+        "summary": "A line's whole sound in the shape of OpenAI's speech API, OGG/Opus, answered once it is spoken.",
+        "responses": {
+          "200": {
+            "description": "A line's whole sound in the shape of OpenAI's speech API, OGG/Opus, answered once it is spoken.",
+            "content": {
+              "audio/ogg": {
+                "schema": {
+                  "type": "string",
+                  "contentEncoding": "binary"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "x-codes": [
+          "unauthorized",
+          "bad-request",
+          "unsupported-format",
+          "unknown-model",
+          "not-found",
+          "failed",
+          "forbidden",
+          "access-unchecked"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewSpeech"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/models": {
+      "get": {
+        "operationId": "listModels",
+        "tags": [
+          "speech"
+        ],
+        "summary": "The speech API's models: the engine's own, then its speech server's.",
+        "responses": {
+          "200": {
+            "description": "The speech API's models: the engine's own, then its speech server's.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelList"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "x-codes": [
+          "unauthorized",
+          "failed",
+          "forbidden",
+          "access-unchecked"
         ]
       }
     }
@@ -2052,6 +2130,77 @@
           "voiceNames"
         ],
         "description": "One voice server on one node."
+      },
+      "NewSpeech": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "model": {
+            "type": "string",
+            "description": "`fish-s2-pro`, which the engine speaks itself, or a model of its speech server."
+          },
+          "voice": {
+            "type": "string",
+            "description": "The voice's name as the model knows it."
+          },
+          "input": {
+            "type": "string",
+            "description": "The words to say, spoken as given, at most 10,000 characters."
+          },
+          "response_format": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`opus`, which an absent one means.",
+            "default": null
+          }
+        },
+        "required": [
+          "model",
+          "voice",
+          "input"
+        ],
+        "description": "A line asked in the shape of OpenAI's `POST /v1/audio/speech`, its field names that shape's own."
+      },
+      "ModelList": {
+        "type": "object",
+        "properties": {
+          "object": {
+            "type": "string"
+          },
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Model"
+            }
+          }
+        },
+        "required": [
+          "object",
+          "data"
+        ],
+        "description": "The speech API's models, in the shape of OpenAI's list."
+      },
+      "Model": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "object": {
+            "type": "string",
+            "default": "model"
+          },
+          "owned_by": {
+            "type": "string",
+            "default": ""
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "description": "One model of the speech API, in the shape of OpenAI's."
       }
     },
     "responses": {

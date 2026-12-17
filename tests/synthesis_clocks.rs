@@ -105,7 +105,7 @@ struct Heard {
 const STAGE: &str = r#"{"stage": "room", "step": 2, "said": "waits for room on the card for the model"}"#;
 
 // One command's run as the hub streams it: its standard output, then its exit.
-fn ran(stdout: &str) -> String {
+pub(crate) fn ran(stdout: &str) -> String {
   use base64::Engine;
 
   let chunk = base64::engine::general_purpose::STANDARD.encode(stdout);
@@ -156,7 +156,7 @@ async fn hub(behaves: Hub, heard: Arc<Heard>) -> SocketAddr {
 }
 
 /// A stand-in node service: every node is a hub node, reached through the hub at `hub` with the token in `token_file`.
-async fn hub_nodes(hub: SocketAddr, token_file: std::path::PathBuf) -> SocketAddr {
+pub(crate) async fn hub_nodes(hub: SocketAddr, token_file: std::path::PathBuf) -> SocketAddr {
   use axum::extract::{Path, State};
   use axum::routing::get;
 

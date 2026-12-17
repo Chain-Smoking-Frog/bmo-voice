@@ -51,6 +51,9 @@ the voice nodes. What a caller does with the sound is the caller's.
   keeps the OGG/Opus sound answered as it stands. No card is asked for and no node is reached; the style, the seed
   and the emotion are not sent. An API that refuses, answers no OGG/Opus sound or does not answer within the speech
   answer's clock fails the synthesis, naming its address, and a stopped line's call is closed.
+- **The engine is a speech API itself** (`docs/boundary-api.md`, 「The speech API」): its `fish-s2-pro` model speaks
+  on the road below, and every other model is forwarded to the speech server the settings name. That server resolves
+  a voice in its own list alone, never in the engine's table, so no call comes back round.
 - **A `fish-s2-pro` voice is spoken on a voice node,** and where is the arbiter's master's to say (「Which node
   speaks a line」):
   - `voice` placed on a voice node: spoken on the voice server of the node the master grants the synthesis a card

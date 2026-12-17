@@ -402,7 +402,7 @@ async fn create_synthesis(
 
   match take_in(&served, voice, words, asked.emotion, key).await? {
     Took::New(synthesis, _) => {
-      Ok((StatusCode::CREATED, Json(waited(&served.context, synthesis))).into_response())
+      Ok((StatusCode::CREATED, Json(waited(&served.context, *synthesis))).into_response())
     }
     Took::Held(held) => Ok((StatusCode::OK, Json(read_by_caller(&served.context, &held))).into_response()),
   }
@@ -411,7 +411,7 @@ async fn create_synthesis(
 // What taking a plain synthesis in came to: a new one with the task that speaks it, or the one another call took in
 // under its key.
 enum Took {
-  New(Synthesis, JoinHandle<()>),
+  New(Box<Synthesis>, JoinHandle<()>),
   Held(Box<store::syntheses::Row>),
 }
 
@@ -474,7 +474,7 @@ async fn take_in(
 
   let speaking = speak_apart(Arc::clone(&served.context), served.events.clone(), id, None, voice, words);
 
-  Ok(Took::New(synthesis, speaking))
+  Ok(Took::New(Box::new(synthesis), speaking))
 }
 
 // The longest key a caller may name a line by.

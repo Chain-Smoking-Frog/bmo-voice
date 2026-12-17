@@ -21,6 +21,7 @@ mod scratch;
 mod script_convert;
 mod script_figures;
 mod service_token;
+mod speech_api;
 mod speech_road;
 mod spoken_kept_words;
 mod spoken_numbers;

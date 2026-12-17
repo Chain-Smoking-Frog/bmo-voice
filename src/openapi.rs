@@ -11,9 +11,9 @@ use serde_json::{Map, Value, json};
 use crate::events::KINDS;
 use crate::mcp::{ENTRY, MCP, PLUGIN, generator, tools};
 use crate::wire::{
-  Briefing, BriefingLine, BriefingQuery, BriefingStop, Encoding, Event, EventQuery, Health, NewBriefing,
-  NewEncoding, NewScriptReading, NewSynthesis, NewTranscription, Page, ScriptReading, Synthesis,
-  Transcription, Voice, VoiceServer, WireError,
+  Briefing, BriefingLine, BriefingQuery, BriefingStop, Encoding, Event, EventQuery, Health, ModelList,
+  NewBriefing, NewEncoding, NewScriptReading, NewSpeech, NewSynthesis, NewTranscription, Page,
+  ScriptReading, Synthesis, Transcription, Voice, VoiceServer, WireError,
 };
 
 /// Where the schemas the routes refer to stand in the document.
@@ -484,6 +484,47 @@ pub fn openapi() -> Value {
     ),
   );
 
+  path(
+    "/v1/audio/speech",
+    "post",
+    operation(
+      "createSpeech",
+      "speech",
+      "A line's whole sound in the shape of OpenAI's speech API, OGG/Opus, answered once it is spoken.",
+      Asked {
+        parameters: Vec::new(),
+        body: Some(generator.subschema_for::<NewSpeech>().to_value()),
+      },
+      200,
+      json!({
+        "audio/ogg": {
+          "schema": { "type": "string", "contentEncoding": "binary" },
+        },
+      }),
+      &[
+        "unauthorized",
+        "bad-request",
+        "unsupported-format",
+        "unknown-model",
+        "not-found",
+        "failed",
+      ],
+    ),
+  );
+  path(
+    "/v1/models",
+    "get",
+    operation(
+      "listModels",
+      "speech",
+      "The speech API's models: the engine's own, then its speech server's.",
+      Asked::default(),
+      200,
+      json_answer::<ModelList>(&mut generator),
+      &["unauthorized", "failed"],
+    ),
+  );
+
   let x_tools: Vec<Value> = tools()
     .iter()
     .map(|tool| {
@@ -526,6 +567,7 @@ pub fn openapi() -> Value {
       { "name": "encodings" },
       { "name": "script-readings" },
       { "name": "voice-servers" },
+      { "name": "speech" },
     ],
     "paths": paths,
     "x-events": KINDS,

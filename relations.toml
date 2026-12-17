@@ -87,8 +87,8 @@ relation = "viewer"
 object = "voice/health:root"
 why = "The testbed probes the unit's health."
 
-# no relation: no unit calls `POST /transcriptions`, `/encodings` or `/script-readings` under a key, and the agency's
-#   calls no briefing: the command, the harness plugin and a person's operator reach them with the voice's own token.
+# no relation: no unit calls `POST /transcriptions`, `/encodings`, `/script-readings` or the speech API under `/v1`
+#   under a key, and the agency's calls no briefing: the command, the harness plugin and a person's operator reach them with the voice's own token.
 # no relation: the unit command's words (`listen`, `brief`, `brief-attach`, `mcp`) and the deployment's `health`
 #   command run on this machine and reach the voice itself with its own token; `brief-attach` calls the artifact
 #   service under the voice's key first.

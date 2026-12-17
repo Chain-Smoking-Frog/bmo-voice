@@ -49,7 +49,7 @@ impl Drop for LetGo {
 }
 
 /// One second of Ogg/Opus: the Opus header with its pre-skip, and a last page counting a second past it.
-fn sound() -> Vec<u8> {
+pub(crate) fn sound() -> Vec<u8> {
   let mut bytes = Vec::new();
   let mut writer = ogg::PacketWriter::new(&mut bytes);
   // Version 1, one channel, a pre-skip of 312 samples, 48 kHz, no gain, mapping family 0.
