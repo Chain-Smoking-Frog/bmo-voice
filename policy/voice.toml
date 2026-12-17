@@ -23,7 +23,7 @@ node_answer_seconds = 60
 # A line on its node whose stage and whose server's every line stand still for this long fails: it stood still.
 node_still_seconds = 600
 # A speech API asked for a line answers its whole sound within this, or the line fails: it did not answer.
-speech_answer_seconds = 120
+speech_answer_seconds = 600
 # A line whose spoken words are derived waits this long after its first try that failed, twice as long after each
 # one after it up to the longest wait, and fails once this many tries have failed: its spoken words did not stand.
 # Once the road has refused the very same cause this many tries running it is given up on there, without asking the
