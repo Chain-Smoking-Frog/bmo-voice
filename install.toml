@@ -62,15 +62,11 @@ what = "The name the voice node is listed under in the node service: lowercase l
 file = "env/voice-node-name"
 default = "voice-1"
 
-# The token files of the units the voice calls whose own declarations keep them nowhere it reads: the account
-# service the studio signs in against, and agency, whose pool derives the spoken words.
+# The token file of the unit the voice calls whose own declaration keeps it nowhere it reads: the account service
+# the studio signs in against.
 [[settings]]
 file = "env/voice-web.token"
 text = "{{token.web.server}}"
-
-[[settings]]
-file = "env/voice-agency.token"
-text = "{{token.agency.control}}"
 
 # The settings, env/voice.toml. Every token file is read under the data root's env/. The narration speaks BMO's
 # own voice, which an after-step installs.
@@ -94,10 +90,6 @@ token_file = "arbiter.token"
 [units.web]
 address = "{{value.web.address}}"
 token_file = "voice-web.token"
-
-[units.agency]
-address = "http://127.0.0.1:{{port.agency.control}}"
-token_file = "voice-agency.token"
 
 [units.artifact]
 address = "http://127.0.0.1:{{port.artifact.server}}"

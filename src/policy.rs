@@ -31,14 +31,13 @@ pub struct ClockSpans {
   /// How long a line on its node may stand still.
   /// How long a speech API may take to answer a line's whole sound.
   pub speech_answer_seconds: u64,
-  /// How long a line's derivation waits after its first try that failed, doubled after each one after it.
-  pub spoken_first_wait_seconds: u64,
-  /// The longest wait between two tries of a line's derivation.
-  pub spoken_longest_wait_seconds: u64,
-  /// How many tries of a line's derivation fail before the line does.
-  pub spoken_tries: u32,
-  /// How many tries of a line's derivation the road's same refusal comes back for before the line is given up on.
-  pub spoken_same_cause_tries: u32,
+  /// How long a line whose name table did not answer waits after its first try that failed, doubled after each one
+  /// after it.
+  pub names_first_wait_seconds: u64,
+  /// The longest wait between two tries of such a line.
+  pub names_longest_wait_seconds: u64,
+  /// How many tries of such a line fail before the line does.
+  pub names_tries: u32,
 }
 
 /// The policy, read once.

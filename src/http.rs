@@ -459,7 +459,7 @@ async fn take_in(
   );
 
   if let Some(conversion) = &words.conversion {
-    keep_record(&served.context, id, &record(conversion, words.from)).await;
+    keep_record(&served.context, id, &record(conversion, words.found.clone(), words.from)).await;
   }
 
   speak_apart(Arc::clone(&served.context), served.events.clone(), id, None, voice, words);
@@ -540,7 +540,7 @@ fn line_language(named: Option<&str>, written: &str, row: &voices::VoiceRow) -> 
   })
 }
 
-// The spoken words a caller gave, held before anything is taken in to the same check the review's answer stands to,
+// The spoken words a caller gave, held before anything is taken in to the same check the converted words stand to,
 // against the line as the mechanical conversion gave it (docs/boundary-api.md, 「The spoken words」): no caller speaks
 // a word the owner's row or the figure rules settle otherwise than they settle it. Never mended: refused naming the
 // first word that failed, and naming the caller's own word wherever its own written words are what failed.
@@ -560,13 +560,13 @@ fn checked_spoken(
   Err(Refused::new(StatusCode::UNPROCESSABLE_ENTITY, "unconverted-run", found.to_string()))
 }
 
-// A line as it is taken in: what the mechanical conversion made of its written words, the words the voice is handed
-// where they already stand, and the stage they came from (`docs/boundary-api.md`, 「The spoken words」). A caller that
-// wrote `spoken` itself is the first word, held to the check against the conversion's line; where it wrote none and
-// the conversion settled every word of the line, its words are the spoken words and no model is asked of the line at
-// all; every other line is left for the review. A name table that will not answer leaves the line unconverted here:
-// its speaking converts it again, asked again as every other wait is, and the caller's words stand to the check
-// against its written words meanwhile.
+// A line as it is taken in: what the mechanical conversion made of its written words, the words the voice is handed,
+// and the stage they came from (`docs/boundary-api.md`, 「The spoken words」). A caller that wrote `spoken` itself is
+// the first word, held to the check against the conversion's line; where it wrote none, the conversion's own words are
+// the spoken words as they stand, whatever it left in its own letters and whatever the check finds in them, which the
+// line's record keeps. A name table that will not answer leaves the line unconverted here: its speaking converts it
+// again, asked again as every other wait is, and the caller's words stand to the check against its written words
+// meanwhile.
 async fn words_of(
   context: &Context,
   text: String,
@@ -579,17 +579,18 @@ async fn words_of(
     Err(crate::speech::spoken::NotConverted::Table(_)) => None,
     Err(crate::speech::spoken::NotConverted::Unfilled(why)) => return Err(Refused::failed(why)),
   };
-  let settled = match &conversion {
-    Some(held) => crate::speech::spoken::settled(held, language).map_err(Refused::failed)?,
-    None => None,
-  };
-  let (spoken, from) = match (given, settled) {
+  let (spoken, found, from) = match (given, &conversion) {
     (Some(given), _) => (
       Some(checked_spoken(&text, conversion.as_ref(), given, language)?),
+      None,
       Some(SpokenFrom::Caller),
     ),
-    (None, Some(words)) => (Some(words.to_owned()), Some(SpokenFrom::Code)),
-    (None, None) => (None, None),
+    (None, Some(held)) => {
+      let made = crate::speech::spoken::mechanical(held, language).map_err(unspeakable)?;
+
+      (Some(made.words), made.found.map(|found| found.to_string()), Some(SpokenFrom::Code))
+    }
+    (None, None) => (None, None, None),
   };
 
   Ok(Words {
@@ -598,31 +599,47 @@ async fn words_of(
     language,
     asked_by,
     conversion,
+    found,
     from,
   })
 }
 
+// Why a line's converted words are refused.
+fn unspeakable(why: crate::speech::spoken::Unspeakable) -> Refused {
+  use crate::speech::spoken::{MOST_SPOKEN, Unspeakable};
+
+  match why {
+    Unspeakable::TooLong => Refused::new(
+      StatusCode::UNPROCESSABLE_ENTITY,
+      "spoken-too-long",
+      format!("the converted words run past {MOST_SPOKEN} characters"),
+    ),
+    Unspeakable::Unfilled(why) => Refused::failed(why),
+  }
+}
+
 // A line's two texts, the written words and the spoken words where they already stand, the language the voice
-// says them in, who its caller said asks it, the asker its words are reviewed for, what the mechanical conversion
-// gave for its written words where it ran, and the stage its spoken words came from where they already stand.
+// says them in, who its caller said asks it, what the mechanical conversion gave for its written words where it ran,
+// what the check found in the spoken words the conversion gave, and the stage the spoken words came from where they
+// already stand.
 struct Words {
   text: String,
   spoken: Option<String>,
   language: Language,
   asked_by: Option<String>,
   conversion: Option<Converted>,
+  found: Option<String>,
   from: Option<SpokenFrom>,
 }
 
-// What the conversion gave for a line, as its row keeps it (`docs/store.md`, `voice_syntheses`). What the review
-// answered and what the check refused are laid over it where either came to be.
-fn record(conversion: &Converted, from: Option<SpokenFrom>) -> Record {
+// What the conversion gave for a line, as its row keeps it (`docs/store.md`, `voice_syntheses`), and what the check
+// found in the words the conversion gave where they are the spoken words.
+fn record(conversion: &Converted, found: Option<String>, from: Option<SpokenFrom>) -> Record {
   Record {
     converted: Some(conversion.line.clone()),
     changed: Some(conversion.changed.clone()),
     left_words: Some(conversion.left.clone()),
-    corrected: None,
-    found: None,
+    found,
     spoken_from: from,
   }
 }
@@ -640,7 +657,7 @@ fn origin(from: Option<SpokenFrom>) -> &'static str {
   match from {
     Some(SpokenFrom::Caller) => ", on its caller's own words",
     Some(SpokenFrom::Code) => ", on the rules' own words",
-    Some(SpokenFrom::Review) | None => ", its words left for the review",
+    None => ", its words left to be converted",
   }
 }
 
@@ -676,51 +693,32 @@ fn known_emotion(emotion: Option<&str>) -> Result<(), Refused> {
   }
 }
 
-// The words a synthesis taken in without them is spoken with (docs/boundary-api.md, 「How the engine derives the
-// spoken words」): the mechanical conversion's own where it settled every word of the line, and the review's answer
-// where a word was left for it. They are kept as the synthesis's own once they stand, with what each stage gave; what
-// the derivation waits on is told as the synthesis's wait. A derivation whose tries are spent answers why the last
-// one failed, and what the check last refused is kept with the row.
-async fn derived_words(context: &Context, id: i64, words: &Words) -> Result<String, String> {
+// The words a synthesis taken in without them, its name table not answering then, is spoken with (docs/boundary-api.md,
+// 「How the engine derives the spoken words」): the conversion's own, made once the table answers, the name table asked
+// again as the policy paces it. They are kept as the synthesis's own with what the conversion gave; what the line waits
+// on is told as the synthesis's wait. A line whose tries are spent answers why the last one failed.
+async fn converted_words(context: &Context, id: i64, words: &Words) -> Result<String, String> {
   let mut told = |why: &str| {
     eprintln!("voice: synthesis {id} waits on its spoken words: {why}");
     context.waits.set(id, Wait::words(why));
   };
-  let made = crate::speech::spoken::derived(
-    context,
-    id,
-    words.language,
-    &words.text,
-    words.conversion.clone(),
-    words.asked_by.as_deref(),
-    &mut told,
-  )
-  .await;
+  let conversion = crate::speech::spoken::converted_again(context, words.language, &words.text, &mut told).await?;
+  let made = crate::speech::spoken::mechanical(&conversion, words.language).map_err(|why| match why {
+    crate::speech::spoken::Unspeakable::TooLong => format!(
+      "the converted words run past {} characters",
+      crate::speech::spoken::MOST_SPOKEN
+    ),
+    crate::speech::spoken::Unspeakable::Unfilled(why) => format!("the spoken words could not be converted: {why}"),
+  })?;
+  let held = record(&conversion, made.found.map(|found| found.to_string()), Some(SpokenFrom::Code));
 
-  match made {
-    Ok(spoken) => {
-      let mut held = record(&spoken.conversion, Some(spoken.from));
-      held.corrected = Some(spoken.corrected);
+  keep_record(context, id, &held).await;
 
-      keep_record(context, id, &held).await;
-
-      if let Err(why) = store::syntheses::set_spoken(&context.db, id, &spoken.words).await {
-        eprintln!("voice: synthesis {id}'s spoken words were not kept: {why}");
-      }
-
-      Ok(spoken.words)
-    }
-    Err(given_up) => {
-      if let Some(conversion) = &given_up.conversion {
-        let mut held = record(conversion, None);
-        held.found = given_up.found.clone();
-
-        keep_record(context, id, &held).await;
-      }
-
-      Err(given_up.why)
-    }
+  if let Err(why) = store::syntheses::set_spoken(&context.db, id, &made.words).await {
+    eprintln!("voice: synthesis {id}'s spoken words were not kept: {why}");
   }
+
+  Ok(made.words)
 }
 
 // A line's speaking run apart from the answer, a task of the service's one runtime, which every waiting line shares;
@@ -739,7 +737,7 @@ fn speak_apart(
   // Named before the speaking first tells it, so no read finds a synthesis that has not ended waiting on nothing.
   let first = match words.spoken {
     Some(_) => first_wait(&voice),
-    None => Some(Wait::words(crate::speech::spoken::DERIVING)),
+    None => Some(Wait::words(crate::speech::spoken::CONVERTING)),
   };
 
   if let Some(wait) = first {
@@ -790,7 +788,6 @@ async fn speak(
   stop: CancellationToken,
   caller: Caller,
 ) -> bool {
-  let derives = words.spoken.is_none();
   let ended = tokio::select! {
     () = speak_line(&context, events.clone(), id, voice, words) => Ended::Own,
     () = stop.cancelled() => Ended::Stopped,
@@ -809,11 +806,6 @@ async fn speak(
   let stood = context.waits.stood(id);
 
   context.waits.clear(id);
-
-  // A derivation ended under its try leaves its slot and session to its owner's release.
-  if derives && let Some(agency) = &context.units.agency {
-    crate::speech::spoken::give_back_owned(agency, id).await;
-  }
 
   if caller_gone {
     let why =
@@ -870,7 +862,7 @@ async fn failed(context: &Context, events: Events, id: i64, stood: Option<&str>,
 async fn speak_line(context: &Context, events: Events, id: i64, voice: voices::VoiceRow, words: Words) {
   let text = match &words.spoken {
     Some(spoken) => spoken.clone(),
-    None => match derived_words(context, id, &words).await {
+    None => match converted_words(context, id, &words).await {
       Ok(derived) => derived,
       Err(why) => {
         context.waits.clear(id);
@@ -1124,7 +1116,7 @@ async fn create_briefing(
   );
 
   if let Some(conversion) = &words.conversion {
-    keep_record(&served.context, synthesis_id, &record(conversion, words.from)).await;
+    keep_record(&served.context, synthesis_id, &record(conversion, words.found.clone(), words.from)).await;
   }
 
   speak_apart(Arc::clone(&served.context), served.events.clone(), synthesis_id, Some(id), voice, words);
@@ -1179,6 +1171,7 @@ pub async fn take_up(context: Arc<Context>, events: Events) -> Result<usize, Sto
       // A line an earlier process left carries no conversion of this process's: its speaking runs the conversion
       // again and keeps what it gives (docs/boundary-api.md, 「How the engine derives the spoken words」).
       conversion: None,
+      found: None,
       from: row.record.spoken_from,
     };
 

@@ -10,10 +10,8 @@ use crate::wire::{Synthesis, SynthesisState};
 /// Where a synthesis's spoken words came from (`docs/store.md`, `voice_syntheses`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SpokenFrom {
-  /// The conversion's own words, with no model asked.
+  /// The conversion's own words.
   Code,
-  /// The words a model mended the conversion's left for it into.
-  Review,
   /// The words the caller wrote itself.
   Caller,
 }
@@ -23,27 +21,18 @@ impl SpokenFrom {
   pub fn as_str(self) -> &'static str {
     match self {
       Self::Code => "code",
-      Self::Review => "review",
       Self::Caller => "caller",
     }
   }
 
-  /// The origin a column's word names, or none.
+  /// The origin a column's word names, or none: a row an earlier review wrote reads as none.
   pub fn parse(word: &str) -> Option<Self> {
     match word {
       "code" => Some(Self::Code),
-      "review" => Some(Self::Review),
       "caller" => Some(Self::Caller),
       _ => None,
     }
   }
-}
-
-/// One word the review answered in place of the word the code wrote (`docs/store.md`, `voice_syntheses`).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Correction {
-  pub written: String,
-  pub said: String,
 }
 
 /// What each stage of a line gave, kept with the row that was spoken from it so a word said wrongly is traced to the
@@ -57,8 +46,6 @@ pub struct Record {
   pub changed: Option<Vec<Change>>,
   /// What it left, and why.
   pub left_words: Option<Vec<Left>>,
-  /// What the review corrected.
-  pub corrected: Option<Vec<Correction>>,
   /// What the check of the spoken words found.
   pub found: Option<String>,
   /// Where the spoken words came from.
@@ -132,7 +119,7 @@ macro_rules! selected {
   ($rest:literal) => {
     concat!(
       r#"SELECT "id", "voice_name", "text", "spoken", "language", "emotion", "key", "asked_by", "state", "failure",
-         "converted", "changed", "left_words", "corrected", "found", "spoken_from",
+         "converted", "changed", "left_words", "found", "spoken_from",
          "duration_ms", "created_at"
        FROM "voice_syntheses" "#,
       $rest
@@ -145,13 +132,7 @@ fn row_of(row: &QueryResult) -> Result<Row, StoreError> {
   let state = SynthesisState::parse(&state)
     .ok_or_else(|| StoreError(format!("a synthesis is {state}, which is no state")))?;
   let spoken_from: Option<String> = row.try_get("", "spoken_from")?;
-  let spoken_from = spoken_from
-    .as_deref()
-    .map(|word| {
-      SpokenFrom::parse(word)
-        .ok_or_else(|| StoreError(format!("a synthesis's words are from {word}, which is none")))
-    })
-    .transpose()?;
+  let spoken_from = spoken_from.as_deref().and_then(SpokenFrom::parse);
 
   Ok(Row {
     id: row.try_get("", "id")?,
@@ -168,7 +149,6 @@ fn row_of(row: &QueryResult) -> Result<Row, StoreError> {
       converted: row.try_get("", "converted")?,
       changed: read("changed", row.try_get("", "changed")?)?,
       left_words: read("left_words", row.try_get("", "left_words")?)?,
-      corrected: read("corrected", row.try_get("", "corrected")?)?,
       found: row.try_get("", "found")?,
       spoken_from,
     },
@@ -286,14 +266,13 @@ pub async fn set_record(db: &DatabaseConnection, id: i64, record: &Record) -> Re
   run(
     db,
     r#"UPDATE "voice_syntheses"
-          SET "converted" = $2, "changed" = $3, "left_words" = $4, "corrected" = $5, "found" = $6, "spoken_from" = $7
+          SET "converted" = $2, "changed" = $3, "left_words" = $4, "found" = $5, "spoken_from" = $6
         WHERE "id" = $1"#,
     vec![
       id.into(),
       record.converted.clone().map_or(Value::String(None), Into::into),
       kept(&record.changed),
       kept(&record.left_words),
-      kept(&record.corrected),
       record.found.clone().map_or(Value::String(None), Into::into),
       origin,
     ],

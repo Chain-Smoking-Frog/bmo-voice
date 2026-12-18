@@ -11,7 +11,7 @@ How the repository is laid out, what each part is, and where it runs. Read this 
 | `docs/` | The documents, which come before the code |
 | `plugin/` | The harness plugin's skill, `plugin/skills/bmo-voice/`, saying how the hosted voice tools and the MCP server are used |
 | `policy/` | The engine's own policy values, `policy/voice.toml` |
-| `prompts/` | What the engine's own model runs are told: the training lines' writer and the spoken words' deriver. English only |
+| `prompts/` | What the engine's own model runs are told: the training lines' writer. English only |
 | `scripts/` | The node scripts, a Bun project of its own: the speech server's setup, push, sync, health, voice install and card adapter on the voice nodes, a voice installed and checked, the voice names, the training lines written |
 | `src/` | The crate: the settings, the store, the event log, the service's client, the MCP server, the OpenAPI document, the script rules, synthesis and the voice nodes, the routes, a document's narration, the script studio's server, and the `voice-server`, `bmo-voice` and `script-studio` binaries |
 | `studio/` | The script studio's screen (`studio/client/`, a Nuxt project) and its media tools (`studio/lib/` and `studio/scripts/`, Bun and Python), with their records' shared fixtures |
@@ -67,7 +67,7 @@ stands, and no other.
   standing in no release, reads it through the deploy tree's link.
 - **What it holds** is `docs/boundary-api.md`, 「Settings」: where the service listens and is reached, its token
   file, the database, the data root, the folder of its Python side, and the address and token file of each
-  unit it calls: the node service, the arbiter's master, the account service the studio signs in against, agency,
+  unit it calls: the node service, the arbiter's master, the account service the studio signs in against,
   and the archive a narration is attached to.
 - **Every token** stands in its own file under the data root's `env/`, never in the settings, a log, a command
   line or an environment variable.

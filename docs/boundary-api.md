@@ -32,9 +32,7 @@ The common wire format and the API design rules are bmo-chat's `docs/conventions
 - **The engine knows no agent, no owner and no worker.** Who a caller speaks for is its own business, and nothing
   the engine does turns on it past the door (「Who calls」). A briefing carries the room and the line its caller names, as the numbers the
   caller gives, which the engine keeps and matches on and never reads into. A line may carry `askedBy`, who its
-  caller says asks it, an opaque name the engine keeps as given and hands on unread as the asker of the slot its
-  spoken words are derived on (「How the engine derives the spoken words」), so the pool's role may follow that
-  asker; the engine never matches on it, checks it or reads it into anything else.
+  caller says asks it, an opaque name the engine keeps as given and never matches on, checks or reads into anything.
 
 ## Who calls
 
@@ -139,13 +137,13 @@ flowchart TD
   T[taken in] --> W[waiting]
   W -->|speech API asked| S[speaking]
   S -->|sound kept| D[done]
-  W -->|words not derived, caller gone| F[failed]
+  W -->|words not converted, caller gone| F[failed]
   S -->|API refused or silent, caller gone| F
   W -->|its briefing stopped| X[stopped]
   S -->|its briefing stopped| X
 ```
 
-- **`waiting`:** taken in, its spoken words being derived.
+- **`waiting`:** taken in, its spoken words not yet converted.
 - **`speaking`:** the line is asked of its speech API.
 - **`done`:** its sound stands. **`failed`:** it ended without one, and `failure` says why.
   **`stopped`:** its briefing was stopped before it ended (「Briefings」); it has no sound and is never spoken again.
@@ -154,13 +152,13 @@ flowchart TD
 ### What it waits on
 
 - **`wait` says what a synthesis that has not ended waits on,** and is null on one that ended:
-  - `on`: `words` while its spoken words are derived, `speech` once the line is asked of its speech API; `demand`
+  - `on`: `words` while its spoken words are not yet converted, `speech` once the line is asked of its speech API; `demand`
     and `node` are members of the kind no synthesis waits on;
   - `node` and `demandId`: null, a synthesis holding no card of its own;
   - `since`: when the synthesis began to wait on what it waits on now.
 - **`waitingOn` is an English sentence saying the same,** for a person or a log:
-  - while its words are derived, how the derivation stands (「How the engine derives the spoken words」), and while
-    it waits for a slot of the pool, which try of how many stands in the role's line and what agency holds it for;
+  - while its words are not yet converted, why the name table did not answer, which try of how many it was and how
+    long the next is waited for (「How the engine derives the spoken words」);
   - once the line is asked of its speech API, that it is, with the API's address.
 - **Both are this process's:** a synthesis taken up by a new process names its wait again as that process waits.
 - **`state` and `wait` are answered as one:** a synthesis that has not ended is `speaking` while its `wait` is on
@@ -179,7 +177,7 @@ it, and each command on the node's shell (「The speech API」, 「Voice servers
 |---|---|---|---|
 | the caller's | `caller_gone_seconds`, 120 | a synthesis taken in through `POST /syntheses` that its caller has not read for the span | its caller has gone, not having read it for the span |
 | the speech answer's | `speech_answer_seconds`, 600 | the whole of one call of a speech API, its sound read to the end | the API's address, and that it did not answer within the span |
-| the spoken words' tries | `spoken_first_wait_seconds`, 5, doubled up to `spoken_longest_wait_seconds`, 300, over `spoken_tries`, 10, with `spoken_same_cause_tries`, 3 | a line whose spoken words are derived: how long its try may stand in the pool's line for a slot and the wait after each try that failed — one span, serving both — how many tries fail before the line does, and how many tries in a row the same cause is asked again before the line is given up on (「How the engine derives the spoken words」) | that its spoken words did not stand after so many tries, and why the last one failed; where the road refused one cause on try after try, that the rest of its tries were not asked |
+| the name table's tries | `names_first_wait_seconds`, 5, doubled up to `names_longest_wait_seconds`, 300, over `names_tries`, 10 | a line whose voice name table did not answer when it was converted: the wait after each try that failed and how many tries fail before the line does (「How the engine derives the spoken words」) | that its spoken words could not be converted after so many tries, and why the last one failed |
 
 - **A caller reads its synthesis** by `GET /syntheses/{synthesisId}`, by its sound, or by a `POST` naming its key;
   each read starts the caller's clock again. A synthesis taken in starts it, and so does one taken up as the
@@ -198,7 +196,7 @@ it, and each command on the node's shell (「The speech API」, 「Voice servers
   words or its speech API.
 - **The line of its taking in names the stage its spoken words came from,** where they already stand: its caller's own
   words, the rules' own words where the mechanical conversion settled every word of the line, or that its words are
-  left for the review.
+  left to be converted.
 - **No line of the journal carries the words** of a synthesis.
 
 ### Taking a synthesis in

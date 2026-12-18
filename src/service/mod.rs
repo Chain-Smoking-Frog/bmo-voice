@@ -7,9 +7,9 @@ use crate::context::Context;
 use crate::declared;
 use crate::events::Events;
 use crate::http::{Served, router};
-use crate::speech::{card, node, spoken};
+use crate::speech::{card, node};
 
-/// The service run: its settings read, its store migrated, the demands and slots an earlier process left given back,
+/// The service run: its settings read, its store migrated, the demands an earlier process left given back,
 /// the lines it left unspoken taken up, and its
 /// routes served until it is stopped.
 pub async fn serve() -> Result<(), String> {
@@ -21,14 +21,6 @@ pub async fn serve() -> Result<(), String> {
 
   if left > 0 {
     eprintln!("voice-server: gave back {left} demands an earlier process left");
-  }
-
-  if let Some(agency) = &context.units.agency {
-    let left = spoken::give_back_left(agency, &context.db).await;
-
-    if left > 0 {
-      eprintln!("voice-server: gave back {left} slots an earlier process left");
-    }
   }
 
   tokio::spawn(declared::keep_declared(context.settings.clone(), declared::PAUSE));

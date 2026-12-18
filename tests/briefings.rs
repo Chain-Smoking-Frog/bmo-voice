@@ -46,8 +46,8 @@ pub(crate) fn left_line<'a>(
   }
 }
 
-/// Written words with a word the rules cannot set, given with no spoken ones, so with no agency named the line waits
-/// on its words.
+/// Written words with a word the rules cannot set, given with no spoken ones: the line is spoken on its converted
+/// words, that word left as it is written.
 const UNSET: &str = "Qwen is up.";
 
 /// The declaration of a voice the speech API at `at` speaks.
@@ -578,7 +578,7 @@ async fn a_stop_ends_a_rooms_waiting_briefings_and_tells_it() {
 
   let (_, read) = call(&engine, "GET", &format!("/syntheses/{}", here["synthesisId"]), None).await;
 
-  assert_eq!((&read["state"], &read["wait"]["on"]), (&json!("waiting"), &json!("words")), "{read}");
+  assert_eq!((&read["state"], &read["wait"]["on"]), (&json!("speaking"), &json!("speech")), "{read}");
 
   let (status, stopped) = call(&engine, "POST", "/briefings/stop", Some(json!({ "chatId": ROOM }))).await;
 
@@ -591,7 +591,7 @@ async fn a_stop_ends_a_rooms_waiting_briefings_and_tells_it() {
 
   let (_, other) = call(&engine, "GET", &format!("/briefings/{there_id}"), None).await;
 
-  assert_eq!(other["state"], "waiting", "another room's briefing goes on: {other}");
+  assert_eq!(other["state"], "speaking", "another room's briefing goes on: {other}");
 
   let (_, synthesis) = call(&engine, "GET", &format!("/syntheses/{}", here["synthesisId"]), None).await;
 
@@ -674,14 +674,14 @@ async fn a_stop_of_summaries_leaves_a_waiting_full_reading_going_and_tells_its_k
 
   assert_eq!((status, ids), (StatusCode::OK, vec![&json!(summary_id)]), "{stopped}");
 
-  // The full reading goes on: it still waits on its words after the stop.
+  // The full reading goes on: it is still asked of its speech API after the stop.
   let (_, read) = call(&engine, "GET", &format!("/syntheses/{}", full["synthesisId"]), None).await;
 
-  assert_eq!((&read["state"], &read["wait"]["on"]), (&json!("waiting"), &json!("words")), "{read}");
+  assert_eq!((&read["state"], &read["wait"]["on"]), (&json!("speaking"), &json!("speech")), "{read}");
 
   let (_, kept) = call(&engine, "GET", &format!("/briefings/{full_id}"), None).await;
 
-  assert_eq!(kept["state"], "waiting", "{kept}");
+  assert_eq!(kept["state"], "speaking", "{kept}");
 
   let (_, page) = call(&engine, "GET", "/events?kinds=briefing.ended,briefings.stopped", None).await;
   let told: Vec<(&str, &Value)> = page["items"]
@@ -716,8 +716,8 @@ async fn switching_off_stops_a_speaking_summary_and_a_waiting_full_reading_and_n
   let (_, waiting) = call(&engine, "POST", "/briefings", Some(briefing(9, "full", UNSET, None))).await;
   let ids = [speaking["id"].clone(), waiting["id"].clone()];
 
-  // The first is asked of a speech API that never answers; the second waits on its words.
-  for (id, state, on) in [(&speaking, "speaking", "speech"), (&waiting, "waiting", "words")] {
+  // Both are asked of a speech API that never answers.
+  for (id, state, on) in [(&speaking, "speaking", "speech"), (&waiting, "speaking", "speech")] {
     let (_, read) = call(&engine, "GET", &format!("/syntheses/{}", id["synthesisId"]), None).await;
 
     assert_eq!((&read["state"], &read["wait"]["on"]), (&json!(state), &json!(on)), "{read}");

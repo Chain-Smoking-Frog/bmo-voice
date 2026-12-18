@@ -22,11 +22,8 @@ caller_gone_seconds = 120
 node_answer_seconds = 60
 # A speech API asked for a line answers its whole sound within this, or the line fails: it did not answer.
 speech_answer_seconds = 600
-# A line whose spoken words are derived waits this long after its first try that failed, twice as long after each
-# one after it up to the longest wait, and fails once this many tries have failed: its spoken words did not stand.
-# Once the road has refused the very same cause this many tries running it is given up on there, without asking the
-# rest of its tries: a road that has answered and refused is not waited on.
-spoken_first_wait_seconds = 5
-spoken_longest_wait_seconds = 300
-spoken_tries = 10
-spoken_same_cause_tries = 3
+# A line whose voice name table did not answer waits this long after its first try that failed, twice as long after
+# each one after it up to the longest wait, and fails once this many tries have failed: its words were not converted.
+names_first_wait_seconds = 5
+names_longest_wait_seconds = 300
+names_tries = 10

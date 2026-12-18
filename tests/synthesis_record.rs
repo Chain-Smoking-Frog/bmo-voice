@@ -3,7 +3,7 @@
 //! same as a stage that never ran, and none of it reaches the member a caller is answered.
 
 use bmo_voice::script::convert::{Change, Left, Reason, Rule};
-use bmo_voice::store::syntheses::{self, Correction, Record, SpokenFrom, Taken};
+use bmo_voice::store::syntheses::{self, Record, SpokenFrom, Taken};
 use sea_orm::ConnectionTrait;
 
 use crate::scratch::Scratch;
@@ -81,12 +81,8 @@ async fn what_each_stage_gave_reads_back_whole() {
       change("엽니다", "열립니다", Rule::Name),
     ]),
     left_words: Some(vec![left("VL을", Reason::NoRule), left("42개", Reason::Several)]),
-    corrected: Some(vec![Correction {
-      written: "VL을".to_owned(),
-      said: "브이엘을".to_owned(),
-    }]),
     found: Some("the spoken words hold the word \"VL을\", which holds a Latin letter".to_owned()),
-    spoken_from: Some(SpokenFrom::Review),
+    spoken_from: Some(SpokenFrom::Code),
   };
 
   syntheses::set_record(&db, row.id, &record).await.expect("the record is kept");
@@ -104,7 +100,6 @@ async fn a_stage_that_ran_and_had_nothing_to_say_is_kept_apart_from_one_that_nev
     converted: Some("브리핑입니다.".to_owned()),
     changed: Some(vec![]),
     left_words: Some(vec![]),
-    corrected: None,
     found: None,
     spoken_from: Some(SpokenFrom::Code),
   };
@@ -116,9 +111,8 @@ async fn a_stage_that_ran_and_had_nothing_to_say_is_kept_apart_from_one_that_nev
   assert_eq!(
     kept.record.left_words,
     Some(vec![]),
-    "and left nothing, which is the line no model is asked about"
+    "and left nothing, which is a line spoken as it stands"
   );
-  assert_eq!(kept.record.corrected, None, "and no review was asked");
   assert_eq!(kept.record.spoken_from, Some(SpokenFrom::Code));
 }
 
@@ -128,7 +122,7 @@ async fn none_of_the_record_reaches_the_member_a_caller_is_answered() {
   let answered = serde_json::to_value(row.synthesis()).expect("the member writes");
   let fields = answered.as_object().expect("the member is an object");
 
-  for held in ["converted", "changed", "left_words", "corrected", "found", "spoken_from"] {
+  for held in ["converted", "changed", "left_words", "found", "spoken_from"] {
     assert!(!fields.contains_key(held), "the member answers with {held}");
   }
 }

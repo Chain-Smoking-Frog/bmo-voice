@@ -39,7 +39,7 @@ pub struct Wait {
 }
 
 impl Wait {
-  /// A wait on the spoken words' derivation.
+  /// A wait on the line's words being converted.
   pub fn words(said: &str) -> Self {
     Self {
       on: WaitOn::Words,
@@ -171,10 +171,31 @@ pub struct Clocks {
   pub node_answer: Duration,
   /// How long a speech API may take to answer a line.
   pub speech_answer: Duration,
-  /// How the tries of a line's derivation are paced, and how many fail before the line does.
-  pub spoken: crate::speech::spoken::Pacing,
+  /// How a line whose voice name table does not answer is asked again, and how many tries fail before the line does.
+  pub names: Retries,
   /// The clock every span is counted on.
   pub clock: Arc<dyn Clock>,
+}
+
+/// How the tries of one wait are paced (`docs/boundary-api.md`, 「The clocks」): the wait after the first try that
+/// failed, doubled after each one after it up to the longest, and how many tries fail before the line does.
+#[derive(Clone, Copy, Debug)]
+pub struct Retries {
+  /// The wait after the first try that failed.
+  pub first_wait: Duration,
+  /// The longest wait between two tries.
+  pub longest_wait: Duration,
+  /// How many tries fail before the line does.
+  pub tries: u32,
+}
+
+impl Retries {
+  /// The wait after the `failed`th try that failed, counted from one.
+  pub fn wait_after(&self, failed: u32) -> Duration {
+    let doubled = self.first_wait.saturating_mul(2_u32.saturating_pow(failed.saturating_sub(1)));
+
+    doubled.min(self.longest_wait)
+  }
 }
 
 impl Clocks {
@@ -208,12 +229,10 @@ impl Default for Clocks {
       node_service: Duration::from_secs(spans.node_answer_seconds),
       node_answer: Duration::from_secs(spans.node_answer_seconds),
       speech_answer: Duration::from_secs(spans.speech_answer_seconds),
-      spoken: crate::speech::spoken::Pacing {
-        first_wait: Duration::from_secs(spans.spoken_first_wait_seconds),
-        longest_wait: Duration::from_secs(spans.spoken_longest_wait_seconds),
-        tries: spans.spoken_tries,
-        same_cause_tries: spans.spoken_same_cause_tries,
-        ask_again: crate::speech::spoken::LOOK_AGAIN,
+      names: Retries {
+        first_wait: Duration::from_secs(spans.names_first_wait_seconds),
+        longest_wait: Duration::from_secs(spans.names_longest_wait_seconds),
+        tries: spans.names_tries,
       },
       clock: Arc::new(RuntimeClock),
     }

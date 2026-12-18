@@ -27,9 +27,6 @@ pub struct Units {
   pub arbiter: Unit,
   /// The account service the script studio signs a person in against.
   pub web: Unit,
-  /// Agency, whose co-worker pool derives a line's spoken words; none where the deployment names none.
-  #[serde(default)]
-  pub agency: Option<Unit>,
   /// The archive a document's narration is attached to; none where the deployment names none.
   #[serde(default)]
   pub artifact: Option<Unit>,
@@ -68,9 +65,6 @@ pub struct Settings {
   /// The script studio's deployment values.
   #[serde(default)]
   pub studio: Studio,
-  /// How a line's spoken words are derived.
-  #[serde(default)]
-  pub spoken: Spoken,
   /// How a document's narration is spoken.
   #[serde(default)]
   pub narration: Narration,
@@ -82,32 +76,6 @@ pub struct Settings {
 pub struct Narration {
   /// The voice a narration is spoken in where its caller names none.
   pub voice: Option<String>,
-}
-
-/// How a line's spoken words are derived on agency's co-worker pool (`docs/boundary-api.md`, 「How the engine
-/// derives the spoken words」).
-#[derive(Clone, Debug, Deserialize)]
-#[serde(deny_unknown_fields, default)]
-pub struct Spoken {
-  /// The agency role the slot is asked for.
-  pub role: String,
-  /// The runner line the derivation's session goes out on.
-  pub line: String,
-  /// The provider the slot is asked on, where the deployment names one; named together with `model`.
-  pub provider: Option<String>,
-  /// The model the slot is asked on, where the deployment names one; named together with `provider`.
-  pub model: Option<String>,
-}
-
-impl Default for Spoken {
-  fn default() -> Self {
-    Self {
-      role: "transliterator".to_owned(),
-      line: "search".to_owned(),
-      provider: None,
-      model: None,
-    }
-  }
 }
 
 /// What the script studio holds of a deployment (`docs/script-studio.md`, 「Access and service」).
@@ -157,18 +125,8 @@ impl Settings {
   /// The settings a file holds.
   pub fn read(path: &Path) -> Result<Self, Unread> {
     let text = std::fs::read_to_string(path).map_err(|why| Unread(format!("{}: {why}", path.display())))?;
-    let settings: Self =
-      toml::from_str(&text).map_err(|why| Unread(format!("{}: {why}", path.display())))?;
 
-    // A slot's road names its provider and its model together, or neither, the role's order picking then.
-    if settings.spoken.provider.is_some() != settings.spoken.model.is_some() {
-      return Err(Unread(format!(
-        "{}: [spoken] names provider and model together, or neither",
-        path.display()
-      )));
-    }
-
-    Ok(settings)
+    toml::from_str(&text).map_err(|why| Unread(format!("{}: {why}", path.display())))
   }
 
   /// Where the settings stand: the file the variable names, else `settings.toml` at the top of the release the
