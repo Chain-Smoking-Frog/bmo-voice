@@ -45,8 +45,9 @@ How a commit of this repository goes live. The testbed deploys it from the repos
   among the roots; nothing here writes them.
 - **A deployment's own voice and names** are set once by hand, never carried by the repository: its own voice's
   files with `scripts/voice-speech.ts install` and the voice itself with `scripts/voice-install.ts --add` (`docs/voice-plan.md`, 「The voices」), and the readings of the names
-  the deployment's agents and owner go by with `scripts/voice-names.ts --set`, beside the generic seed names a new
-  table is given.
+  the deployment's other agents and owner go by with `scripts/voice-names.ts --set` or the hosted tool's
+  `voice/reading_set`, beside the seed names the table is given, the platform's own `BMO` and `ahas` among them
+  (`docs/voice-plan.md`, 「How names are said」).
 - **The persona the training lines are written in** is the deployment's own file, kept outside every repository and
   handed to `scripts/voice-lines.ts run --persona` (`docs/voice-lines.md`, 「The speech standard」): who the agent is
   and the world it lives in, how it talks and names itself, the people it may name, and a few invented example lines,

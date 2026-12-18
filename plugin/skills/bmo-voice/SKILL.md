@@ -8,9 +8,12 @@ description: How the hosted voice tools make your own voice, another voice and a
 The voice engine keeps trained voices and speaks text in them on the voice nodes' servers. A synthesis is
 answered at once; its sound follows, and the synthesis says when it is done.
 
-Write the line as you would write it for the eye. The engine works the words a voice says out of what was
-written: its rules say every name, number and date of the line that has one settled reading, and its review is
-asked only about the words no rule can say. A line the rules settle whole is spoken with no model asked at all.
+Write the line as you would write it for the eye. The engine first converts it mechanically, with no model: its
+name table says the names it holds a reading for (`BMO` as 비모, `ahas` as 하스), its rules say every number, date,
+unit and capital-letter abbreviation that has one settled reading, and the converted words are what the voice says.
+What the conversion cannot say it leaves as written, so you review the reading once before you send: run
+`voice/convert` on the line, read what it `left`, and send the words as the ear says them in `spoken`. A name worth
+keeping is set once with `voice/reading_set`, and the next line says it with no help.
 
 ## Hosted tools
 
@@ -22,9 +25,23 @@ asked only about the words no rule can say. A line the rules settle whole is spo
 
       bmo use voice/generate --json '{"voiceName": "<voice>", "text": "<the words>"}'
 
-  Optional: `emotion`, `language` (`ko` or `en`) and an absolute `path`. It waits for the sound and answers the
+  Optional: `spoken` (the words as you wrote them for the ear after `voice/convert`), `emotion`, `language`
+  (`ko` or `en`) and an absolute `path`. It waits for the sound and answers the
   file it wrote. Send that file into the room with `bmo/file` and no caption, your words about it in your answer.
   It is generated media: your face does not move for it.
+- **What the conversion makes of a line, before you send it:**
+
+      bmo use voice/convert --json '{"text": "<the words>"}'
+
+  It speaks nothing. It answers the converted words, each word it `changed` with the rule that said it, each word it
+  `left` with why, what the check `found`, and the `spoken` words the voice would be handed. Pass `spoken` too to
+  have your own words checked the way the engine checks them; `language` is `ko` or `en`.
+- **How the voice reads a name from now on:**
+
+      bmo use voice/reading_set --json '{"written": "<spelling>", "ko": "<Korean reading>", "en": "<English reading>"}'
+
+  A Korean reading has no roman letter and an English one no Hangul; an empty one leaves the spelling as written.
+  It applies from the next line on and replaces the row the spelling already has.
 - **The voice nodes and the voices each has installed:** `bmo use voice/servers --json '{}'`.
 - **The sound of a line you took in under your own `key`**, written to a file:
 
@@ -45,10 +62,10 @@ These reach the engine directly, for a harness that holds the `bmo-voice` MCP se
    `emotions` and `changedAt`. Pick a voice whose `served` is true.
 2. `voice_synthesize` with `{"voiceName": "<name>", "text": "<the words>"}`.
    - `voiceName` (required), `text` (required): the written words, what people read of the line.
-   - `spoken`: the words the voice says. Leave it out and the engine works them out of `text`. Give it only
-     where you already hold the exact words to be said: they stand to the same check the engine's own words
-     stand to, so a word no voice says, an address, a path, code or markup in them is refused, the sentence
-     naming the first one.
+   - `spoken`: the words the voice says. Leave it out and the engine says the mechanical conversion of `text`, with
+     what the conversion left as written. Give it where you reviewed the conversion (`voice/convert`) and hold the
+     exact words to be said: they stand to the check, so a word no voice says, an address, a path, code or markup in
+     them is refused, the sentence naming the first one.
    - `language`: `ko` or `en`; default: English where more of the words are English than Korean, Korean for
      any other mix, the voice's own language for a line of neither.
    - `emotion`: optional.
@@ -74,7 +91,8 @@ Read it with `voice_transcription` and `{"transcriptionId": <id>}` until `state`
 ### Reading a text as it is to be said
 
 `voice_script` with `{"text": "<the text>", "language": "ko"}` answers `script`, the text made speakable by the
-engine's reading rules, and its `sentences` in order. It asks no model and uses no card.
+engine's reading rules, and its `sentences` in order. It asks no model and uses no card. The conversion of the
+voice names and figures is `voice/convert`, a hosted tool.
 
 ### MCP refusals
 
@@ -87,12 +105,12 @@ A refusal's text is JSON with `status`, `code` and `error`, the engine's sentenc
 | `bad-request` | Fix the argument the sentence names and call again. |
 | `unknown-emotion` | Pick one of the voice's `emotions` from `voice_voices`, or leave `emotion` out. |
 | `unconverted-run` | The words you gave in `spoken` hold a word no voice says, which the sentence names. Call again with `spoken` left out, or with that word written as a voice says it. |
+| `spoken-too-long` | The converted words run past 30,000 characters. Send the line in parts. |
 | `unreadable-source` | The file is not one the engine can read. Pass a readable sound file. |
 | `unauthorized`, `forbidden` | The server took no key or token the call carried. Report it; do not read a key or a token yourself. |
 | `failed` | The engine failed; act on the sentence, or report it. |
 
 JSON with `error` and no `code` means the engine could not be reached. Try once more; if it still fails, report
 that the voice service is down. A synthesis that could not be spoken ends with `state` `failed`: act on its
-`failure`. Where the `failure` names a word of the line, the engine's review could not say that word to the
-end of its tries: write the line again with that word spelled out in the line's language's letters in `text`
-and ask with a new `key`.
+`failure`. Where the `failure` says the words were not converted, the name table did not answer: ask again with a new
+`key`.

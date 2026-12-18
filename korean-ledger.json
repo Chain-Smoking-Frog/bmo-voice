@@ -7,10 +7,12 @@
   "src/studio/subtitles.rs": 6,
   "tests/briefings.rs": 2,
   "tests/import.rs": 2,
-  "tests/script_convert.rs": 109,
+  "tests/script_convert.rs": 121,
   "tests/script_figures.rs": 22,
   "tests/spoken_kept_words.rs": 48,
   "tests/spoken_numbers.rs": 38,
   "tests/spoken_words.rs": 102,
-  "tests/synthesis_record.rs": 9
+  "tests/synthesis_record.rs": 9,
+  "tests/voice_names.rs": 25,
+  "tools/servers/tests/convert.rs": 14
 }

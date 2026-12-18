@@ -893,6 +893,183 @@
         }
       }
     },
+    "/spoken-conversions": {
+      "post": {
+        "operationId": "createSpokenConversion",
+        "tags": [
+          "spoken-conversions"
+        ],
+        "summary": "What the mechanical conversion makes of a line, and the words the voice would be handed.",
+        "responses": {
+          "200": {
+            "description": "What the mechanical conversion makes of a line, and the words the voice would be handed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpokenConversion"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "x-codes": [
+          "unauthorized",
+          "bad-request",
+          "unconverted-run",
+          "spoken-too-long",
+          "forbidden",
+          "access-unchecked"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewSpokenConversion"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/voice-names": {
+      "get": {
+        "operationId": "listVoiceNames",
+        "tags": [
+          "voice-names"
+        ],
+        "summary": "The voice name table: each spelling and what a Korean and an English line say in its place.",
+        "responses": {
+          "200": {
+            "description": "The voice name table: each spelling and what a Korean and an English line say in its place.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VoiceNamePage"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "x-codes": [
+          "unauthorized",
+          "bad-request",
+          "forbidden",
+          "access-unchecked"
+        ],
+        "parameters": [
+          {
+            "name": "after",
+            "in": "query",
+            "required": false,
+            "description": "The last spelling; the page starts past it.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "1 to 1,000; 100 where absent.",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ]
+      }
+    },
+    "/voice-names/{written}": {
+      "put": {
+        "operationId": "setVoiceName",
+        "tags": [
+          "voice-names"
+        ],
+        "summary": "Write the row of a spelling, made where it has none.",
+        "responses": {
+          "200": {
+            "description": "Write the row of a spelling, made where it has none.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VoiceName"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "x-codes": [
+          "unauthorized",
+          "bad-request",
+          "refused-reading",
+          "forbidden",
+          "access-unchecked"
+        ],
+        "parameters": [
+          {
+            "name": "written",
+            "in": "path",
+            "required": true,
+            "description": "The spelling of a voice name table row, matched whatever its case.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewVoiceName"
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "removeVoiceName",
+        "tags": [
+          "voice-names"
+        ],
+        "summary": "Take the row of a spelling off the table.",
+        "responses": {
+          "204": {
+            "description": "Take the row of a spelling off the table.",
+            "content": {}
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "x-codes": [
+          "unauthorized",
+          "not-found",
+          "forbidden",
+          "access-unchecked"
+        ],
+        "parameters": [
+          {
+            "name": "written",
+            "in": "path",
+            "required": true,
+            "description": "The spelling of a voice name table row, matched whatever its case.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
     "/voice-servers": {
       "get": {
         "operationId": "listVoiceServers",
@@ -1075,7 +1252,7 @@
             "type": "string"
           },
           "spoken": {
-            "description": "The words the voice says, checked before they are spoken; derived from `text` where absent.",
+            "description": "The words the voice says, checked before they are spoken; the mechanical conversion of `text` where absent.",
             "type": [
               "string",
               "null"
@@ -1419,7 +1596,7 @@
               "string",
               "null"
             ],
-            "description": "The words the voice says, at most 30,000 characters and checked; derived from `text` where absent.",
+            "description": "The words the voice says, at most 30,000 characters and checked; the mechanical conversion of `text` where absent.",
             "default": null
           },
           "language": {
@@ -1468,7 +1645,7 @@
               "string",
               "null"
             ],
-            "description": "Who asks the line, an opaque name handed on unread as the asker of the slot its spoken words are derived on.",
+            "description": "Who asks the line, an opaque name kept with the line as given.",
             "default": null
           }
         },
@@ -1581,7 +1758,7 @@
           {
             "type": "string",
             "const": "waiting",
-            "description": "Taken in, its spoken words being derived."
+            "description": "Taken in, its spoken words being converted."
           },
           {
             "type": "string",
@@ -1644,7 +1821,7 @@
           {
             "type": "string",
             "const": "words",
-            "description": "Its spoken words being derived."
+            "description": "Its spoken words being converted."
           },
           {
             "type": "string",
@@ -1680,7 +1857,7 @@
               "string",
               "null"
             ],
-            "description": "The words the voice says, at most 30,000 characters and checked; derived from the script where absent.",
+            "description": "The words the voice says, at most 30,000 characters and checked; the mechanical conversion of the script where absent.",
             "default": null
           },
           "language": {
@@ -1743,7 +1920,7 @@
               "string",
               "null"
             ],
-            "description": "Who asks the line, an opaque name handed on unread as the asker of the slot its spoken words are derived on.",
+            "description": "Who asks the line, an opaque name kept with the line as given.",
             "default": null
           }
         },
@@ -2087,6 +2264,234 @@
           "sentences"
         ],
         "description": "A text as a script for the ear: the whole of it, and its sentences."
+      },
+      "NewSpokenConversion": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "text": {
+            "type": "string",
+            "description": "The written words, read into a script for the ear as a briefing's are."
+          },
+          "spoken": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The words the caller would have the voice say, held to the same check a synthesis's are.",
+            "default": null
+          },
+          "language": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The language the line is said in, `ko` or `en`; where absent, the one its written words are in.",
+            "default": null
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "description": "A line's written words to be converted mechanically, with the spoken words its caller wrote for them where it\nwrote any."
+      },
+      "SpokenConversion": {
+        "type": "object",
+        "properties": {
+          "language": {
+            "type": "string",
+            "description": "The language the line was converted in."
+          },
+          "converted": {
+            "type": "string",
+            "description": "The line as the conversion gave it."
+          },
+          "changed": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Change"
+            },
+            "description": "Every word the conversion changed, with the words it put in and the rule that said them."
+          },
+          "left": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Left"
+            },
+            "description": "Every word the conversion left as written, with why."
+          },
+          "found": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The first thing the check finds in the converted words, null where it finds nothing."
+          },
+          "spoken": {
+            "type": "string",
+            "description": "The words the voice is handed: the caller's own where it gave a checked line, else the converted words."
+          }
+        },
+        "required": [
+          "language",
+          "converted",
+          "changed",
+          "left",
+          "spoken"
+        ],
+        "description": "What the mechanical conversion made of a line and the words the voice would be handed."
+      },
+      "Change": {
+        "type": "object",
+        "properties": {
+          "written": {
+            "type": "string"
+          },
+          "said": {
+            "type": "string"
+          },
+          "rule": {
+            "$ref": "#/components/schemas/Rule"
+          }
+        },
+        "required": [
+          "written",
+          "said",
+          "rule"
+        ],
+        "description": "One word of the line the conversion changed: the words as the line wrote them, the words put in their place, and\nthe rule that said them."
+      },
+      "Rule": {
+        "oneOf": [
+          {
+            "type": "string",
+            "const": "name",
+            "description": "A reading the voice name table agrees for the spelling the line writes."
+          },
+          {
+            "type": "string",
+            "const": "particle",
+            "description": "The form of a particle written onto a name, fitted to the reading put in."
+          },
+          {
+            "type": "string",
+            "const": "figure",
+            "description": "A word of figures said by the engine's figure rules, an identifier among them\n(`docs/voice-plan.md`, 「How figures are said」)."
+          },
+          {
+            "type": "string",
+            "const": "letters",
+            "description": "A capital-letter abbreviation the table has no row for, said by the names of its letters\n(`docs/voice-plan.md`, 「The mechanical conversion」)."
+          }
+        ],
+        "description": "Which of the conversion's rules said a word of the line."
+      },
+      "Left": {
+        "type": "object",
+        "properties": {
+          "written": {
+            "type": "string"
+          },
+          "reason": {
+            "$ref": "#/components/schemas/Reason"
+          }
+        },
+        "required": [
+          "written",
+          "reason"
+        ],
+        "description": "One word the conversion left: the word as the line wrote it, whole, and why it was left."
+      },
+      "Reason": {
+        "oneOf": [
+          {
+            "type": "string",
+            "const": "no_rule",
+            "description": "No row of the table and no rule of the engine's says how the word is read."
+          },
+          {
+            "type": "string",
+            "const": "partial",
+            "description": "A row says part of the word and not the whole of it, so none of it is put in."
+          },
+          {
+            "type": "string",
+            "const": "no_reading",
+            "description": "The row that holds the word says nothing in the language the line is said in."
+          },
+          {
+            "type": "string",
+            "const": "refused",
+            "description": "The row's own reading is one the check of a line's spoken words refuses for its spelling."
+          },
+          {
+            "type": "string",
+            "const": "several",
+            "description": "More than one reading is right for the word, so none is guessed."
+          },
+          {
+            "type": "string",
+            "const": "mark",
+            "description": "The word holds a mark nothing here says how to read: one an address, a path, code or markup is written with, or\none written between the parts of a word, which a voice would pause at."
+          }
+        ],
+        "description": "Why the conversion left a word as the line wrote it."
+      },
+      "VoiceNamePage": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/VoiceName"
+            }
+          },
+          "more": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "items",
+          "more"
+        ],
+        "description": "One page of a list: its items, and whether anything stands past the last of them."
+      },
+      "VoiceName": {
+        "type": "object",
+        "properties": {
+          "written": {
+            "type": "string"
+          },
+          "ko": {
+            "type": "string"
+          },
+          "en": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "written",
+          "ko",
+          "en"
+        ],
+        "description": "One row of the voice name table: a spelling, and what a Korean and an English line say in its place,\nempty where that language leaves it as written (docs/voice-plan.md, 「How names are said」)."
+      },
+      "NewVoiceName": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "ko": {
+            "type": "string",
+            "description": "What a Korean line says in the spelling's place, without roman letters; empty to leave it as written.",
+            "default": ""
+          },
+          "en": {
+            "type": "string",
+            "description": "What an English line says in the spelling's place, without Hangul; empty to leave it as written.",
+            "default": ""
+          }
+        },
+        "description": "The reading a caller sets for a name."
       },
       "VoiceServerPage": {
         "type": "object",

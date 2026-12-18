@@ -131,28 +131,31 @@ caller does with the sound is the caller's.
   Korean line and an English line say in its place. An empty reading leaves the spelling as written.
 - **Its rows are the agreed readings every line's spoken words are made with** (`docs/boundary-api.md`, 「The spoken
   words」): the mechanical conversion puts a row into a line wherever the line's own words hold its spelling and the
-  row says the whole word (`「The mechanical conversion」`), and what it leaves is read by the review with its own
-  judgement (`docs/boundary-api.md`, 「How the engine derives the spoken words」). A spelling is held where nothing
+  row says the whole word (`「The mechanical conversion」`), and what it leaves is read by the caller, who writes the
+  words the voice says (`docs/boundary-api.md`, 「The spoken words」). A spelling is held where nothing
   that is a letter or a figure stands before it and no roman letter or figure follows it, so a Korean particle may be
   written onto one; matches are made without regard to case, as the table is keyed, and where two stand at one place
   the longer is taken. A row the line holds no spelling of stands out of the line, and a row whose reading the check
   refuses for its own spelling, a figure in it not said as written, is put into no line.
-- **A reading the review answered for a word nothing held is written in as a row,** for the spelling the word is
-  written with, so the same name is read the same way next time, by the conversion and with no model asked. What the
-  review mends for one line's context, a settled reading the line makes wrong, writes no row: it stands with that
-  line's record alone, where a row mended again and again shows itself and waits for its owner. A row is never keyed to
-  a word of one character, to an address, a path or code, or to an identifier, a commit hash or a digest.
-- **A row is the owner's to correct,** and a correction wins from then on: `scripts/voice-names.ts` lists the table,
-  `--set <spelling> <korean> <english>` writes a row, `--remove <spelling>` takes one off. A Korean reading carries
-  no roman letter and an English one no Hangul.
-- **A table first made is given the seed names** of `data/ko/voice-names.toml`; a table that stands is left as it is.
-  The names a deployment's own agents, units and owner go by are its own rows.
+- **A reading a caller sets for a word nothing held is a row,** for the spelling the word is written with, so the same
+  name is read the same way next time, by the conversion and with no model asked. What a caller writes for one line's
+  context alone is its own `spoken` and writes no row. A row is never keyed to a word of one character, to an address,
+  a path or code, or to an identifier, a commit hash or a digest.
+- **A row is the owner's and the caller's to set,** and a setting wins from then on: `scripts/voice-names.ts` lists
+  the table, `--set <spelling> <korean> <english>` writes a row, `--remove <spelling>` takes one off, and the engine's
+  routes and the hosted tool's `voice/reading_set` do the same (`docs/boundary-api.md`, 「The conversion and the name
+  table」). A Korean reading carries no roman letter and an English one no Hangul.
+- **A table is given the seed names** of `data/ko/voice-names.toml`, each once: the platform's own names among them,
+  `BMO` read as 비모 in Korean and Beemo in English and `ahas` as 하스, so the first conversion already says them as the
+  platform does. A seed a table was given and its owner changed is kept, one the owner took off does not return, and a
+  seed added later reaches a table that stands (`docs/store.md`, `voice_name_seeds`). The names a deployment's other
+  agents, units and owner go by are its own rows.
 
 ## How figures are said
 
 - **These rules say a word of figures whole, or not at all.** The mechanical conversion puts what they say into a
   line's words where they settle one reading (`「The mechanical conversion」`); a word they cannot say whole is left
-  for the review, and never half-said. The check holds a line's spoken words to these rules, so a word they settled
+  for the caller to read, and never half-said. The check holds a line's spoken words to these rules, so a word they settled
   that its spoken words do not say is refused (`docs/boundary-api.md`, 「The spoken words」). The rules are the
   reading table's, kept with it.
 - **The check reads the figures with the same words.** Every number of the written words is looked for in the
@@ -196,12 +199,12 @@ caller does with the sound is the caller's.
 - **An identifier that is no word is said by its first four characters alone** — a run of hexadecimal characters as
   long as an abbreviated commit hash and holding a figure, which names one commit or one digest. The four are said
   as one run, each by its letter name or its figure word, and the rest of the run is left out; the word beside it
-  that says what it is stays. In an English line an identifier is left for the review, as its figures are.
+  that says what it is stays. In an English line an identifier is left for the caller, as its figures are.
 - **Where several readings are right the rules say none of them.** A figure with nothing about it to decide its
   reading — one or two digits with no counter, no unit and no mark that gives one — may be a native count, an hour
   or a number read whole, and is left rather than guessed. A figure of three digits or more, or one a counter, a
   unit, a point, a colon, a slash, a tilde, a sign, a thousands comma or `#` decides, has one reading. A figure
-  written onto a name, or only spaces away from a run of roman letters, belongs to that name and is the review's.
+  written onto a name, or only spaces away from a run of roman letters, belongs to that name and is left for the caller.
 
 ## The mechanical conversion
 
@@ -209,11 +212,11 @@ caller does with the sound is the caller's.
   `voice_names`. It gives the converted line, every word it changed with the words it put in and the rule that said
   them, and every word it left with the reason it left it. Code does all of it; no model is asked, and nothing here
   speaks a line.
-- **It is the middle of the three stages a line goes through on its way to a voice:** the words as they were
-  written, this conversion, and a review of what the conversion could not say (`docs/boundary-api.md`, 「The spoken
-  words」). Every road a line is spoken on runs it before a word of the line reaches a model: a synthesis's and a
-  briefing's, each on the words it takes in, a line an earlier process left, on the words its row keeps, and a
-  caller's own `spoken`, which is held to the check against what the conversion made of its written words. The rows it
+- **It is the second of the stages a line goes through on its way to a voice:** the words as they were written, this
+  conversion, and the caller's own `spoken` where it writes one (`docs/boundary-api.md`, 「The spoken words」). Every
+  road a line is spoken on runs it: a synthesis's and a briefing's, each on the words it takes in, a line an earlier
+  process left, on the words its row keeps, and a caller's own `spoken`, which is held to the check against what the
+  conversion made of its written words. The rows it
   reads are the whole table, read once for the line, and what it gave stands with the row
   (`docs/store.md`, `voice_syntheses`).
 - **A row is put in only where it says a whole word.** A word is what stands of the line between two spaces, and every
@@ -233,7 +236,7 @@ caller does with the sound is the caller's.
   that is no word is said by its first four characters (`「How figures are said」`). What they do not settle they leave
   as written: a figure with nothing about it to decide its reading is one of several readings that are all right,
   and a figure written onto a name belongs to that name. In an English line the table's English readings are put in
-  and its figures are left for the review, which reads them in English.
+  and its figures are left for the caller to read in English.
 - **Where more than one reading is right, the word is left and none is guessed.** Two rows keyed to one spelling with
   different readings give more than one reading at that place, and the conversion takes neither: which is right is
   the line's to say, and a row is read the same way in every line.
@@ -244,12 +247,17 @@ caller does with the sound is the caller's.
   more than one reading is right; a row says only part of the word; or the word holds a mark nothing here says how to
   read, which is one of an address, a path, code or markup written with, one written between the parts of a word
   where a voice would pause, or the script's own mark of code, since code is said for what it names and never letter
-  by letter. The reason is what the review is asked about, so a word the code settled is never opened again.
-- **A line the conversion left nothing in needs no review at all:** where its words pass the check they are the
-  line's spoken words, no model is asked, and no slot of the pool is held for the line
-  (`docs/boundary-api.md`, 「How the engine derives the spoken words」). A line it changed nothing in and left nothing
-  in reaches its voice saying its written words as they stand. A line whose converted words do not pass the check, or
-  run past the length a line is spoken within, goes to the review as any other does.
+  by letter. The reason is what a caller reads a line's conversion by, so a word the code settled is never opened again.
+- **A line is spoken on the converted words** whatever the conversion left: where the caller wrote no `spoken`, no model
+  is asked and nothing is held for the line (`docs/boundary-api.md`, 「How the engine derives the spoken words」). A
+  line it changed nothing in and left nothing in reaches its voice saying its written words as they stand. What it left
+  stands in the line as written, and the caller that reads the conversion (`POST /spoken-conversions`, the hosted
+  tool's `voice/convert`) writes those words as the ear says them in `spoken` before it sends.
+- **A word of two or more capital roman letters the table holds no row for is said by the names of its letters** in a
+  Korean line, with a particle written directly after it fitted to the last letter's reading: `PR을` is said 피알을.
+  A row of the table wins over the rule, so `BMO` is 비모 and never the letters' names. A word with a small letter, a
+  figure or a mark inside it, or a mark between the letters and a particle, is no such abbreviation and is left as
+  written. The change is told by its own rule, `letters`.
 
 ## The voices
 

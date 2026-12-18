@@ -33,8 +33,9 @@ One row per voice.
 
 ### `voice_names`
 
-One row per spelling whose reading is settled: the agreed readings a line's spoken words are derived with, and
-the readings the model chose for spellings no row held (`docs/voice-plan.md`, 「How names are said」).
+One row per spelling whose reading is settled: the agreed readings the mechanical conversion makes a line's spoken
+words with (`docs/voice-plan.md`, 「How names are said」). Its owner and its callers write it, through
+`PUT /voice-names/{written}` and `scripts/voice-names.ts`.
 
 | Column | What it holds |
 |---|---|
@@ -43,7 +44,20 @@ the readings the model chose for spellings no row held (`docs/voice-plan.md`, �
 | `en` | what an English line says in its place, empty to leave it as written |
 | `set_at` | when the row was last written |
 
-A table first made is given the seed names of `data/ko/voice-names.toml`; a table that stands is left as it is.
+### `voice_name_seeds`
+
+One row per seed spelling of `data/ko/voice-names.toml` the table was once given: `written`, the key, and `seeded_at`,
+when. A seed with a row here is never given again, so a row its owner took off the table stays off, and a seed added to
+the data file reaches a table that stands.
+
+| Column | What it holds |
+|---|---|
+| `written` | the seed's spelling, matched whatever its case, the key |
+| `seeded_at` | when the seed was given to the table, in epoch seconds |
+
+The table is given its seeds as the service starts: each seed with no row here is written to `voice_names` once, where
+`voice_names` holds no row of that spelling, and recorded here. The seeds a table was given before this table stood are
+recorded from it when the migration runs.
 
 ### `voice_nodes`
 
@@ -89,29 +103,26 @@ One row per text handed to the engine.
 | `id` | the synthesis's id, the key |
 | `voice_name` | the voice it is spoken in |
 | `text` | the written words |
-| `spoken` | the words the voice says, given by the caller or derived; null until they stand |
+| `spoken` | the words the voice says, given by the caller or converted; null until they stand |
 | `language` | the language the line is said in, `ko` or `en`; null on a row taken in before lines named one, which is said in its voice's |
 | `emotion` | the emotion it was asked for; null where none was |
 | `key` | the caller's key for the line (`docs/boundary-api.md`, 「Syntheses」); null where none was given. No two rows that have not failed hold one key |
-| `asked_by` | who the caller said asks the line (`docs/boundary-api.md`, 「Conventions」), kept as given and handed on as its derivation slot's asker; null where none was named |
+| `asked_by` | who the caller said asks the line (`docs/boundary-api.md`, 「Conventions」), kept as given; null where none was named |
 | `state` | `waiting`, `speaking`, `done`, `failed` or `stopped` |
 | `failure` | why a `failed` row ended, an English sentence naming the node, the stage and the clock where one of them ended it, or `its reason was not kept` where the engine never held one; null on every other |
 | `converted` | the line the mechanical conversion gave back; null until it ran |
 | `changed` | the conversion's list of what it changed, each as the word the line wrote, the word put in and the rule that said them, as JSON; null until it ran, empty where it changed nothing |
 | `left_words` | the conversion's list of what it left, each as the word whole and the reason it was left, as JSON; null until it ran, empty where it left nothing |
-| `corrected` | what the review answered in place of a word the line stood on, each as the word as the converted line held it and the word it answered for it, as JSON; null where no review was asked, empty where one was asked and mended nothing |
-| `found` | what the check refused in words a stage wrote, the English sentence naming the word it failed on and what that word holds, kept from the last answer it refused; null where spoken words came to stand |
-| `spoken_from` | where the spoken words came from: `code` where the conversion's own words were spoken, `review` where a model mended them, `caller` where the caller wrote them; null until they stand |
+| `corrected` | what a review answered in place of a word the line stood on, kept on rows made before the review was retired; no line writes it now |
+| `found` | what the check found in the conversion's own words, the English sentence naming the word it failed on and what that word holds, the line spoken all the same; null where it found nothing |
+| `spoken_from` | where the spoken words came from: `code` where the conversion's own words were spoken, `caller` where the caller wrote them; null until they stand, and on rows made before the review was retired that a model mended |
 | `duration_ms` | the sound's length once it is done; null before |
 | `created_at` | when it was taken in, in epoch milliseconds |
 
 - **The row keeps what each stage of a line gave,** so a word the room heard said wrongly is traced to the stage
   that said it. `text` is the script the words were given as; `converted`, `changed` and `left_words` are what the
-  conversion made of it and what it could not say; `corrected` is what the review answered for a word of the converted
-  line, one naming a word `changed` holds being the review reading a settled word otherwise for that line alone, which
-  writes no row of `voice_names`; `found` is what the check refused on the way; and `spoken_from` names the stage the
-  words came from. The conversion's part is kept as the line is taken in, and the rest as its words come to stand, or
-  as the line ends without any. Every one of them is the engine's own record: none is answered to a caller, and the
+  conversion made of it and what it could not say; `found` is what the check found in the converted words; and
+  `spoken_from` names the stage the words came from. The conversion's part is kept as the line is taken in. Every one of them is the engine's own record: none is answered to a caller, and the
   member a synthesis answers with and the event that ends it hold none of them (`docs/boundary-api.md`,
   「The spoken words」).
 - **The words the conversion left stand in `left_words`,** since `left` alone is a word the database reserves.

@@ -1,12 +1,12 @@
 //! The tool's manifest and input schemas held to the executable (bmo-pocket's `docs/api.md`, 「The manifest」;
 //! docs/boundary-api.md, 「The hosted tool」): the tool named for its folder, its executable the crate's own
-//! binary, its three entries the ones the executable answers, each entry's schema, and the deployment placing what
+//! binary, its five entries the ones the executable answers, each entry's schema, and the deployment placing what
 //! the manifest names.
 
 use std::path::{Path, PathBuf};
 
 use serde_json::Value;
-use voice_servers_tool::{ENTRY, GENERATE_ENTRY, PROTOCOL, SOUND_ENTRY};
+use voice_servers_tool::{CONVERT_ENTRY, ENTRY, GENERATE_ENTRY, PROTOCOL, READING_ENTRY, SOUND_ENTRY};
 
 fn folder() -> PathBuf {
   Path::new(env!("CARGO_MANIFEST_DIR")).to_path_buf()
@@ -51,14 +51,14 @@ fn the_manifest_names_the_tool_for_its_folder_and_runs_the_crates_binary() {
   assert!(manifest["tool"].get("timeout").is_none());
 }
 
-// "its three entries are the ones the executable answers: the servers read-only under room.tools, the generate
-// entry under room.tools, and the sound a worker reaches under room.send"
+// "its five entries are the ones the executable answers: the servers and the conversion read-only under room.tools,
+// the generate and the reading entries under room.tools, and the sound a worker reaches under room.send"
 #[test]
 fn its_entries_are_the_ones_the_executable_answers() {
   let manifest = toml_of(&folder().join("tool.toml"));
   let entries = manifest["entry"].as_array().unwrap();
 
-  assert_eq!(entries.len(), 3, "{entries:?}");
+  assert_eq!(entries.len(), 5, "{entries:?}");
 
   let servers = entry(&manifest, ENTRY);
   assert_eq!(words(&servers["capabilities"]), ["room.tools"]);
@@ -78,6 +78,21 @@ fn its_entries_are_the_ones_the_executable_answers() {
   assert!(generate.get("hints").is_none());
   assert!(!text(generate, &["description"]).is_empty());
 
+  let convert = entry(&manifest, CONVERT_ENTRY);
+  assert_eq!(words(&convert["capabilities"]), ["room.tools"]);
+  assert!(convert.get("grant").is_none());
+  assert!(convert.get("system").is_none());
+  assert_eq!(convert["hints"]["read_only"].as_bool(), Some(true));
+  assert!(!text(convert, &["description"]).is_empty());
+
+  let reading = entry(&manifest, READING_ENTRY);
+  assert_eq!(words(&reading["capabilities"]), ["room.tools"]);
+  assert!(reading.get("grant").is_none());
+  assert!(reading.get("system").is_none());
+  assert!(reading["hints"].get("read_only").is_none());
+  assert_eq!(reading["hints"]["idempotent"].as_bool(), Some(true));
+  assert!(!text(reading, &["description"]).is_empty());
+
   let sound = entry(&manifest, SOUND_ENTRY);
   assert_eq!(text(sound, &["namespace"]), "worker");
   assert_eq!(words(&sound["capabilities"]), ["room.send"]);
@@ -92,7 +107,8 @@ fn its_entries_are_the_ones_the_executable_answers() {
 }
 
 // "the servers schema is an empty object, the generate schema takes the voice and the words with the emotion, the
-// language and the path beside them, and the sound schema takes the id, the key and the absolute path"
+// language and the path beside them, the conversion schema takes the words, and the reading schema a spelling with
+// its two readings, and the sound schema takes the id, the key and the absolute path"
 #[test]
 fn each_entrys_schema_is_the_one_it_takes() {
   let manifest = toml_of(&folder().join("tool.toml"));
@@ -117,6 +133,22 @@ fn each_entrys_schema_is_the_one_it_takes() {
   assert_eq!(generate["required"], serde_json::json!(["voiceName", "text"]));
   for property in ["voiceName", "text", "emotion", "language", "path"] {
     assert_eq!(generate["properties"][property]["type"], "string", "{property}");
+  }
+
+  let (convert_input, convert) = schema_of(CONVERT_ENTRY);
+  assert_eq!(convert_input, "convert.json");
+  assert_eq!(convert["additionalProperties"], false);
+  assert_eq!(convert["required"], serde_json::json!(["text"]));
+  for property in ["text", "spoken", "language"] {
+    assert_eq!(convert["properties"][property]["type"], "string", "{property}");
+  }
+
+  let (reading_input, reading) = schema_of(READING_ENTRY);
+  assert_eq!(reading_input, "reading_set.json");
+  assert_eq!(reading["additionalProperties"], false);
+  assert_eq!(reading["required"], serde_json::json!(["written"]));
+  for property in ["written", "ko", "en"] {
+    assert_eq!(reading["properties"][property]["type"], "string", "{property}");
   }
 
   let (sound_input, sound) = schema_of(SOUND_ENTRY);

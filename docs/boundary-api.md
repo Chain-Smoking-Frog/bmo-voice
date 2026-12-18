@@ -206,16 +206,18 @@ it, and each command on the node's shell (「The speech API」, 「Voice servers
   answered 422 `unconverted-run` (「The spoken words」). A voice no list holds is answered 404 `not-found`; a voice
   that is not served is answered 422 `retired-voice`; an `emotion` outside the voice's is answered 422
   `unknown-emotion`. `style` and `seed` are taken and not used: a speech API takes neither.
-- **A line the conversion settles is spoken from the moment it is taken in.** Where the caller gave no `spoken`, the
-  mechanical conversion left no word, and the converted words pass the check, those words are the line's `spoken` in
-  the answer, the line is asked of its speech API at once, and no model is ever asked about it (「The spoken words」).
+- **A line is spoken on its converted words from the moment it is taken in.** Where the caller gave no `spoken`, the
+  converted words, white space around them trimmed, are the line's `spoken` in the answer, whatever the conversion left
+  in the letters it was written in and whatever the check finds in them, and the line is asked of its speech API at
+  once; no model is ever asked (「The spoken words」). Converted words past 30,000 characters are answered 422
+  `spoken-too-long`.
 - **A line taken in is handed to its speech API whole,** and no line within the bounds above is refused for its
   length; the speech answer's clock bounds the call (「The clocks」).
 - **The sound** is answered only once the state is `done`; before that, and where a failed synthesis left
   none, 404 `not-found`. A sound is kept under the data root, never in the database.
 - **A line a stopped process left is taken up by the next.** As the service starts, every synthesis still
   `waiting` or `speaking` is spoken again from its words, in the language it was taken in with, its spoken
-  words derived where none stand, and a briefing spoken by it is ended and told as its synthesis ends. One whose
+  words converted where none stand, and a briefing spoken by it is ended and told as its synthesis ends. One whose
   voice no list holds any more, whose voice is not served, or that recorded no language it was taken in with, fails. Nothing a caller took in is left `waiting`
   with no process to speak it.
 - **A key makes a line once.** `key` is the caller's own name for a line, of at most 200 characters and not blank,
@@ -254,22 +256,21 @@ any other way.
   hundreds, with its counter written onto the last. An
   identifier that is no word, a commit hash among them, is said by its first four characters alone. A time zone's
   abbreviation is said as the place it names, before its time. Nothing else differs from the written words.
-- **Three stages make them: the script, the mechanical conversion, and the review.** The written words are the script
-  the line's own reading rules made of what its caller sent (「Script readings」, `docs/voice-plan.md`,
-  「A line is spoken as a script」). The mechanical conversion (`docs/voice-plan.md`, 「The mechanical conversion」)
-  then puts in every reading the voice name table agrees for the line's words and says every figure its own rules
-  settle, by code, with no model asked and nothing handed over. The review mends the words the conversion could not
-  say, with judgement, and answers only the words it reads otherwise (「How the engine derives the spoken words」). Code
-  puts each of those in place of the word it names and holds the line it gives to the check. Every road a line is
-  spoken on runs the three in this order: a synthesis's, on the words it takes in, a briefing's, on the script its
-  reading rules made of them, and a line an earlier process left, on the words its row keeps. Where a caller writes
-  `spoken` itself there is no review, but its words stand to the check against what the conversion made.
-- **What code settles, code settles, and no model is asked for it.** A line whose conversion left nothing and whose
-  converted words pass the check is spoken as they stand: they are its `spoken` the moment it is taken in, no slot of
-  the pool is asked and no model sees the line. Any other line goes to a model on its converted line, and the table is
-  never handed to it. Context still decides what only context decides: how a name no row holds is read, and what a
-  web address, a path or a piece of code is said for. The engine's reading rules (「Script readings」) unfold markup
-  into the written words and never read them.
+- **The engine makes them in two stages, and the caller may write the third: the script, the mechanical conversion,
+  and the caller's own `spoken`.** The written words are the script the line's own reading rules made of what its
+  caller sent (「Script readings」, `docs/voice-plan.md`, 「A line is spoken as a script」). The mechanical conversion
+  (`docs/voice-plan.md`, 「The mechanical conversion」) then puts in every reading the voice name table agrees for the
+  line's words and says every figure and capital-letter abbreviation its own rules settle, by code, with no model asked.
+  Its words are the line's spoken words as they stand. Every road a line is spoken on runs the two in this order: a
+  synthesis's, on the words it takes in, a briefing's, on the script its reading rules made of them, and a line an
+  earlier process left, on the words its row keeps. Where a caller writes `spoken` itself, its words stand to the
+  check against what the conversion made.
+- **The caller finishes the reading.** A caller that sends words for a voice to say reads what the conversion made and
+  left before it sends (`POST /spoken-conversions`, the hosted tool's `voice/convert`), writes what the conversion
+  left as the ear says it, and sends that as `spoken`; a reading worth keeping is set in the name table
+  (`PUT /voice-names/{written}`, `voice/reading_set`, 「The conversion and the name table」). Context still decides what
+  only context decides: how a name no row holds is read, and what a web address, a path or a piece of code is said
+  for. The engine's reading rules (「Script readings」) unfold markup into the written words and never read them.
 - **The check:** before a line is spoken its spoken words are checked for what was left unconverted or misread.
   It finds, and the engine never mends:
   - a letter of another script than the line's language writes: a Latin letter in a Korean line, a Hangul letter
@@ -296,153 +297,49 @@ any other way.
     slash, a mark of code or a call's empty parentheses, and a span the script marks as code are said for what they
     are or left out, and are not looked for. An English line's words are not looked for. The check names the written
     word it did not find.
-- **The check is held against the line as the mechanical conversion gave it,** whatever wrote the spoken words: the
-  review's answer, a caller's `spoken`, and the conversion's own words alike. A word the table or the figure rules
-  settled is therefore looked for as the code wrote it, and an answer that says it otherwise does not stand. Nothing
-  the check refuses is mended by the engine.
-- **A `spoken` a caller passed stands to the same check as the review's answer does,** so no caller speaks a line over
-  the owner's row or leaves a figure unsaid. One that fails is refused 422 `unconverted-run`, the sentence naming the
-  first word that failed and what it holds, so a caller that claims to have converted a line and did not is caught; it
-  corrects that word and asks again. Where the caller's own written words are what failed, the sentence names its word
-  rather than the reading the engine's conversion put in its place. An answer of the review's that fails is asked
-  again, naming the word it failed on.
+- **The check is held against the line as the mechanical conversion gave it,** whatever wrote the spoken words: a
+  caller's `spoken` and the conversion's own words alike. A word the table or the figure rules settled is therefore
+  looked for as the code wrote it, and a `spoken` that says it otherwise does not stand. Nothing the check refuses is
+  mended by the engine.
+- **A `spoken` a caller passed is refused where it fails the check,** so no caller speaks a line over the owner's row
+  or leaves a figure unsaid: 422 `unconverted-run`, the sentence naming the first word that failed and what it holds,
+  so a caller that claims to have converted a line and did not is caught; it corrects that word and asks again. Where
+  the caller's own written words are what failed, the sentence names its word rather than the reading the engine's
+  conversion put in its place. The conversion's own words are the one line the check refuses nothing in: what it finds
+  there is kept with the line's record and the line is spoken as it stands.
 
 ## How the engine derives the spoken words
 
-- **Only what the mechanical conversion cannot say reaches a model.** Every line taken in without `spoken` is
-  converted by code first (`docs/voice-plan.md`, 「The mechanical conversion」), and where it left no word and the
-  converted words pass the check, those words are the line's spoken words themselves: no slot is asked, no session is
-  started and nothing of agency is held for the line. Every other line goes to a model on its converted line, and the
-  voice name table is never handed to it: the readings the table agrees and the figures the rules settle already stand
-  in the words it is given, and its answer is held to the check against them.
-- **On a slot of agency's co-worker pool,** asked for the role `[spoken]` names in the settings,
-  `transliterator` where they name none, on the road its role's order picks, or on the provider and model they
-  name where they name the two together. The role is a registration of agency's (its `docs/agent-roles.md`) and
-  must stand there; the engine creates none.
-- **For the line's asker,** the slot naming as its `askedBy` the `askedBy` the line was taken in with, and none
-  where it named none, a line an earlier process left taken up with the asker it was taken in with. A role whose
-  agents follow their asker, the transliterator as agency seeds it, so goes out on the road of the supervisor
-  that asked the line, and on its agents' own where that road cannot answer or no asker is named (agency's
-  `docs/role-agents.md`, 「An agent that follows its asker」); a road the settings name stands over the asker's.
-- **In one role's session for the whole derivation,** started on the slot once it is let in, so the session
-  runs as the slot's role on the provider, model and effort the slot was let in on; on the runner line
-  `[spoken]` names, `search` where it names none, its instructions the engine's own (`prompts/spoken-words.md`)
-  and no tool allowed. Each try is one send in it, handing the model the line's language, the script as its written
-  words stand, the line as the conversion gave it, the list of what the conversion changed with the word it put in
-  each, the list of what it left with the reason each was left, in a Korean line the language's examples of runs
-  written as they sound (`data/ko/voice-script.yaml`), and, where the answer before failed the check, the word it
-  failed on; the name table is never handed over, and a send names no road of its own. Each send goes out under a
-  run name no other try carries,
-  `voice-synthesis-<synthesisId>-spoken-<drawn>-<try>`, its middle a number drawn for the derivation and its end the
-  try's count, so a stop agency puts to one send refuses no other. The session is ended and the slot given back once the spoken words stand; a slot or a
-  session agency no longer holds is given up and a new one asked, and no try leaves a session of its own
-  standing.
-- **What the engine writes into that request is English,** whatever the line's language: its instructions, its
-  headings, the names of the fields the answer is asked to hold and the sentence asking for it. Only what the line
-  itself carries stands in its own language, and it is handed as material and never as an instruction: the written
-  words, the converted words, what the conversion changed and what it left, the examples of runs written as they
-  sound, and the word a last answer failed on.
-- **A send that ended with no answer is no answer to read.** Agency answers a send's end with its `outcome`
-  and, where it has one, its `reason`; a send that wrote nothing and whose outcome is not `answered` — one
-  that failed, or was stopped — is a try that did not answer, said with that outcome and reason, and its
-  session and slot are given up, so the next try stands on a new session.
-- **Agency binds the slot to the session** as it starts it, so the slot stands for as long as the session does
-  and is given back with its end (agency's `docs/role-slots.md`, 「The line」); the engine binds nothing itself,
-  and its own give-back after the session's end finishes a slot agency may already have given back.
-- **Every reading the table agrees is in the words before the model is asked.** The conversion puts a row in where it
-  says a whole word, matched as the table keys it: a spelling is held where nothing that is a letter or a figure stands
-  before it and no roman letter or figure follows it, so a Korean particle may be written onto one and a spelling
-  holding a hyphen, a dot, a space or a number is matched as the table keys it; matches are made without regard to
-  case, and where two spellings stand at one place the longer is taken, so a name that holds a shorter one inside it is
-  matched whole. A row whose reading the check refuses for its own spelling goes into no line, and where more than one
-  reading is right for a word none goes in. What the conversion leaves stands in the line as it was written, and that
-  is what the model reads with its own judgement: a name no row holds, an address, a path or code, a figure the rules
-  do not settle, and a figure of an English line. The owner's row is the first word: the review may read a settled
-  word otherwise where the line's context asks it, and nothing it answers then writes into the row.
-- **The review answers only its corrections,** each as `written`, one word of the converted line exactly as that line
-  holds it, and `said`, the whole word to say in its place, its particle written onto it included. An empty `said`
-  leaves the word out. It names nothing else, and every word it does not name is spoken as the conversion wrote it.
-  Code puts each correction in place of every word of the line that stands as the word it names, and an answer whose
-  correction names no such word, or names one the conversion neither left nor wrote, does not stand.
-- **The line the answer gives is the line that is spoken, and stands to the check.** Each correction is held first to
-  the rule a reading stands to: what it answers must say the figures of the word it replaces as those figures are
-  read, and hold nothing a voice cannot say (`docs/voice-plan.md`, 「How names are said」). The line they give is then
-  held to the bound every line's spoken words are held to and to the check's letters and marks, so a left word the
-  review passed over, an address still written with its slashes, or a figure still standing as a digit fails the line.
-  A correction that says a settled reading otherwise says it for that line alone.
-- **What fails is asked again in the same session, and no oftener.** A correction that names nothing of the line, one
-  the reading rule refuses, and a line the check still finds unsayable are each an answer that failed: the next try
-  names the word and asks again in the session that stands, on the tries and the waits every other failure is asked on
-  (「The clocks」). A review that mends nothing answers an empty list, and the converted line is then spoken as it
-  stands, where it stands speakable at all.
-- **The conversion is run once for the line,** before its first try, and every try of that line hands the model and
-  holds its answer to that one converted line, so a retry asks the same words again whatever the answer that failed
-  said. A name table that will not answer is a try that failed and is asked again, as every other wait is. Where a line
-  stands with no conversion kept, one an earlier process left among them, its speaking runs the conversion then, and
-  what it gave is kept as the line's record and handed on as the words the next stage works on.
+- **Only code makes the words the engine derives.** Every line taken in without `spoken` is converted by code
+  (`docs/voice-plan.md`, 「The mechanical conversion」), and the converted words are the line's spoken words
+  themselves: no model is asked, no session is started and nothing of another unit is held for the line. A word the
+  conversion left stands in the line as it was written, and the first thing the check finds in the converted words is
+  kept with the line's record while the line is spoken all the same.
+- **Every reading the table agrees is in the words.** The conversion puts a row in where it says a whole word, matched
+  as the table keys it: a spelling is held where nothing that is a letter or a figure stands before it and no roman
+  letter or figure follows it, so a Korean particle may be written onto one and a spelling holding a hyphen, a dot, a
+  space or a number is matched as the table keys it; matches are made without regard to case, and where two spellings
+  stand at one place the longer is taken, so a name that holds a shorter one inside it is matched whole. A row whose
+  reading the check refuses for its own spelling goes into no line, and where more than one reading is right for a
+  word none goes in. What the conversion leaves stands in the line as it was written: a name no row holds, an
+  address, a path or code, a figure the rules do not settle, and a figure of an English line.
+- **The conversion is run once for the line,** where it is taken in. A name table that will not answer leaves the line
+  `waiting` on its words and is asked again after the name table's clock's wait (「The clocks」). Where a line stands
+  with no conversion kept, one an earlier process left among them, its speaking runs the conversion then, and what it
+  gave is kept as the line's record.
 - **A template of `data/<language>/voice-script.yaml` that does not fill fails the line, naming the template and the
-  file,** where the line is taken in (answered 500 `failed`) and where its derivation runs (the synthesis fails at
+  file,** where the line is taken in (answered 500 `failed`) and where its speaking runs (the synthesis fails at
   once, with no try asked again); it is never read as a word that is no figure.
 - **What each stage gave is kept with the synthesis's row** (`docs/store.md`, `voice_syntheses`): the converted line,
-  what the conversion changed and what it left, what the review answered for a left word, what the check last refused,
-  and which stage's words the voice says. It is the engine's own record and none of it is answered to a caller.
-- **A word the review reads becomes the table's reading of it,** so the next line says it by the conversion with no
-  model asked. A correction writes a row where, and only where, the conversion left its word because no row and no
-  rule of the engine's said how it is read, and the word is a name. A figure the rules left unread is read for this
-  line alone, since more than one reading of a number may be right and the line says which. The row is keyed to the
-  word's spelling, which is the word with the Korean and the sentence's own ending taken off its end, and is read with
-  the same ending taken off what the review answered. Nothing is written for a word left as an address, a path or code,
-  for one whose row says nothing in the line's language on the owner's word, or for an identifier, a run of seven or
-  more hexadecimal characters holding a figure that names one commit or one digest and is never read again. A correction of a word the conversion
-  wrote is the line's own reading: it overwrites no row, and stands in the synthesis's record, where a row corrected
-  again and again is to be seen and mended by its owner (`scripts/voice-names.ts --set`).
-- **A spelling the table holds is never written over** by what a review answers: the owner's correction of a row wins
-  from then on. The one row a review does write over is one whose own reading the check refuses, and only while the row
-  still holds that refused reading; the review's reading then takes it, as it takes the word of a line left unread
-  because of it.
-- **A slot waits in its role's line while the engine asks for its admission,** again every two seconds: the line
-  lets in only a request whose owner is asking now. Each admission
-  answers the request's `state`: `waiting` or `reserved` is asked again, `active` is let in, and `released` or
-  `cancelled` is a request given back, whose
-  `endedBy` and `outcome` say who gave it back and why, and which is never asked about again. While it stands
-  there the engine reads the request by its token, and the `heldFor` it answers — that nothing can carry the work
-  on the road it was asked on, and when that road reopens — is told as the synthesis's `waitingOn` as it stands,
-  so a line the pool cannot place names its own blockage rather than saying nothing. A slot not let in within the
-  span its own try is waited for (「The clocks」) is given back, and its try has failed naming what held it; the
-  next try asks a new slot under a key of its own.
-- **A slot's owner is its synthesis,** `voice:synthesis:<synthesisId>`, and its request key that owner and a
-  number drawn at random for the ask, so no key a given-back request spent is asked again, by this process or
-  the next. A slot waiting while agency is not reached is asked about again while its try still stands, and is left
-  for a new one only once that try is spent; one agency no longer holds, or given back before it was let in, is
-  dropped and a new one asked under a key of its own.
-- **Agency is the truth at start.** Before the lines an earlier process left unspoken are taken up, everything
-  the owner of each such synthesis holds is given back (`DELETE /slot-requests?owner=`): every slot it asked,
-  waiting or let in, and every session agency bound one of them to. A slot a process that is gone left holds
-  no place of the role's cap, and the engine keeps no list of the slots it holds.
-- **Derived spoken words hold at most 30,000 characters,** the bound a caller's `spoken` is held to; a longer
-  answer does not stand and is asked again, as one that fails the check is.
-- **A try that fails is asked again, each wait longer, and the tries are counted.** An answer that fails the check,
-  one that does not read, a send that ended with no answer, a slot or a session agency refuses, a slot not let in
-  within the span its try stands for, agency not reached and no agency named are each a try that failed, asked again
-  after the spoken words' clock's wait (「The clocks」): five seconds for the first try and the wait after it, twice
-  as long for each one after, and never longer than five minutes. The same span serves both, so the tries bound a
-  road that cannot carry the work as surely as they bound an answer that will not stand. While it waits, `waitingOn`
-  says which it was, why, which try of how many it was and how long the next is waited for. Spoken words that stand
-  are kept as the synthesis's `spoken`, and its speech API is asked.
-- **A cause the road has already refused is asked three times over, no further.** A try that failed because the road
-  would not carry it — its send ended with no answer, a slot or a session agency refused, or no agency is named —
-  whose own sentence comes back unchanged for `spoken_same_cause_tries` tries running ends the line there, its
-  `failure` naming that cause and saying the rest of its tries were not asked, and what the try holds of agency
-  given back. It is not a wait: the road answered, and answered the same way. What is a wait is asked again to the
-  full count of tries, however often its words repeat — agency answering nothing at all, including a gateway that
-  could not carry the call, a slot the pool's line has not let in, and an answer of the model's that did not stand,
-  whose next ask names the word it failed on.
-- **A line whose tries are spent fails.** Once the tenth try has failed, its session is ended, its slot given back,
-  and the synthesis fails as a clock ends one, its `failure` saying that its spoken words did not stand after so many
+  what the conversion changed and what it left, what the check found in the converted words, and which stage's words
+  the voice says, `code` or `caller`. It is the engine's own record and none of it is answered to a caller.
+- **The engine writes no row of the name table from a line.** A row is its owner's and its callers': a reading set
+  with `PUT /voice-names/{written}` wins from then on (「The conversion and the name table」).
+- **Spoken words hold at most 30,000 characters,** the bound a caller's `spoken` is held to; a line whose converted
+  words run longer is refused where it is taken in, and a caller's longer `spoken` is answered 400 `bad-request`.
+- **A line whose name table never answers fails.** The name table's tries are paced as the clock says (「The clocks」);
+  once the last has failed, the synthesis fails, its `failure` saying that its words were not converted after so many
   tries and why the last one failed.
-- **A derivation ended from outside gives back what it holds.** A synthesis stopped, or ended by its caller's clock,
-  while its spoken words are derived has everything its owner holds of agency given back
-  (`DELETE /slot-requests?owner=`), the slot and the session of the try it was ended under among them.
 
 ## Briefings
 
@@ -471,7 +368,7 @@ any other way.
   event, so a listener that follows a speaker as it speaks hears the briefings alone.
 - **It is spoken as a synthesis is.** `POST /briefings` answers at once, state `waiting`; the engine reads the
   words into a script by its own reading rules (「Script readings」), and the script is the written words of a
-  synthesis in the named voice, `spoken` its spoken words where the caller gave them and derived where it did
+  synthesis in the named voice, `spoken` its spoken words where the caller gave them and converted where it did
   not (「The spoken words」), spoken on its voice's road as any synthesis is (「Syntheses」). `text` is the script, and the
   `askedBy` the caller names is its synthesis's (「Conventions」). Its `state`,
   `durationMs` and `failure` are its synthesis's, and `synthesisId` names it, whose `wait` and `waitingOn` say what
@@ -493,8 +390,7 @@ any other way.
   every room where the body names none, of the kind `kind` names, or of every kind where it names none, that has
   not ended: one `waiting` and one `speaking` alike, and one whose synthesis is done but whose end is not yet told.
   A `kind` other than `summary`, `full` and `speech` is answered 400 `bad-request`. Each is `stopped` from that moment, its `finishedAt` the
-  moment it was stopped; its speaking is ended where it runs, what a derivation of its spoken
-  words holds of agency given back (「How the engine derives the spoken words」), and no sound of it is served. Each is told as `briefing.ended`, its synthesis as `synthesis.ended`, and then one `briefings.stopped`
+  moment it was stopped; its speaking is ended where it runs, and no sound of it is served. Each is told as `briefing.ended`, its synthesis as `synthesis.ended`, and then one `briefings.stopped`
   names the room, the kind and the briefings it stopped, told even where it stopped none. A stopped briefing never plays and
   is never spoken again, whatever its caller does next: its key stays held, so a `POST` naming the key answers it,
   `stopped`, and a restart takes up no stopped line. A briefing that ended before the stop keeps its end.
@@ -572,6 +468,32 @@ engine's own reading rules, and `sentences`, the script cut after each of its en
 It asks no model, takes no card turn and keeps nothing. A language other than `ko` or `en` is answered 400
 `bad-request`.
 
+## The conversion and the name table
+
+| Route | Body or query | Answer |
+|---|---|---|
+| `POST /spoken-conversions` | `text`, `spoken?`, `language?` | 200, the conversion |
+| `GET /voice-names` | `after`, `limit` | a page of rows, in the order of their `written` |
+| `PUT /voice-names/{written}` | `ko`, `en` | 200, the row |
+| `DELETE /voice-names/{written}` | | 204 |
+
+- **A conversion** is what a line is made into before it is spoken, as a briefing's script is made: `language`, the
+  line's `converted` words, `changed` (each `written`, `said` and the `rule` that said it: `name`, `particle`,
+  `figure` or `letters`), `left` (each `written` and the `reason` it was left: `no_rule`, `partial`, `no_reading`,
+  `refused`, `several` or `mark`), `found` (the first thing the check finds in the converted words, null where it finds
+  nothing) and `spoken`, the words the voice would be handed: the caller's own `spoken` held to the check as a
+  synthesis's is, else the converted words. It speaks nothing, takes no card and keeps nothing. A language other than
+  `ko` or `en` is answered 400 `bad-request`; a `spoken` that fails the check, 422 `unconverted-run`.
+- **A row of the name table** is `written`, a spelling, and `ko` and `en`, what a Korean and an English line say in its
+  place, an empty one leaving the spelling as written in that language. The table is read as the conversion reads it
+  (`docs/voice-plan.md`, 「How names are said」).
+- **`PUT` writes the row of a spelling,** made where it has none and replaced where it has, the spelling matched
+  whatever its case. A Korean reading holding a roman letter, an English one holding Hangul, and a row with neither
+  reading are answered 422 `refused-reading`, the sentence saying which; a spelling holding nothing, 400 `bad-request`.
+  The row applies from the next line on.
+- **`DELETE` takes the row off,** 404 `not-found` where none stands. A seed taken off is not given again
+  (`docs/store.md`, `voice_name_seeds`).
+
 ## Voice servers
 
 `GET /voice-servers` answers a page of the speech servers on the voice nodes, in the node list's order, each asked
@@ -599,6 +521,8 @@ its `GET /v1/voices` through its node's shell with no card.
 | `retired-voice` | 422 | the voice belongs to an engine the voice no longer speaks; it is kept and never spoken |
 | `unreadable-source` | 422 | an encoding's wav is not a file the engine can read |
 | `unconverted-run` | 422 | the spoken words given hold nothing, or hold what the check finds; the sentence names the first word that failed |
+| `refused-reading` | 422 | a reading set for a name holds a letter or a script its language does not, or none at all |
+| `spoken-too-long` | 422 | the converted words run past 30,000 characters |
 | `unknown-model` | 400 | the speech API was asked for a model and no speech server is named to speak it |
 | `unsupported-format` | 400 | the speech API was asked for a `response_format` other than `opus` |
 | `failed` | 500 | the engine failed; the sentence is the failure |
@@ -680,21 +604,6 @@ The arbiter's master (its `docs/api.md`, 「Demands」).
 - **The master not reached,** an answer of 502 or 503 and an answer that does not arrive are all asked again a
   second later, however often.
 
-### bmo-agency
-
-The co-worker pool and its role's sessions (its `docs/api.md`, 「slots, reservations and places」 and
-「sessions」), for the spoken words a synthesis is derived (「How the engine derives the spoken words」).
-
-| Call | Route | Used for |
-|---|---|---|
-| a slot | `POST /slot-requests` with `owner` `voice:synthesis:<synthesisId>`, `requestKey` `voice:synthesis:<synthesisId>:<drawn>`, a number drawn at random for the ask, `role`, `source` `voice`, `askedBy` where the line names one, and `provider` and `model` where the settings name them | the slot the derivation runs on, with its token, its state and the provider, model and effort it is let in on |
-| its admission and its end | `PATCH /slot-requests/{token}` | asked with no state, again and again while its `state` is `waiting` or `reserved`, until it is `active` or its try's span is spent; `released` or `cancelled`, with `endedBy` and `outcome`, ends the asking and a new slot is asked; given back with `finished` and its outcome, `cancel` where no send ran |
-| why it is held | `GET /slot-requests/{token}` | read each time its admission is asked while it waits: its `heldFor`, what cannot carry the work on the road it was asked on and when that road reopens, told as the synthesis's `waitingOn` |
-| everything a synthesis holds | `DELETE /slot-requests?owner=voice:synthesis:<synthesisId>` | asked as the service starts, for each synthesis an earlier process left unspoken, before it is taken up: its slots given back and the sessions bound to them ended |
-| a session | `POST /sessions` with `scope` `role`, `slot` the slot's token, `line`, `systemPrompt`, `labels` naming the synthesis and `toolsAllowed` empty | the derivation's role's session, on the slot's role, provider, model and effort, agency binding the slot to it; `422` `slot-not-active` or `contradicts-slot` and `503` `line-not-carried` give the slot back and a new one is asked |
-| its sends | `POST /sessions/{sessionId}/messages` with `prompt`, `resume` `fresh`, `name`, `title`, `chat` 0 (the derivation stands under no room), `hearsWords` false and `variables` empty | one try on the session's road, answered once it ends; its `answer` is the model's, and where it wrote nothing its `outcome` and `reason` say how it ended |
-| its end | `DELETE /sessions/{sessionId}` | the session ended once the spoken words stand; one still busy is asked again |
-
 ### bmo-web
 
 | Call | Route | Used for |
@@ -734,19 +643,21 @@ with the organisation unit `BMO_OWNER_UNIT` holds, never both and never neither.
 
 ## The hosted tool
 
-- **The tool host serves three entries from the voice's own folder** (bmo-pocket's `docs/mcp-host.md`, 「Placed
+- **The tool host serves five entries from the voice's own folder** (bmo-pocket's `docs/mcp-host.md`, 「Placed
   tools」): a session the shell guard keeps off every unit's loopback port, the chat agent among them, reads
   through `voice/servers` which voice nodes stand in the voice node list and whether their servers answer, since
   the tool host runs it outside every harness, and makes a sound of any words in any served voice through
-  `voice/generate`; and a worker whose role holds `room.send`, the producer among them, writes a finished
+  `voice/generate`, shows what the mechanical conversion makes of a line through `voice/convert` and sets a name's
+  reading through `voice/reading_set`; and a worker whose role holds `room.send`, the producer among them, writes a finished
   synthesis's sound through `worker/voice_sound`. It is the folder `tools/servers/`, the crate
   `voice-servers-tool`, built into the release and placed before the flip for this service, with the capabilities
   its entries ask for allowed (`docs/deploy.md`).
 - **`voice/servers`** asks for `room.tools`, is read-only and takes no arguments. **`voice/generate`** asks for
-  `room.tools` and takes `voiceName`, `text`, and optionally `emotion`, `language` and the absolute `path` to
-  write. **`worker/voice_sound`** asks for `room.send`, takes a `synthesisId`, the `key` the synthesis was taken
+  `room.tools` and takes `voiceName`, `text`, and optionally `spoken`, `emotion`, `language` and the absolute `path`
+  to write. **`voice/convert`** asks for `room.tools`, is read-only and takes `text`, and optionally `spoken` and
+  `language`. **`voice/reading_set`** asks for `room.tools` and takes `written`, and `ko` and `en`. **`worker/voice_sound`** asks for `room.send`, takes a `synthesisId`, the `key` the synthesis was taken
   in under and the absolute `path` to write, and answers the path with the bytes written. Each entry names a
-  manual placed beside the manifest (`servers.md`, `generate.md`, `voice_sound.md`): its arguments, its answer and
+  manual placed beside the manifest (`servers.md`, `generate.md`, `convert.md`, `reading_set.md`, `voice_sound.md`): its arguments, its answer and
   each refusal with what to do next; `generate.md` also says that the sound is not the caller speaking and how its
   file is sent into a room. The tool host keeps no clock on any call, which ends when the engine has answered. The executable speaks the tool host's call protocol 1 itself: one request on standard
   input, one tool result of text on standard output.
@@ -764,6 +675,12 @@ with the organisation unit `BMO_OWNER_UNIT` holds, never both and never neither.
   path, the bytes written, the sound's length, the synthesis and the words the voice said. A voice no list holds is
   refused with the served voices named; a synthesis that failed or was stopped is refused with its `failure`; one
   still not ended after ten minutes is let go, its caller's clock ending it, and refused naming what it waits on.
+- **What `voice/convert` answers:** the conversion of `POST /spoken-conversions` said as text, a line to each of the
+  language, the converted words, what was changed with the rule of each, what was left with its reason, what the check
+  found, and the words the voice would be handed. It speaks nothing and keeps nothing. A caller reads it before it
+  sends words to speak, and sends what it wrote for the words left as `spoken` (`voice/generate`, `POST /syntheses`).
+- **What `voice/reading_set` answers:** the row `PUT /voice-names/{written}` wrote, said as text; a reading the engine
+  refuses is refused with its sentence.
 - **What `worker/voice_sound` answers:** the synthesis at `GET /syntheses/{synthesisId}`, then, where it is done
   and carries the given key, the bytes of `GET /syntheses/{synthesisId}/sound` written at `path` whole or not at
   all, the folders it names made where they do not stand and a file already there replaced. Only the caller's own
@@ -856,8 +773,8 @@ asked to speak with; `engines`, the engines a served voice may belong to (`opena
 `token_prefix`, what every token the voice makes as a credential opens with (`sk-bmo-`, 「Tokens」); and `clocks`, the
 spans of the clocks that end a synthesis (「Syntheses」, 「The clocks」) and of each call to a voice node: `caller_gone_seconds`,
 `node_answer_seconds`,
-`speech_answer_seconds`, and the spoken words' `spoken_first_wait_seconds`, `spoken_longest_wait_seconds`,
-`spoken_tries` and `spoken_same_cause_tries`. No route serves them; the voices list the emotions, and a synthesis
+`speech_answer_seconds`, and the name table's `names_first_wait_seconds`, `names_longest_wait_seconds` and
+`names_tries`. No route serves them; the voices list the emotions, and a synthesis
 outside them is refused.
 
 ## Settings
@@ -877,11 +794,9 @@ tool」).
 | `[units.node]` | `address` and `token_file?` of the node service |
 | `[units.arbiter]` | `address` and `token_file?` of the arbiter's master, which grants every forwarded speech line its card |
 | `[units.web]` | `address` and `token_file?` of the account service the script studio signs in against |
-| `[units.agency]` | optional, `address` and `token_file?` of agency, whose co-worker pool reviews what the mechanical conversion left; a line with a word left for the review waits, its `waitingOn` saying so, while none is named, and a line the conversion settles needs no agency at all |
 | `[speech_server]` | optional, the speech server on every voice node, which the speech API forwards every model to: `address`, its base address on each node's loopback (「The speech API」) |
 | `[units.artifact]` | optional, `address` and `token_file?` of the archive a narration is attached to; `brief-attach` is refused while none is named |
 | `[narration]` | optional, `voice`, the voice `brief-attach` speaks in where its caller names none |
-| `[spoken]` | optional, how the spoken words are derived: `role`, the agency role the slot is asked for (`transliterator`), `line`, the runner line its session goes out on (`search`), and `provider?` and `model?`, the road the slot is asked on, named together or not at all, the role's order picking where they are not |
 | `[studio]` | optional, the script studio's deployment values (`docs/script-studio.md`, 「Access and service」) |
 
 Every token stands in its own file under the data root's `env/`, never in the settings, a log, a command

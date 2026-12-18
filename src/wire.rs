@@ -99,7 +99,7 @@ pub struct Voice {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "kebab-case")]
 pub enum SynthesisState {
-  /// Taken in, its spoken words being derived.
+  /// Taken in, its spoken words being converted.
   Waiting,
   /// The line is asked of its speech API.
   Speaking,
@@ -187,7 +187,7 @@ pub struct SynthesisWait {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "kebab-case")]
 pub enum WaitOn {
-  /// Its spoken words being derived.
+  /// Its spoken words being converted.
   Words,
   /// A card not yet granted; no synthesis waits on it.
   Demand,
@@ -250,7 +250,7 @@ pub struct NewSynthesis {
   pub voice_name: String,
   /// The written words: what people read of the line, at most 10,000 characters.
   pub text: String,
-  /// The words the voice says, at most 30,000 characters and checked; derived from `text` where absent.
+  /// The words the voice says, at most 30,000 characters and checked; the mechanical conversion of `text` where absent.
   #[serde(default)]
   pub spoken: Option<String>,
   /// The language the line is said in, `ko` or `en`; where absent, the one its written words are in (English where more words hold a Latin letter than Hangul), else the voice's own.
@@ -268,7 +268,7 @@ pub struct NewSynthesis {
   /// The caller's key for the line: a second call naming it while its synthesis has not failed answers that one.
   #[serde(default)]
   pub key: Option<String>,
-  /// Who asks the line, an opaque name handed on unread as the asker of the slot its spoken words are derived on.
+  /// Who asks the line, an opaque name kept with the line as given.
   #[serde(default)]
   pub asked_by: Option<String>,
 }
@@ -480,7 +480,7 @@ pub struct NewBriefing {
   pub voice_name: String,
   /// The written words, at most 10,000 characters, read into a script by the engine's reading rules.
   pub text: String,
-  /// The words the voice says, at most 30,000 characters and checked; derived from the script where absent.
+  /// The words the voice says, at most 30,000 characters and checked; the mechanical conversion of the script where absent.
   #[serde(default)]
   pub spoken: Option<String>,
   /// The language the line is said in, `ko` or `en`; where absent, the one its written words are in (English where more words hold a Latin letter than Hangul), else the voice's own.
@@ -502,7 +502,7 @@ pub struct NewBriefing {
   /// The caller's key for the line: a second call naming it while its synthesis has not failed answers that briefing.
   #[serde(default)]
   pub key: Option<String>,
-  /// Who asks the line, an opaque name handed on unread as the asker of the slot its spoken words are derived on.
+  /// Who asks the line, an opaque name kept with the line as given.
   #[serde(default)]
   pub asked_by: Option<String>,
 }

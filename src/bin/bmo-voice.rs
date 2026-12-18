@@ -46,7 +46,7 @@ enum Word {
     /// What it says: the written words.
     #[arg(long)]
     text: String,
-    /// The words the voice says, where the caller writes them; derived from the written words otherwise.
+    /// The words the voice says, where the caller writes them; the mechanical conversion of the written words otherwise.
     #[arg(long)]
     spoken: Option<String>,
     /// `summary` for a line or two played by itself, `full` for a whole line read out, `speech` for a line said
