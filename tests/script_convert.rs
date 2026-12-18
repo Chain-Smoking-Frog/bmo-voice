@@ -476,10 +476,10 @@ fn a_capital_letter_abbreviation_the_table_has_no_row_for_is_said_by_the_names_o
   assert_eq!(left(&conversion), Vec::<String>::new());
 
   let conversion =
-    convert::convert("API를 쓰고 CI도 돌려요.", Language::Ko, &[]).expect("the figure templates fill");
+    convert::convert("API를 쓰고 CI가 돌아요.", Language::Ko, &[]).expect("the figure templates fill");
 
-  assert_eq!(conversion.line, "에이피아이를 쓰고 씨아이도 돌려요.");
-  assert_eq!(changed(&conversion), vec!["API→에이피아이:letters", "CI→씨아이:letters"]);
+  assert_eq!(conversion.line, "에이피아이를 쓰고 시아이가 돌아요.");
+  assert_eq!(changed(&conversion), vec!["API→에이피아이:letters", "CI→시아이:letters"]);
 }
 
 #[test]
