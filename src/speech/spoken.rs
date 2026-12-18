@@ -60,7 +60,9 @@ pub async fn converted_again(
 
     let why = match converted(context, language, text).await {
       Ok(made) => return Ok(made),
-      Err(NotConverted::Unfilled(why)) => return Err(format!("the spoken words could not be converted: {why}")),
+      Err(NotConverted::Unfilled(why)) => {
+        return Err(format!("the spoken words could not be converted: {why}"));
+      }
       Err(NotConverted::Table(why)) => why,
     };
 

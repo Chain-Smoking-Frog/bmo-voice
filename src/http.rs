@@ -702,13 +702,15 @@ async fn converted_words(context: &Context, id: i64, words: &Words) -> Result<St
     eprintln!("voice: synthesis {id} waits on its spoken words: {why}");
     context.waits.set(id, Wait::words(why));
   };
-  let conversion = crate::speech::spoken::converted_again(context, words.language, &words.text, &mut told).await?;
+  let conversion =
+    crate::speech::spoken::converted_again(context, words.language, &words.text, &mut told).await?;
   let made = crate::speech::spoken::mechanical(&conversion, words.language).map_err(|why| match why {
-    crate::speech::spoken::Unspeakable::TooLong => format!(
-      "the converted words run past {} characters",
-      crate::speech::spoken::MOST_SPOKEN
-    ),
-    crate::speech::spoken::Unspeakable::Unfilled(why) => format!("the spoken words could not be converted: {why}"),
+    crate::speech::spoken::Unspeakable::TooLong => {
+      format!("the converted words run past {} characters", crate::speech::spoken::MOST_SPOKEN)
+    }
+    crate::speech::spoken::Unspeakable::Unfilled(why) => {
+      format!("the spoken words could not be converted: {why}")
+    }
   })?;
   let held = record(&conversion, made.found.map(|found| found.to_string()), Some(SpokenFrom::Code));
 

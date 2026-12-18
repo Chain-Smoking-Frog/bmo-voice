@@ -240,7 +240,6 @@ fn a_lines_language_is_the_one_more_of_its_words_are_written_in() {
   assert_eq!(Language::of_line("   "), None);
 }
 
-
 #[tokio::test]
 async fn a_briefing_naming_no_language_is_said_in_the_one_its_words_are_in() {
   let scratch = Scratch::new().await;
@@ -336,7 +335,11 @@ async fn a_line_the_conversion_sets_is_spoken_from_it_and_keeps_what_it_changed(
     call(&engine, "POST", "/syntheses", Some(json!({ "voiceName": "voice-a", "text": line }))).await;
 
   assert_eq!(status, StatusCode::CREATED, "{made}");
-  assert_eq!(made["spoken"], settled.as_str(), "the answer already holds the words the conversion gave");
+  assert_eq!(
+    made["spoken"],
+    settled.as_str(),
+    "the answer already holds the words the conversion gave"
+  );
   assert_eq!(made["text"], line, "the written line stands as given, nothing of it lost");
 
   let id = made["id"].as_i64().expect("an id");
@@ -367,7 +370,8 @@ fn a_lines_converted_words_are_trimmed_and_found_wrong_but_spoken_and_bounded_by
   };
   let most = spoken::MOST_SPOKEN;
 
-  let clean = spoken::mechanical(&conversion("  오늘 백업이 끝났습니다. \n"), Language::Ko).expect("spoken");
+  let clean =
+    spoken::mechanical(&conversion("  오늘 백업이 끝났습니다. \n"), Language::Ko).expect("spoken");
 
   assert_eq!(clean.words, "오늘 백업이 끝났습니다.");
   assert!(clean.found.is_none());
@@ -394,11 +398,16 @@ fn a_lines_converted_words_are_trimmed_and_found_wrong_but_spoken_and_bounded_by
   assert!(made.found.is_some_and(|found| found.to_string().contains("Qwen")), "and is found");
 
   assert!(
-    matches!(spoken::mechanical(&conversion(&"가".repeat(most + 1)), Language::Ko), Err(Unspeakable::TooLong)),
+    matches!(
+      spoken::mechanical(&conversion(&"가".repeat(most + 1)), Language::Ko),
+      Err(Unspeakable::TooLong)
+    ),
     "words past the bound every line is spoken within are refused"
   );
   assert_eq!(
-    spoken::mechanical(&conversion("The backup finished."), Language::En).expect("spoken").words,
+    spoken::mechanical(&conversion("The backup finished."), Language::En)
+      .expect("spoken")
+      .words,
     "The backup finished."
   );
 }
@@ -406,10 +415,22 @@ fn a_lines_converted_words_are_trimmed_and_found_wrong_but_spoken_and_bounded_by
 #[tokio::test]
 async fn a_name_table_that_does_not_answer_leaves_the_line_converting_until_it_answers() {
   let scratch = Scratch::new().await;
-  let engine = router(served(&scratch, Retries { tries: 400, ..QUICK }).await);
+  let engine = router(
+    served(
+      &scratch,
+      Retries {
+        tries: 400,
+        ..QUICK
+      },
+    )
+    .await,
+  );
   let mut store = PgConnection::connect(&address_of(&scratch.name)).await.expect("the store answers");
 
-  store.execute(r#"ALTER TABLE "voice_names" RENAME TO "voice_names_away""#).await.expect("the table is away");
+  store
+    .execute(r#"ALTER TABLE "voice_names" RENAME TO "voice_names_away""#)
+    .await
+    .expect("the table is away");
 
   let (status, made) = call(
     &engine,
@@ -431,7 +452,10 @@ async fn a_name_table_that_does_not_answer_leaves_the_line_converting_until_it_a
 
   assert_eq!(waiting["wait"]["on"], "words", "{waiting}");
 
-  store.execute(r#"ALTER TABLE "voice_names_away" RENAME TO "voice_names""#).await.expect("the table is back");
+  store
+    .execute(r#"ALTER TABLE "voice_names_away" RENAME TO "voice_names""#)
+    .await
+    .expect("the table is back");
 
   let spoken = read_until(&engine, id, |read| read["spoken"].is_string()).await;
 
@@ -451,7 +475,10 @@ async fn a_line_whose_name_table_never_answers_fails_after_its_tries_saying_why(
   let engine = engine(&scratch).await;
   let mut store = PgConnection::connect(&address_of(&scratch.name)).await.expect("the store answers");
 
-  store.execute(r#"ALTER TABLE "voice_names" RENAME TO "voice_names_away""#).await.expect("the table is away");
+  store
+    .execute(r#"ALTER TABLE "voice_names" RENAME TO "voice_names_away""#)
+    .await
+    .expect("the table is away");
 
   let (status, made) = call(
     &engine,
@@ -467,7 +494,10 @@ async fn a_line_whose_name_table_never_answers_fails_after_its_tries_saying_why(
   let failed = read_until(&engine, id, |read| read["state"] == "failed").await;
 
   assert!(
-    failed["failure"].as_str().unwrap_or_default().contains("could not be converted after 3 tries"),
+    failed["failure"]
+      .as_str()
+      .unwrap_or_default()
+      .contains("could not be converted after 3 tries"),
     "{failed}"
   );
 
