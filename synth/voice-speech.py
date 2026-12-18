@@ -40,9 +40,12 @@ MODEL = "supertonic-rvc"
 RATE = 48_000
 # Where a line is cut into the sentences whose pitch is matched one by one, as they are read.
 SENTENCE_END = re.compile(r"(?<=[.?!…])\s+|\n+")
-SENTENCE_PAUSE = 0.3
-# Supertonic reads a sentence whole and fails on one past about 70 seconds of sound, so a longer one is cut at its spaces.
-LONGEST_SENTENCE = 240
+SENTENCE_PAUSE = 0.25
+# Supertonic reads a sentence whole and fails on one past about 70 seconds of sound, and it puts a pause of its own
+# inside a sentence it splits itself, so a sentence past this is cut at its spaces before it gets there.
+LONGEST_SENTENCE = 120
+# What a converted sentence's silent start and end are cut at: this far below that sentence's own peak.
+TRIM_BELOW_PEAK_DB = 40
 # What a line's sound is kept under.
 PEAK = 0.95
 # A body is read whole into memory, so it is bounded before it is read.
@@ -155,9 +158,19 @@ class Unsayable(Exception):
     pass
 
 
+def trimmed(audio):
+    """The sentence with its silent start and end cut: whatever lies outside the first and the last sample above
+    `TRIM_BELOW_PEAK_DB` under its peak."""
+    import numpy as np
+
+    loud = np.flatnonzero(np.abs(audio) >= np.max(np.abs(audio)) * 10 ** (-TRIM_BELOW_PEAK_DB / 20))
+
+    return audio[loud[0]:loud[-1] + 1] if loud.size else audio
+
+
 def read_and_convert(voice: Voice, text: str, out: Path) -> None:
     """The line read by Supertonic a sentence at a time, each shifted so its median pitch is the voice's and given the
-    voice's timbre, then written whole into `out`."""
+    voice's timbre, cut of its silent start and end, then written whole into `out`."""
     import numpy as np
     import soundfile as sf
     import soxr
@@ -210,7 +223,7 @@ def read_and_convert(voice: Voice, text: str, out: Path) -> None:
             if pieces:
                 pieces.append(pause)
 
-            pieces.append(soxr.resample(audio, rate, RATE).astype(np.float32))
+            pieces.append(trimmed(soxr.resample(audio, rate, RATE).astype(np.float32)))
 
     line = np.concatenate(pieces)
     peak = float(np.max(np.abs(line)))

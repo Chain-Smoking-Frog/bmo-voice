@@ -87,7 +87,9 @@ class VoiceConverter:
             said(load=model_path)
             self.loaded = True
         said(card=card, lock_free=lock_free(), index=os.path.realpath(index_path), **asked)
-        sf.write(audio_output_path, np.full(4000, 0.2, dtype=np.float32), 40000)
+        # A tenth of a second of speech, a fifth of a second of silence before it and a tail below -40 dB after it.
+        spoken = np.concatenate([np.zeros(8000), np.full(4000, 0.2), np.full(6000, 0.001)]).astype(np.float32)
+        sf.write(audio_output_path, spoken, 40000)
         self.cleanup_model()
 
     def cleanup_model(self):
@@ -191,8 +193,8 @@ class SpeechServer(unittest.TestCase):
         self.assertEqual((status, kind), (200, "audio/ogg"), sound)
         with sf.SoundFile(io.BytesIO(sound)) as heard:
             self.assertEqual((heard.format, heard.subtype, heard.samplerate), ("OGG", "OPUS", 48_000))
-            # Two sentences of a tenth of a second each, and the pause between them.
-            self.assertAlmostEqual(len(heard) / heard.samplerate, 0.5, delta=0.05)
+            # Two sentences of a tenth of a second each cut of their silence, and the pause between them.
+            self.assertAlmostEqual(len(heard) / heard.samplerate, 0.45, delta=0.03)
         load, first, second = self.asked()
         self.assertEqual(load, {"load": str((self.voices / "tester/model.pth").resolve())})
         self.assertEqual(first, second)
@@ -206,7 +208,7 @@ class SpeechServer(unittest.TestCase):
         status = self.speak(input="word " * 120)[0]
 
         self.assertEqual(status, 200)
-        self.assertEqual(len(self.asked()[1:]), 3)
+        self.assertEqual(len(self.asked()[1:]), 5)
 
     def test_a_folder_put_among_the_voices_is_a_voice_from_then_on(self) -> None:
         self.assertEqual(json.loads(self.call("/v1/voices")[2]), {"voices": ["tester"]})

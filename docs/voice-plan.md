@@ -338,10 +338,11 @@ caller does with the sound is the caller's.
   node's `bmo-voice/speech-voices/` a copy of it: a push packs the folder whole and unpacks it beside the node's,
   which then takes the directory's place, so a voice the data root no longer holds is gone from the node. A pack that
   does not unpack leaves the node's voices as they stood.
-- **A line is read a sentence at a time,** cut after its end marks and line breaks, one longer than 240 characters cut at
+- **A line is read a sentence at a time,** cut after its end marks and line breaks, one longer than 120 characters cut at
   its spaces into parts read as sentences, each sentence shifted by the whole semitones,
-  an octave at most either way, that bring its median pitch to the voice's `f0_median_hz`, and the sentences are
-  joined with a pause.
+  an octave at most either way, that bring its median pitch to the voice's `f0_median_hz`. Each converted sentence
+  has its silent start and end cut, at 40 dB below its own peak, and the sentences are joined with a pause of a
+  quarter of a second.
 - **Each line is spoken by a process of its own, one at a time,** which tries the card lock (「How it holds the
   card」) once, without waiting: where it gets it, the converter runs on the card until the line ends; otherwise, and
   again from the start where the card runs out of memory, it runs on the processor. Supertonic runs on the
