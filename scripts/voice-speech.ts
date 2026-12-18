@@ -191,6 +191,8 @@ async function setup(node: Node): Promise<void> {
     `(${[
       "cd applio",
       `export UV_SYSTEM_CERTS=1 SSL_CERT_FILE=${systemCerts} REQUESTS_CA_BUNDLE=${systemCerts}`,
+      // The largest wheels take minutes on a slow link, past uv's 30 s and 3 retries.
+      "export UV_HTTP_TIMEOUT=600 UV_HTTP_RETRIES=8",
       `~/.local/bin/uv venv --quiet --allow-existing --python ${applio.python} .venv`,
       `~/.local/bin/uv pip install --python .venv/bin/python -r ${applio.requirements} supertonic==${supertonic.version} --extra-index-url ${applio.torch_index} --index-strategy unsafe-best-match`,
       // Applio's embedder and pitch models, then Supertonic's, so no line waits on a download.
@@ -251,12 +253,14 @@ async function push(node: Node): Promise<void> {
   const standing = await untilAnswers(node.shell, unit, () => installedVoices(node));
 
   say(node, `the server answers with ${standing.length === 0 ? "no voice installed" : `the voices ${standing.join(", ")}`}`);
-  await mustRun(node.shell, `if [ -f ~/.config/systemd/user/${retiredUnit} ]; then systemctl --user disable --quiet --now ${retiredUnit}; fi`);
   // Only a server that answered is stamped, so a push that fell over short of it is still due.
   await mustRun(node.shell, `cat > ~/${stampPlace}`, `${stamp}\n`);
 }
 
 async function sync(node: Node): Promise<void> {
+  // Ahead of the build, so a node whose build fails does not go on running it.
+  await mustRun(node.shell, `if [ -f ~/.config/systemd/user/${retiredUnit} ]; then systemctl --user disable --quiet --now ${retiredUnit}; fi`);
+
   if (!(await built(node))) {
     await setup(node);
   }

@@ -110,10 +110,13 @@ bmo-pocket put tools/servers/.placed --placed --service voice --allow room.tools
 
 # The speech server on every voice node brought up to date once the service answers, where the settings name one: its
 # environment built where a node has none, and pushed with the data root's speech voices where its stamp differs.
+# A node that fails is a warning, never a rollback: the next deployment's sync tries it again.
 [[deploy.step]]
 id = "speech-server"
 phase = "after-health"
-command = "bun scripts/voice-speech.ts sync"
+command = '''
+bun scripts/voice-speech.ts sync || echo "speech-server: a voice node was not brought up to date; the next deployment tries it again"
+'''
 
 # This service's standing line in every agent's brain, declared once the service is up (the brain's
 # docs/boundary-api.md, 「Declarations and holders」); a machine with no brain passes.

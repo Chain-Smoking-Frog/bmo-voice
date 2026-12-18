@@ -64,7 +64,7 @@ function makeNode(node: string, built: boolean): void {
   write(join(at, "bin/curl"), `#!/bin/bash\nexec ${Bun.which("curl")} "\${@/${address}/127.0.0.1:${hub.port}/at/${node}}"\n`, 0o755);
   write(join(at, "bin/systemctl"), `#!/bin/sh\necho "$*" >> "$HOME/systemctl.log"\n`, 0o755);
   write(join(at, "bin/git"), `#!/bin/sh\n[ "$1" = clone ] && mkdir -p applio/.git\nexit 0\n`, 0o755);
-  write(join(at, ".local/bin/uv"), `#!/bin/sh\n[ "$1" = venv ] && mkdir -p .venv/bin && printf '#!/bin/sh\\n' > .venv/bin/python && chmod 755 .venv/bin/python\nexit 0\n`, 0o755);
+  write(join(at, ".local/bin/uv"), `#!/bin/sh\n[ "$1" = pip ] && echo "$UV_HTTP_TIMEOUT $UV_HTTP_RETRIES" > "$HOME/uv-pip.env"\n[ "$1" = venv ] && mkdir -p .venv/bin && printf '#!/bin/sh\\n' > .venv/bin/python && chmod 755 .venv/bin/python\nexit 0\n`, 0o755);
 
   if (built) {
     write(join(at, "bmo-voice/applio/.venv/bin/python"), "#!/bin/sh\n", 0o755);
@@ -164,6 +164,7 @@ test("a sync builds a node whose setup never ended well, lays the data root's vo
   expect(synced.code).toBe(0);
   expect(synced.stdout).not.toContain("n1: building");
   expect(synced.stdout).toContain("n2: building");
+  expect(read(join(home("n2"), "uv-pip.env"))).toBe("600 8\n");
 
   for (const node of nodes) {
     expect(voicesOn(node)).toEqual(["kept"]);
@@ -178,6 +179,20 @@ test("a sync builds a node whose setup never ended well, lays the data root's vo
   const again = await run("sync", "--node", "n1");
 
   expect(again.stdout).toContain("n1: the node already holds what a push would bring");
+});
+
+test("a sync stops the retired server on a node whose build fails, and still brings the others up to date", async () => {
+  makeNode("n1", false);
+  makeNode("n2", true);
+  write(join(home("n1"), ".local/bin/uv"), "#!/bin/sh\n[ \"$1\" = pip ] && exit 2\nexit 0\n", 0o755);
+  write(join(home("n1"), ".config/systemd/user/bmo-voice-server.service"), "[Unit]\n");
+
+  const synced = await run("sync");
+
+  expect(synced.code).toBe(1);
+  expect(synced.stderr).toContain("n1 did not finish");
+  expect(read(join(home("n1"), "systemctl.log"))).toContain("disable --quiet --now bmo-voice-server.service");
+  expect(voicesOn("n2")).toEqual(["kept"]);
 });
 
 test("an install is kept in the data root and confirmed on every node", async () => {
