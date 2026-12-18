@@ -261,20 +261,22 @@ impl VoiceServer {
     }
   }
 
-  /// The tools as MCP lists them, each input and output a schema of its own with its definitions inside.
+  /// The tools as MCP lists them, each input and output a schema of its own with the definitions it uses inside.
   pub fn listed(&self) -> Vec<Tool> {
     self.tools.iter().map(listed).collect()
   }
 }
 
 fn listed(tool: &VoiceTool) -> Tool {
-  let mut generator = generator("/$defs");
-  let input = tool.input(&mut generator);
-  let output = tool.output(&mut generator);
-  let definitions = generator.take_definitions(true);
-  let mut listed = Tool::new(tool.name, tool.description, standing_alone(input, &definitions));
+  let mut input_generator = generator("/$defs");
+  let input = tool.input(&mut input_generator);
+  let input_definitions = input_generator.take_definitions(true);
+  let mut output_generator = generator("/$defs");
+  let output = tool.output(&mut output_generator);
+  let output_definitions = output_generator.take_definitions(true);
+  let mut listed = Tool::new(tool.name, tool.description, standing_alone(input, &input_definitions));
 
-  listed.output_schema = Some(Arc::new(standing_alone(output, &definitions)));
+  listed.output_schema = Some(Arc::new(standing_alone(output, &output_definitions)));
   listed
 }
 

@@ -7,6 +7,7 @@ mod declared;
 mod demands;
 mod import;
 mod keys;
+mod mcp;
 mod narration;
 mod narration_owner;
 mod node_target;
