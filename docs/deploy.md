@@ -43,8 +43,8 @@ How a commit of this repository goes live. The testbed deploys it from the repos
   reads `weights/voice.card.toml` from the release the tree's link names now and runs its adapter, the node scripts'
   own, from the release's `weights/`, on the release's settings. The deployment's arbiter settings name the tree
   among the roots; nothing here writes them.
-- **A deployment's own voice and names** are set once by hand, never carried by the repository: the first trained
-  voice with `scripts/voice-install.ts --add` (`docs/voice-plan.md`, 「The voices」), and the readings of the names
+- **A deployment's own voice and names** are set once by hand, never carried by the repository: its own voice's
+  files with `scripts/voice-speech.ts install` and the voice itself with `scripts/voice-install.ts --add` (`docs/voice-plan.md`, 「The voices」), and the readings of the names
   the deployment's agents and owner go by with `scripts/voice-names.ts --set`, beside the generic seed names a new
   table is given.
 - **The persona the training lines are written in** is the deployment's own file, kept outside every repository and

@@ -1,6 +1,6 @@
 # What installing the voice engine on a fresh machine needs, read by the testbed's install verb (bmo-testbed's
 # docs/install.md, 「The install declaration」). The settings are docs/boundary-api.md's 「Settings」; the voice nodes,
-# the base weights and the voices are docs/voice-plan.md's.
+# and the voices are docs/voice-plan.md's.
 
 install = 1
 
@@ -18,7 +18,7 @@ what = "Installs the node scripts' and the studio's packages and generates the s
 
 [[needs]]
 program = "uv"
-what = "Makes the Python tests' interpreter at every release and the voice environment the encoder and the transcriber run on, and fetches the weights; uv from https://docs.astral.sh/uv/."
+what = "Makes the Python tests' interpreter at every release and the voice environment the encoder and the transcriber run on, and fetches BMO's voice; uv from https://docs.astral.sh/uv/."
 
 [[needs]]
 program = "psql"
@@ -52,14 +52,8 @@ file = "env/voice.token"
 name = "bmo_voice"
 
 [[input]]
-name = "voice.huggingface-token"
-what = "A Hugging Face access token with read access (made at https://huggingface.co/settings/tokens) of an account that has accepted the licence on the gated model page https://huggingface.co/fishaudio/s2-pro; it fetches the voice's base weights once."
-file = "env/voice-huggingface.token"
-secret = true
-
-[[input]]
 name = "voice.node-ssh"
-what = "The SSH login, as user@host, of a Linux machine with an NVIDIA card of 12 GB or more whose driver runs CUDA 12.9, which this machine's account reaches by its SSH key with no password; it becomes the voice node every line is spoken on."
+what = "The SSH login, as user@host, of a Linux machine with an NVIDIA card whose driver runs CUDA 12.8 or newer, which this machine's account reaches by its SSH key with no password; it becomes the voice node every line is spoken on. A line takes about 3.3 GiB of the card."
 file = "env/voice-node-ssh"
 
 [[input]]
@@ -112,6 +106,9 @@ token_file = "artifact.token"
 [narration]
 voice = "bmo"
 
+[speech_server]
+address = "http://127.0.0.1:13120"
+
 [studio]
 port = {{port.voice.studio}}
 """
@@ -143,33 +140,9 @@ uv pip install --quiet --python "$HOME/bmo-voice/.venv/bin/python" --no-deps -r 
 '''
 done = '''"$HOME/bmo-voice/.venv/bin/python" -c 'import soundfile, torch, transformers' '''
 
-# The base weights at the revision synth/engine.toml pins, fetched into this account's Hugging Face cache, where the
-# node scripts' setup carries them to every voice node from (docs/voice-plan.md, 「Where the weights live」).
-[[after]]
-id = "base-weights"
-inputs = ["voice.huggingface-token"]
-run = '''
-# The newest Python of 3.11 or above standing, whose tomllib reads the declarations; Ubuntu 22.04's python3 is
-# older and its python3.11 stands beside it.
-py="$(command -v python3.13 || command -v python3.12 || command -v python3.11 || command -v python3)"
-set -eu
-pin="$("$py" -c 'import tomllib; b = tomllib.load(open("synth/engine.toml", "rb"))["base"]; print(b["repository"], b["revision"])')"
-set -- $pin
-HF_TOKEN_PATH="$BMO_INPUT_VOICE_HUGGINGFACE_TOKEN" uvx --from huggingface_hub hf download "$1" --revision "$2" >/dev/null
-'''
-done = '''
-py="$(command -v python3.13 || command -v python3.12 || command -v python3.11 || command -v python3)"
-"$py" - <<'PY'
-import os, sys, tomllib
-base = tomllib.load(open("synth/engine.toml", "rb"))["base"]
-hub = os.environ.get("HF_HUB_CACHE") or os.path.join(os.environ.get("HF_HOME") or os.path.expanduser("~/.cache/huggingface"), "hub")
-snapshot = os.path.join(hub, "models--" + base["repository"].replace("/", "--"), "snapshots", base["revision"])
-sys.exit(0 if all(os.path.isfile(os.path.join(snapshot, one["name"])) for one in base["file"]) else 1)
-PY
-'''
-
-# BMO's own trained voice, published at https://huggingface.co/ahas-io/bmo-voice, installed as the first and
-# current voice with its delivery clips beside it (docs/voice-plan.md, 「The voices」), by the Bun the release carries
+# BMO's own RVC voice, published at https://huggingface.co/ahas-io/bmo-voice: its three files kept as the speech
+# server's voice `bmo`, which every voice node's copy is pushed from, and the voice `bmo` of the engine's own speech
+# API installed as the first and current voice (docs/voice-plan.md, 「The voices」), by the Bun the release carries
 # where it carries one.
 [[after]]
 id = "bmo-voice"
@@ -177,13 +150,20 @@ run = '''
 set -eu
 from="$(mktemp -d)"
 trap 'rm -rf "$from"' EXIT
-uvx --from huggingface_hub hf download ahas-io/bmo-voice --local-dir "$from" >/dev/null
+uvx --from huggingface_hub hf download ahas-io/bmo-voice voice.toml model.pth model.index --local-dir "$from/rvc" >/dev/null
 cd "$BMO_INSTALL_PREFIX/bmo-voice/deploy"
 PATH="$PWD/runtime/bun:$HOME/.bun/bin:$PATH"
-bun scripts/voice-install.ts --add bmo --checkpoint "$from"
-cp "$from"/reference*.wav "$BMO_DATA_DIR/voice/voices/bmo/"
+bun scripts/voice-speech.ts install bmo --from "$from/rvc"
+mkdir "$from/speech"
+SPEECH_VOICE="$from/speech/voice.toml" bun -e '
+const { address, token_file } = Bun.TOML.parse(await Bun.file("settings.toml").text());
+const speech = { address, model: "supertonic-rvc", voice: "bmo", key_file: token_file };
+const lines = Object.entries(speech).map(([key, value]) => `${key} = ${JSON.stringify(value)}`);
+await Bun.write(process.env.SPEECH_VOICE, [`engine = "openai-speech"`, "", "[speech]", ...lines, ""].join("\n"));
+'
+bun scripts/voice-install.ts --add bmo --checkpoint "$from/speech"
 '''
-done = 'test -f "$BMO_DATA_DIR/voice/voices/bmo/lora.pt" && test -f "$BMO_DATA_DIR/voice/voices/bmo/reference.wav"'
+done = 'test -f "$BMO_DATA_DIR/voice/speech-voices/bmo/model.pth" && test -f "$BMO_DATA_DIR/voice/voices/bmo/voice.toml"'
 
 # The machine the person gave, listed in the node service as an ssh node through its registry route, at the
 # address the voice's own settings name: under the voice's key, and with their token file where that is refused.

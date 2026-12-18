@@ -174,7 +174,8 @@ async fn the_node_script_and_the_install_steps_carry_the_key_first_and_the_token
     std::os::unix::fs::PermissionsExt::from_mode(0o600),
   )
   .expect("the key is private");
-  let script = r#"const { nodeNames } = await import("./scripts/lib/node.ts"); await nodeNames();"#;
+  let script =
+    r#"const { nodeTarget } = await import("./scripts/lib/node.ts"); await nodeTarget("tester");"#;
   let step = format!(
     "import sys\nsys.path.insert(0, 'scripts/lib')\nfrom keyed import opened\nopened('{address}/cluster', 'a-unit-token')\n"
   );

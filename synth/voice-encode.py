@@ -1,19 +1,18 @@
 #!/usr/bin/env python
 """Writes a spoken wav as OGG/Opus, the form a Telegram voice message takes.
 
-Every spoken sound ends here, whichever machine spoke it: the trained voice's mouth
-(synth/voice-fish.py) speaks a wav, on this machine's card or on a voice node's, and this file
-encodes it. It loads no model.
+It writes a reference recording out as a sound (docs/boundary-api.md, 「Encodings」). It loads no
+model.
 
 It runs on the voice environment's interpreter, a virtualenv outside the repository
 (docs/voice-plan.md, 「The environments」), never the machine's own python.
 
-libsndfile writes OGG/Opus on its own, so soundfile does the encoding here and the voice needs no
-ffmpeg or sox wherever it is spoken.
+libsndfile writes OGG/Opus on its own, so soundfile does the encoding here and needs no ffmpeg
+or sox.
 
 What it is given is what it writes: the waveform is only kept under the peak ceiling on its way
-into the encoder, and nothing is laid over the voice itself (docs/voice-plan.md, 「What reaches the
-room」).
+into the encoder, and nothing is laid over the voice itself (docs/voice-plan.md, 「What the sound
+carries」).
 
 usage: <venv>/bin/python synth/voice-encode.py --from-wav <in.wav> --out <path.ogg> [--wav <path.wav>]
 """
@@ -31,9 +30,7 @@ PEAK = 0.95
 def under_peak(audio: np.ndarray) -> np.ndarray:
     """The waveform as it came, lowered only where its peak would stand over the ceiling.
 
-    It is the one step between the mouth and the encoder. The level is otherwise the mouth's own —
-    it already matches its output to the ceiling — so a sound that arrives under it leaves exactly
-    as it arrived.
+    A sound that arrives under the ceiling leaves exactly as it arrived.
     """
     peak = float(np.max(np.abs(audio))) if len(audio) else 0.0
 

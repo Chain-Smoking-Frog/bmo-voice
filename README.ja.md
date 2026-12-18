@@ -11,8 +11,7 @@
 - **スクリプトの読み:** エンジン独自の読み上げルールで、テキストを発話可能な形に整えます。
 - **音声 API サーバー:** すべてのボイスノードで Supertonic がセリフを読み、RVC ボイスが声色を与えます。このリポジトリの
   ノードスクリプトがセットアップし、ボイスを配り、カードに配置します。
-- **ボイス学習:** 学習に使うセリフをエージェントの話し方で書き、学習ステージをカード arbiter の待ち行列を通してカードに割り当て、学習済み
-  ボイスを検査してからインストールします。
+- **学習セリフ:** ボイスの学習に使うセリフをエージェントの話し方で書きます。学習そのものはこのリポジトリの外で行います。
 - **スクリプトスタジオ:** 元素材からボイス学習用のセリフを録音する画面とサーバーです。韓国語の言語パックもこの
   リポジトリにあります。
 - **ブリーフィング:** ルームに向けて話した一行を、そのルーム・セリフ・時刻とともに保存し、イベントストリームで
@@ -30,14 +29,10 @@
 
 | 何 | 入手先 | ライセンス |
 |---|---|---|
-| Fish Audio S2-Pro のベース重み | `synth/engine.toml` が固定するリビジョンの [`fishaudio/s2-pro`](https://huggingface.co/fishaudio/s2-pro)。`setup` が各ノードへ配ります | Fish Audio Research License：研究・非商用のみ |
-| エンジンのコード fish-speech | `synth/engine.toml` が固定するコミットの [`fishaudio/fish-speech`](https://github.com/fishaudio/fish-speech) | 独自のライセンス |
 | 音声 API サーバーが読み上げに使う Supertonic 3 | `synth/speech.toml` が固定するリビジョンの [`Supertone/supertonic-3`](https://huggingface.co/Supertone/supertonic-3)。サーバーの `setup` が取得します | OpenRAIL-M |
 | 音声 API サーバーの RVC 変換器 Applio | `synth/speech.toml` が固定するコミットの [`IAHispano/Applio`](https://github.com/IAHispano/Applio) | MIT |
 | 文字起こしと声の測定に使う Whisper | [`openai/whisper-large-v3-turbo`](https://huggingface.co/openai/whisper-large-v3-turbo) | MIT |
-| 学習済みの声 | このリポジトリのスクリプトで自分のエージェントの録音から学習する、または BMO の声 [`ahas-io/bmo-voice`](https://huggingface.co/ahas-io/bmo-voice) を voices フォルダの下にコピー | ベースと同じ：Fish Audio Research License |
-
-**Built with Fish Audio.** このリポジトリのコードは MIT ですが、S2-Pro の重みとその上で学習した声は MIT ではありません。有料サービス、企業の社内業務、ホスティングされた API で声を使うには、先に Fish Audio のライセンスが必要です（`docs/voice-plan.md`）。
+| 学習済みの声（RVC モデル） | 自分で学習したもの、またはインストール時に取得する BMO の声 [`ahas-io/bmo-voice`](https://huggingface.co/ahas-io/bmo-voice) | その Hugging Face ページの記載どおり |
 
 ## フォルダ
 
@@ -49,13 +44,13 @@
 | `plugin/` | ハーネスプラグインのスキル、`plugin/skills/bmo-voice/` |
 | `policy/` | エンジン独自のポリシー値、`policy/voice.toml` |
 | `prompts/` | エンジン自身のモデル実行に与える指示。学習セリフのライター用で、英語で書かれています |
-| `scripts/` | ノード・学習用スクリプト。独立した Bun プロジェクトで、ボイスノード上の音声 API サーバーのセットアップ・プッシュ・同期・ヘルスチェック・ボイスのインストール・カードアダプタ、ボイスのインストールと検査、ボイス名、カードに割り当てる学習ステップ、学習セリフの作成を含みます |
+| `scripts/` | ノード用スクリプト。独立した Bun プロジェクトで、ボイスノード上の音声 API サーバーのセットアップ・プッシュ・同期・ヘルスチェック・ボイスのインストール・カードアダプタ、ボイスのインストールと検査、ボイス名、学習セリフの作成を含みます |
 | `src/` | クレート。設定、ストア、イベントログ、クライアント、MCP サーバー、OpenAPI ドキュメント、スクリプトルール、ボイスノード、ルート、ドキュメントの読み上げ、スクリプトスタジオのサーバー、そして `voice-server`・`bmo-voice`・`script-studio` バイナリ |
 | `studio/` | スクリプトスタジオのメディアツール。Python スクリプトを併設した Bun プロジェクト(`studio/lib/`、`studio/scripts/`、`studio/fixtures/`)で、画面の `studio/client/` は bmo-ui ベースの Nuxt プロジェクトです |
-| `synth/` | 実際に話す部分。Fish S2-Pro の発話器とボイスサーバー、エンジンの固定インストール(`engine.toml`)、音声 API サーバーとその固定環境(`speech.toml`)、エンコーダ、文字起こし器、ツールエントリとそのスキーマ、音声環境の固定パッケージ一覧 |
+| `synth/` | 実際に話す部分。音声 API サーバーとその固定環境(`speech.toml`)、エンコーダ、文字起こし器、ツールエントリとそのスキーマ、音声環境の固定パッケージ一覧 |
 | `tests/` | このリポジトリのクレートとノードスクリプトのすべてのテスト(言語を問わず) |
 | `tools/` | ボイスのホストツール。それぞれマニフェスト・スキーマ・テストを持つワークスペースのクレートで、`tools/servers/` はセッションがボイスサーバーを読むための `voice/servers` エントリです |
-| `weights/` | ボイスの重みに関する宣言。ボイスサーバーのカード宣言と、ボイスおよびベースモデルの置き場所。重みそのものは含みません |
+| `weights/` | ボイスの重みに関する宣言。音声 API サーバーのカード宣言と、ボイスの置き場所。重みそのものは含みません |
 
 ## テスト
 

@@ -259,14 +259,14 @@ Files whose work this repository does another way, each named with what does it 
 | `lang/bmo-lang/src/voice_script.rs` | the script's `words` module, reading `data/ko/voice-script.yaml` by language |
 | `lang/bmo-lang/lang/ko/voice-script.yaml` | `data/ko/voice-script.yaml` keeps its reading tables; its gate, reading and polish sentences are the script's English faults, each with a code |
 | `bot/bmo-server/src/verbs/voice/script/{mod,reading,spoken,polish,figures}.rs` | `src/script/`, their colocated tests left out as deferred; a gate run is the script's own request handed to the gate's route with the stage's own instructions, and the prompts name the agent rather than an agent's name |
-| `bot/bmo-server/src/verbs/voice/{synth,node}.rs` | `src/speech/`, their colocated tests left out as deferred; the mouth and the encoder run through the voice's own tool entry under `synth/`, a node is reached as the node service's target and login say, a hub node through its hub's exec route, the locks stand under the voice's folder and are taken with the standard library's file locks |
+| `bot/bmo-server/src/verbs/voice/{synth,node}.rs` | `src/speech/`, their colocated tests left out as deferred; the encoder and the transcriber run through the voice's own tool entry under `synth/`, a node is reached as the node service's target and login say, a hub node through its hub's exec route, the locks stand under the voice's folder and are taken with the standard library's file locks |
 | `bot/bmo-server/src/verbs/voice/clock.rs` | not carried: no clock bounds a line by its length; the engine's clocks bound a node that does not answer and a line that stands still (`docs/boundary-api.md`, 「The clocks」) |
 | `bot/bmo-server/src/verbs/voice/{mod,brief,runner,hand}.rs` | `src/briefing/` and the `bmo-voice` unit command, their colocated tests left out as deferred: the run in agency's ledger, its runner launched there, sends through the receiver, the sanitiser and the gates through the gate, the face through the tool host, the frame on the voice's own listener stream, and a full reading's or a narration's sound kept under the voice's folder |
 | `lang/bmo-lang/src/voice.rs`, `lang/bmo-lang/lang/ko/voice.yaml` | English refusals with codes in `src/briefing/`, English run notes in the runner, and the unit command's own usage; the switch-change sentence stays with the receiver, whose switch it is |
 | `tools/voice/tool.toml` | `synth/tool.toml`, named `synth` after its folder as the tool host requires, its entries still of the `voice` namespace; its `[card]` table is `weights/voice.card.toml`, and its after-deploy sync of the voice nodes is a step of the deployment (`docs/deploy.md`) |
 | the old tool SDK's Python helper the build copied beside the tool | `synth/tool_protocol.py`, the voice's own answer of the tool host's documented call protocol 1, so the voice depends on no other repository's code |
 | `archive/archive/voice-store.ts` | `scripts/lib/store.ts`, the same reads and writes of the voice's own tables on its Postgres database through Bun's SQL client |
-| `bot/bot/voice.ts` | `scripts/lib/voice.ts`: the voice's entries run as `synth/voice-tool.py` directly rather than through the tool host, a sound's length read by `music-metadata`; the gate stage names, the transcript re-export and the voice environment's path, which no script reads, are left out, and the seed names are `data/ko/voice-names.toml` |
+| `bot/bot/voice.ts` | `scripts/lib/voice.ts`: what the scripts read of a voice folder and of the policy |
 | `bot/bot/voice-node.ts` | `scripts/lib/voice-node.ts`: a node's target and login are the node service's (`scripts/lib/node.ts`), a hub node is reached through its hub (`scripts/lib/hub.ts`, `scripts/lib/node-shell.ts`), and a call waits on the asker until it ends; what only the old briefing runner used (a line taken back, stand-in node takers) is left out |
 | `bot/bot/voice-prompt-check.ts` | `scripts/lib/voice-prompt-check.ts`, its lines read from `data/<language>/voice-prompt-check-lines.json` |
 | `tools/voice/bmo/voice-node.ts` | retired with the Fish S2-Pro voice server; `scripts/voice-speech.ts` builds, feeds and places the speech server |
@@ -274,8 +274,8 @@ Files whose work this repository does another way, each named with what does it 
 | `tools/voice/bmo/voice-names.ts` | `scripts/voice-names.ts`, its usage and listing in English |
 | `tools/voice/bmo/voice-prompt-check-lines.json` | `data/ko/voice-prompt-check-lines.json` and `data/en/voice-prompt-check-lines.json`, the first Korean line no longer addressed to a person |
 | `tools/voice/bmo/package.json`, `tools/voice/bmo/bunfig.toml` | `scripts/package.json` and `scripts/tsconfig.json`; the old bunfig held only test preloads, and the tests are deferred |
-| `bot/bot/voice-train.ts` | `scripts/lib/voice-train.ts`: what stands on a card is the node card arbiter's answer rather than the driver's process list, a node without an arbiter takes no step, and the step runs inside the arbiter's turn client, holding the voice's turn and the card lock |
-| `tools/voice/bmo/voice-train.ts` | `scripts/voice-train.ts`: every node is the node service's list, the record stands under the script studio's data root as `docs/script-studio.md` names it, and the choosing lock under the voice folder's `locks/` |
+| `bot/bot/voice-train.ts` | retired with the Fish S2-Pro voices: a voice is trained outside this repository |
+| `tools/voice/bmo/voice-train.ts` | retired with the Fish S2-Pro voices, the same way |
 | `tools/voice/bmo/voice-lines.ts` | `scripts/lib/voice-lines.ts` and the command `scripts/voice-lines.ts`: the emotions are `policy/voice.toml`'s, the names the voice name table's, the kinds, bands, meta words and banned words the language material's, the Codex model, effort and id prefix the run's own flags, and its messages English |
 | `tools/voice/server/Cargo.toml`, `tools/voice/server/Cargo.lock` | the root `Cargo.toml` and `Cargo.lock`, the studio's server a module of the one crate and `script-studio` its binary; the password hashing it no longer needs is gone, and the archive drivers with it |
 | `tools/voice/server/src/{lib,main}.rs` | `src/studio/mod.rs` and `src/bin/script-studio.rs`: the data root's default is the voice folder's `studio/`, the generated screen's the release's `studio/client/.output/public`, and the deployment's own values the settings' `[studio]` section |
@@ -315,9 +315,8 @@ Files whose work this repository does another way, each named with what does it 
 
 The voice's Python files keep their work as it was; their paths name this repository's layout, their log lines
 are English, and the names of machines, agents and people are gone from their comments. Their Korean that stays is
-data: the spoken spellings the intelligibility measure normalises to, the measure's sentences, the line a freshly
-loaded model speaks and drops, the Hangul range a sentence's language is read by, and the emotions the briefing
-entry's schema allows.
+data: the spoken spellings the intelligibility measure normalises to, the measure's sentences, the Hangul range a
+sentence's language is read by, and the emotions the briefing entry's schema allows.
 
 The launch a briefing goes through stood in the old `bot/bmo-server/src/chat/voice.rs`, a file the receiver
 carries: its launch, its switch and voice checks and its runner command are the voice's and stand in
@@ -373,7 +372,7 @@ The tables are taken from the old archive schema (`archive/bmo-archive/src/migra
 
 | Old key | Readers in the old repository | Here |
 |---|---|---|
-| `chat-round.toml` `[voice]` `run_cap_ms` | the briefing runner, `voice say`, the TypeScript voice library, and the receiver's briefing launch | not carried: no clock bounds a line by its length (`docs/voice-plan.md`, 「What a long line takes of the card」), so there is no value for any reader to hold; the engine's own clocks are its policy (`docs/boundary-api.md`, 「The clocks」) |
+| `chat-round.toml` `[voice]` `run_cap_ms` | the briefing runner, `voice say`, the TypeScript voice library, and the receiver's briefing launch | not carried: no clock bounds a line by its length (`docs/voice-plan.md`, 「The speech server」), so there is no value for any reader to hold; the engine's own clocks are its policy (`docs/boundary-api.md`, 「The clocks」) |
 | `chat-round.toml` `[voice]` `failed_kind`, `emotions` | the briefing runner and launch; the receiver | owned by this repository in its own policy file (step 8). The receiver's copy is a contract gap the receiver takes up: this repository is lower in the dependency direction, so the receiver reads the value through this repository's API (`docs/boundary-api.md`) |
 | `chat-round.toml` `[voice]` `none`, `launch`, `waiting`, `untitled`, `titled`, `switch_intent`, `switch_kind`, `switch_ttl_ms` | the receiver alone | not carried: the receiver's |
 | `ssh.toml` (the batch login options) | node reaching | not carried: read through bmo-node's login route |
@@ -383,7 +382,7 @@ The tables are taken from the old archive schema (`archive/bmo-archive/src/migra
 | Old unit | Here |
 |---|---|
 | `tools/voice/services/bmo-script.service` (the script studio) | `deploy/` (step 17) |
-| the per-node voice server unit written by `tools/voice/bmo/voice-node.ts` | its template stays with the node scripts (step 11) |
+| the per-node voice server unit written by `tools/voice/bmo/voice-node.ts` | retired; `scripts/voice-speech.ts` writes the speech server's unit on each node |
 | none in the old repository: the briefing runtime ran inside the bot's own process | a `bmo-voice.service` of this repository's own (step 17) |
 
 ## Data folders
@@ -391,9 +390,7 @@ The tables are taken from the old archive schema (`archive/bmo-archive/src/migra
 | Old place under the data root | Here, under the data root's `voice/` folder |
 |---|---|
 | `voices/` (the trained voices: LoRA weights and settings, reference clips, continuation prompt clips; about 448 MB) | `voice/voices/`, declared in `weights/`, never committed |
-| `locks/voice-synth.lock`, `locks/voice-node-<node>.lock` | `voice/locks/` |
+| `locks/voice-synth.lock`, `locks/voice-node-<node>.lock` | not carried: the arbiter's master grants the card a line is spoken on |
 | `env/voice.token` (the bearer token voice node servers check) | `voice/voice.token` |
 | `news-brief/` | not carried (row #1863) |
 
-The Fish S2-Pro base weights stand on each voice node, installed by the node scripts, and are declared in `synth/engine.toml`
-as well.

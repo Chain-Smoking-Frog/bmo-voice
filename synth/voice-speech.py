@@ -38,7 +38,7 @@ from pathlib import Path
 MODEL = "supertonic-rvc"
 # The rate every line is answered at: OGG/Opus takes no 40 kHz, which many RVC voices are made at.
 RATE = 48_000
-# Where a line is cut into the sentences whose pitch is matched one by one, as the mouth cuts one.
+# Where a line is cut into the sentences whose pitch is matched one by one, as they are read.
 SENTENCE_END = re.compile(r"(?<=[.?!…])\s+|\n+")
 SENTENCE_PAUSE = 0.3
 # Supertonic reads a sentence whole and fails on one past about 70 seconds of sound, so a longer one is cut at its spaces.

@@ -1,28 +1,19 @@
 # The voice
 
 How a text becomes sound: the synthesiser, the speech API a line is asked of, how a written
-line is made a script for speaking, the trained voices and their table, where the voices are trained, and the voice servers on
-the voice nodes. What a caller does with the sound is the caller's.
+line is made a script for speaking, the voices and their table, and the speech server on the voice nodes. What a
+caller does with the sound is the caller's.
 
 ## The synthesiser
 
-- **Fish Audio S2-Pro is the one synthesiser the voice nodes run.** A voice of it is a LoRA fine-tune of S2-Pro's
-  slow autoregressive model on an agent's own recorded lines (「The voices」), at 48 kHz, with no reference clip: the
-  voice is carried by the adapter alone. A voice of a speech API is spoken by that API's own model (「Which road
-  speaks a line」).
+- **Supertonic 3 with an RVC voice over it is the one synthesiser the voice nodes run,** behind the speech server
+  (「The speech server」), as the model `supertonic-rvc`. A voice of a speech API is spoken by that API's own model
+  (「Which road speaks a line」).
 - **Where a line's voice cannot speak it, nothing is said.** There is no other synthesiser to fall back on.
 - **Fish S2-Pro and VoxCPM2 are retired.** Their voices stay under the voices folder as data, a VoxCPM2 one known
   by holding no `voice.toml` (「The voices」), and none of them is served: a synthesis or a briefing naming one is
   refused 422 `retired-voice` (`docs/boundary-api.md`, 「Errors」). The engine a voice must name to be spoken is one of
   the policy's `engines` (`policy/voice.toml`): `openai-speech`.
-- **What it costs:** the server's process peaks at about 11,100 MiB while it speaks a line, and up to 11,800 MiB for a
-  piece of about a thousand frames, about 10.3 GiB of it resident once the model is loaded, so a voice node lends a 12 GB card whole for as long as the model is up; a smaller card
-  does not take it. On an RTX 4070 it makes about 25 frames a second, a little faster than real time: about 1.1
-  seconds of sound for every second of speaking, once the frame step is compiled (「How the model is loaded」).
-- **What fits it in 12 GB** is the mouth's own way of loading the model (「How the model is loaded」).
-- **The licence:** S2-Pro's weights, and every adapter trained on them, are under the Fish Audio Research
-  License: research and non-commercial use only. A voice spoken for a paying service needs Fish Audio's own
-  agreement first.
 
 ## The environments
 
@@ -33,10 +24,9 @@ the voice nodes. What a caller does with the sound is the caller's.
     the CUDA build of torch from its own index;
   - **the speech environment,** `bmo-voice/applio/.venv` on each voice node, which the speech server runs on
     (「The speech server」).
-- **`BMO_VOICE_PYTHON` and `BMO_ASR_PYTHON`** name the encoder's and the recogniser's interpreter, and
-  **`BMO_VOX_PYTHON`** the mouth's, for a process that runs the tool entry itself, a run by hand or a test; a call
-  through the tool host carries none of its caller's variables, and each runs on its environment under the call's
-  home.
+- **`BMO_VOICE_PYTHON` and `BMO_ASR_PYTHON`** name the encoder's and the recogniser's interpreter, for a process
+  that runs the tool entry itself, a run by hand or a test; a call through the tool host carries none of its caller's
+  variables, and each runs on the voice environment under the call's home.
 - **No interpreter at all** is a failure.
 
 ## Which road speaks a line
@@ -55,38 +45,21 @@ the voice nodes. What a caller does with the sound is the caller's.
   spoken and the failure is the member's state.
 - **A session kept off the engine's port, the chat agent among them,** reads which nodes are listed and whether
   their speech servers answer through the hosted tool `voice/servers` (`docs/boundary-api.md`, 「The hosted tool」).
-- **`synth/voice-fish.py`** is the trained voice's mouth, both on a card of the machine it runs on and as the voice
-  server.
-- **`synth/voice-encode.py`** is the encoder: it loads no model, takes a wav a mouth spoke and writes it as
-  OGG/Opus, with nothing laid over the voice.
+- **`synth/voice-encode.py`** is the encoder: it loads no model, takes a reference recording's wav and writes it as
+  OGG/Opus, with nothing laid over the voice (`docs/boundary-api.md`, 「Encodings」).
 - **No formatting gate:** sound has no markup. The line is made a script for speaking instead (「A line is spoken
   as a script」).
 
-## One at a time on the operations machine's card
-
-- **A line spoken there loads a model per call:** no daemon holds one, so each line pays the load.
-- **Callers queue** in front of one lock file, `voice/locks/voice-synth.lock`, so only one goes onto the card at a
-  time. The lock stands in the `voice/mouth` entry, in front of the synthesiser and nowhere else, so no caller
-  reaches the card without it.
-- **A caller's stop reaches the synthesiser:** a caller that stops a call closes it, and the call's process group
-  ends, the synthesiser and its hold on the lock with it.
-- **A voice server queues for itself:** a line sent to it takes no lock here, and the server speaks one line at a
-  time behind a lock of its own.
-
 ## The voice as a tool
 
-- **`synth/tool.toml` declares the voice's entries,** four of the `voice` namespace, each for the system alone:
+- **`synth/tool.toml` declares the voice's entries,** two of the `voice` namespace, each for the system alone:
   never shown to a session, called through the tool host's control socket.
-  - **`voice/mouth`** speaks one line on this machine's card, where the engine environment stands: the words or a
-    file holding them, where the sound goes and where its wav is kept where asked, and the voice row's checkpoint,
-    seed, delivery and sentence switch. It stands in the card's line itself, waiting for the lock
-    however long the lines ahead of it take.
   - **`voice/encoder`** writes a wav as OGG/Opus, in no line, since the card is not touched.
   - **`voice/transcriber`** takes spoken files down in one language, each answered with what was heard, in the
     order given, on the card where it is free and on the processor otherwise (「Where a transcription runs」).
 - **Its executable is `synth/voice-tool.py`,** on the system's `python3` and the standard library alone, placed
-  with the mouth, the encoder and the transcriber it runs and the tool host's Python helper; each file it runs runs
-  on the voice environment's interpreter.
+  with the encoder and the transcriber it runs and the tool host's Python helper; each file it runs runs on the voice
+  environment's interpreter.
 - **No clock bounds a call:** the manifest declares no span and the tool host keeps none, so a call ends when its
   work ends, fails, or its caller stops it.
 
@@ -108,8 +81,8 @@ the voice nodes. What a caller does with the sound is the caller's.
 
 ## Encoding
 
-- **A voice message is OGG/Opus.** libsndfile writes it directly, so the mouth writes that format with
-  `soundfile`, and neither it nor a voice node needs ffmpeg or sox.
+- **A voice message is OGG/Opus.** libsndfile writes it directly, so the encoder and the speech server write that
+  format with `soundfile`, and neither needs ffmpeg or sox.
 
 ## A line is spoken as a script
 
@@ -143,7 +116,7 @@ the voice nodes. What a caller does with the sound is the caller's.
 ### Which language a line is said in
 
 - **A line is said in one language, whole,** and its spoken words are made and checked in it
-  (`docs/boundary-api.md`, 「The spoken words」). The mouth speaks a line whole; S2-Pro reads both languages.
+  (`docs/boundary-api.md`, 「The spoken words」). A line is handed to its voice whole.
 - **A caller that names the language decides it.** Where none is named, the line's written words do, a briefing's
   script or a synthesis's text: each word between spaces that holds a Hangul letter is a Korean word, and each
   other word holding a Latin letter an English one.
@@ -283,164 +256,25 @@ the voice nodes. What a caller does with the sound is the caller's.
 - **A speech API's voice is a declaration.** Its folder under the voices folder holds `voice.toml` alone, with
   `engine = "openai-speech"` and a `[speech]` table: `address`, the API's base address, `model` and `voice`, as the
   API knows them, and `key_file?`, the file under the data root's `env/` whose key is sent as the bearer.
-- **A trained voice is a LoRA fine-tune of S2-Pro** on an agent's recorded lines: an adapter on each attention and
-  feed-forward linear of the slow autoregressive model, the fast one and the codec left as they are. Its folder
-  under the voices folder holds:
-  - **`voice.toml`,** which says what the voice is: its engine, the run and step its adapter was trained at, the
-    words of each delivery clip it has, and the temperature and top-p every line of it is sampled with;
-  - **`lora.pt`,** the adapter: its two matrices for each linear it names, and the scale they are added at;
-  - **`reference.wav`,** where the voice has one: its delivery clip in its own language, takes of its own or the
-    recorded speech it was trained on;
-  - **`reference.<language>.wav`,** where the voice has one: its delivery clip for lines of another language, a
-    take of its own in that language, `reference.en.wav` for English.
-- **The adapter carries the voice, and a delivery clip carries how it speaks.** The adapter alone gives the
-  timbre; the pitch, pace and mood of a line asked bare are whatever the model draws for that text, so two lines
-  differ. A voice whose folder holds `reference.wav`, with the words it says as `reference_words` in its
-  `voice.toml`, has every piece of every line asked with that clip in the place S2-Pro reads a reference from, so
-  every line and every piece of it is spoken the way the clip is. The clip is whole sentences that end on the
-  voice's own fall, since the model ends a piece the way its reference ends: a take of the voice's own asked bare,
-  or lines of the recorded speech its adapter was trained on, cut at the quiet after them. A server reads a clip's codes once and keeps them on the host through
-  every load after; a clip it could not read is read again by the next line, and the line is spoken without it. A voice with no clip speaks its first piece bare. The row holds no
-  reference either way.
-- **A line is spoken on the clip of its language.** A voice's clip carries its language's accent into every line
-  spoken on it, so a line in another language than the voice's own is spoken on that language's clip,
-  `reference.<language>.wav` with its words as `reference_words_<language>`, where the folder holds both, and on
-  the voice's own clip otherwise. A Korean line is spoken on the Korean clip, an English line on the English one.
 - **The voices table says which one speaks** (`docs/store.md`): one row per voice, at most one current. The current
   voice is the chat agent's where its registration names none.
-- **The instruction is the row's to change:** `scripts/voice-install.ts --style <name> '<words>'`. The mouth puts it
-  in brackets before the words, where S2-Pro reads a tag it is given; it is never spoken aloud.
-- **The seed is the row's too:** `--seed <name> <n>`. A seed names one delivery of one line; every piece of the line
-  is spoken on it, so the same line, seed and settings give back the same take every time on one server; a
-  server compiled apart may give another (「How the model is loaded」).
-- **Whether a line is spoken a sentence at a time is the row's too:** `--sentences <name> on|off`. On, the line is
-  cut at its sentences, each spoken on the row's seed with 0.3 seconds of silence between two; off, in passes of
-  whole sentences. Either way a sentence too long for one piece is cut at its clauses (「What a long line takes of
-  the card」).
-- **How a piece ends and meets the next.** A piece is what one call to the model speaks. It ends where the model
-  closes its turn, is levelled to the line's loudness (「What the sound carries」), and both its edges are faded over
-  10 ms on a raised-cosine curve.
-- **A line is one voice from its first piece to its last.** Every piece after the first is spoken on from the line's
-  first piece (「What a long line takes of the card」), so the timbre, pitch and pace the first piece took carry through
-  the line rather than being drawn afresh at every sentence.
 - **No served voice takes a continuation prompt.** `--prompt` and `--prompt-en` are refused; the prompt columns
   stand only on the retired VoxCPM2 rows.
-- **A voice joins by name:** `--add <name> --checkpoint <dir>` copies its folder's `voice.toml`, and a trained
-  voice's `lora.pt`, under the voices folder and adds a row, the current one where the table held none and not
-  current otherwise. A folder whose `voice.toml` names an engine the policy does not is refused, as is a speech
-  API's whose `[speech]` table names no `address`, `model` or `voice`. Listed with no flag,
-  the script shows every voice, marks the current one and says which are retired. **Switching is one command:**
-  `--use <name>` makes that row the one current, and a retired row is refused.
-
-### How the model is loaded
-
-- **On the first line,** not at start, and again on the first after the server gave way (「How it holds the card」),
-  from the base weights on the node (「Where the weights live」), in bf16.
-- **The adapter is folded into the weights on the host,** before anything goes on the card: each linear it names
-  gets its two matrices' product at the adapter's scale added to its weight, in fp32, written back in bf16. A line
-  in another voice loads the base again.
-- **The context is 3,072 tokens:** 2,048 of them are what one piece may generate, about 95 seconds of sound, and
-  the 1,024 left take its prompt, which with no reference clip is the text and a few markers.
-- **The codec's attention masks are made at each of its transformers' own block length,** not the 32,768 its code
-  builds them at, which would take 4 GiB of the card for lengths no piece reaches.
-- **The codec is cast to bf16 on the host and put on the card once,** so the card never holds a float32 copy beside
-  it.
-- **The card's memory is mapped in segments that grow and shrink** (PyTorch's expandable segments), set by the mouth
-  before torch is first imported: what one pass frees is used again whole by the next rather than left in pieces
-  too small for it. A line peaks about 450 MiB lower than in fixed blocks, and a piece of about a thousand frames
-  still has its codec pass on the card.
-- **The frame step is compiled and replayed as one CUDA graph.** What makes one frame of a piece once its prompt is
-  read, the slow model's token and the fast model's ten codebooks with the sampling among them, is fish-speech's own
-  decode step, compiled by inductor at its fixed shapes the first time a piece is spoken after a start, then
-  captured as one CUDA graph and replayed frame after frame. The prompt's own pass is not compiled: its length is
-  the piece's.
-  - **Its shapes never change:** its attention reads the whole context, masked to what the piece has written.
-  - **Each kernel runs in the fastest configuration the node measured for it,** the measurements kept beside the
-    compiled kernels. Kernels measured apart do their arithmetic in another order, so a seed may give another take
-    of a line on another node or after a start: the voice and its intelligibility are the same, measured against
-    the step uncompiled (an ECAPA likeness of 0.94 to 0.98 and a character error rate within the uncompiled draws),
-    the take is not.
-  - **What it buys,** measured on a 4070 against the same step uncompiled: about 25 frames a second against 12.2, a
-    1,664-character line in 181 seconds against 352.
-  - **What it costs:** compiling takes two to three minutes the first time on a node and about half a minute
-    after that, which reads the compiled kernels back from `bmo-voice/compiled/` on the node's home disk (the
-    unit's `TORCHINDUCTOR_CACHE_DIR`). The first line after a start pays it. A load after the server gave way, or for
-    another voice, does not (「The model's frame stays」 below). The graph takes about 50 MiB of the card beside the
-    model.
-  - **The graph reads the weights and the key-value caches where they stood when it was captured,** so it is let go
-    before either is let go, before a long piece's codec pass and as the model is let go, and captured again by the
-    next frame, in under a second. What was compiled stays across the lines of every thread for as long as the
-    server's process does.
-  - **The model's frame stays when its weights go.** Giving the card away empties every tensor the model holds and
-    lets the codec go, and keeps the model's own modules, which then hold no weight, with the step compiled for
-    them. The next load reads the weights as any load does and puts them into those same modules, so the compiled
-    step still stands for them and only the graph is captured again: a load after giving way costs the weights and
-    under a second more, where compiling again cost about thirteen seconds a line. The frame holds nothing on the
-    card and next to nothing on the host.
-  - **A server whose step is compiled again all the same goes back to letting everything go.** Where the first
-    capture after such a load takes more than five seconds, the step was compiled again, so keeping the frame bought
-    nothing: from then on that process lets the frame and what was compiled go with the weights, as a load that
-    could not put its weights into the kept frame does at once, and as a first line on a kept frame that fails
-    does, said once in the server's log.
-  - **A frame step that fails to compile is taken uncompiled** for the rest of the process, said once in the
-    journal, its attention on the card's fused kernels rather than the plain one fish-speech's generator asks for,
-    which uncompiled is about 3% faster.
+- **A voice joins by name:** `scripts/voice-install.ts --add <name> --checkpoint <dir>` copies its folder's
+  `voice.toml` under the voices folder and adds a row, the current one where the table held none and not current
+  otherwise. A folder whose `voice.toml` names an engine the policy does not is refused, as is one whose `[speech]`
+  table names no `address`, `model` or `voice`. Listed with no flag, the script shows every voice, marks the current
+  one and says which are retired. **Switching is one command:** `--use <name>` makes that row the one current, and a
+  retired row is refused.
 
 ## Where the weights live
 
-- **The voices stand under the data root's `voice/voices/`** (`weights/checkpoints.toml`), never in an experiment's
-  directory, which another job may prune; the data root is outside every checkout and carried by the deployment's
-  backup. Only what speaking needs is copied: a voice's `voice.toml` and `lora.pt`. The retired VoxCPM2 voices keep
-  what they were installed with.
-- **The base weights** are `fishaudio/s2-pro` at the revision `synth/engine.toml` pins, each of its files there with
-  its size and SHA-256: the model's two shards and their index, the codec, the configuration and the tokenizer's
-  files. The operations machine holds them in its Hugging Face cache, as that revision's snapshot; the repository is
-  gated, so the snapshot is fetched there once with the owner's own Hugging Face sign-in, or copied from a machine
-  that holds it.
-- **On a voice node** they stand under `bmo-voice/s2-pro/` in the account's home, on the disk the home is on and
-  never another.
-
-## Where the voice is trained
-
-- **On the nodes an experiment's pipeline names,** in the environment the experiment brings with it. An experiment stands on its home, the node named with `--home`,
-  under `bmo-voice-train/` in the account's home: the training code a run imports and `experiments/<run>/`.
-- **The copy under the script studio's data root is the record,** `experiments/<run>/` there, and the one place an
-  experiment's scripts are written; what a run executes is carried out to the node it runs on.
-
-### Placing a step on a card
-
-- **`scripts/voice-train.ts` runs one step of an experiment on a card and brings its results home.** It works
-  from the operations machine, where every node is reached.
-  - `nodes` says, for every node the node service lists or each one `--node` names, whether it carries the voice
-    environment and a card arbiter, what stands on its card, and whether the card is its own or shared with the
-    voice server.
-  - `run --experiment <name> --step <label> --node <name>… --home <name> [--carry <path>]… [--bring <path>]… --
-    <command…>` does one step from start to end on one of the nodes it names.
-- **A card is the node's card arbiter's to tell about and to hand over** (bmo-arbiter's `docs/api.md`, 「The
-  card」, `docs/node-arbiter.md`, 「The hold」): its card read on the node's loopback names the card as the driver
-  sees it, the pids holding the card lock, the claim standing and the tickets in line. A node whose arbiter does
-  not answer, or names no card the driver sees, takes no step.
-- **A node takes a step while no other training step runs there,** whoever else holds, claims or waits for its
-  card: the step asks the arbiter for its turn and waits in the node's queue, and what stands on the card is the
-  arbiter's to move. A step waits, asking once a minute, only while every node it may use runs a training step.
-- **An idle card is chosen before a busy one, and among either a card of its own before the voice server's.** A card
-  is idle when the arbiter names no claim on it, nobody but the voice server holds its lock, and nobody is in line
-  for it but to rest. Choosing a card is done by one runner at a time, under `voice/locks/voice-train.lock`, so steps
-  launched together never pick the same card. The step is told in `BMO_VOICE_CARD`: `own` or `shared`.
-- **The step takes its turn on the card through the arbiter's turn client** (「The turn client」), as the voice, at
-  the services' tier the arbiter's covenant gives training (bmo-arbiter's `docs/node-arbiter.md`, 「Priority and
-  yielding」). It waits for the turn, holds the card lock from its start to its end without giving way, and lets go
-  as it ends. What stands on the card when it asks gives way as the arbiter's rules say: a voice server resting
-  there, as it gives way to any occupant that asks; a server of the same tier that yields by its process, such as an
-  image engine, stopped by the card master while no demand stands on it and started again once the step has ended
-  (bmo-arbiter's `docs/placement.md`, 「Yielding by the process」); one in the middle of a request, once that
-  request ends; and a claim, once it ends.
-- **What the step needs is carried before it starts:** the experiment's folder but for what its runs write, and every
-  path `--carry` names, wherever the node lacks a file or holds a different one; then the record's top-level files.
-- **The step runs apart,** as the transient user unit `bmo-voice-train-<experiment>-<step>`, its output in
-  `steps/<step>.log` and its exit in `steps/<step>.code`; what `--bring` names comes back once it ends, and every step
-  leaves a line in the record's `steps.log`. The runner looks at the step every half minute until it has an exit or
-  its unit has gone; a node that does not answer a look is looked at again, however long it stays out of reach.
+- **The voices stand under the data root's `voice/voices/`** (`weights/checkpoints.toml`), outside every checkout and
+  carried by the deployment's backup. A speech API's voice is its `voice.toml` alone; a retired voice keeps what it
+  was installed with.
+- **The speech server's voices stand under `voice/speech-voices/`** there, the record every voice node's copy is
+  pushed from (「The speech server」).
+- **The models the speech server reads and converts with** are fetched on each node by its `setup`.
 
 ## The voice nodes
 
@@ -473,92 +307,8 @@ the voice nodes. What a caller does with the sound is the caller's.
   while every card of `voice` is in use or held by a claim or a lower tier, or while the master is not reached.
 - **The node is reached through its own shell,** `ssh` for an ssh node and the hub's exec for a hub node, as the node
   service's target gives it (`docs/boundary-api.md`, 「The speech API」).
-- **A granted node out of reach fails the line at once,** naming the node and what it met. It is not spoken on the
-  operations machine's card instead: a line quietly spoken elsewhere would hide the fault.
-
-### What it answers
-
-- **Every call carries the bearer token,** `voice/voice.token` under the data root, its copy on every node; it never
-  goes into a database, a log, a command line or an environment variable.
-- **`POST /speak`:** a line and the voice as a name under the voices root, with `seed`, `style`, `sentences` and
-  `language`, the language the line is said in, which picks its delivery clip (「The voices」). The
-  answer is the spoken line as a 48 kHz 16-bit wav, peak-matched, with its length, load time, speaking time and
-  checkpoint in its headers. The line is spoken whole however many characters it holds; only the request's body is
-  bounded, at 1 MiB, read no further than that. A path leaving the voices root, a voice the node does not hold, a
-  voice whose `voice.toml` names another engine, nothing to say, a `style` carrying a bracket or longer than 300
-  characters, or a `language` that is not two or three lower-case letters is refused before any model loads.
-- **`GET /health`:** the checkpoint loaded, whether a line is being spoken, whether the model is on the card, the
-  device and VRAM held, the card's free memory (asked of `nvidia-smi`, opening no CUDA context), whether
-  other work holds the card lock (read from the kernel's lock table, never by taking it), whether the server holds
-  the card between lines, and whether it has room: 11.0 GiB free to load the model, the memory the server's own
-  process holds on the card counted as free, since it is the server's to use and stays on the card after the model
-  is let go.
-- **`503`:** the node's card arbiter gives the voice no place on the card; nothing was loaded or spoken.
-- **`500`:** the line failed while it was spoken. The answer names the failure's kind, its message and the frame of
-  the mouth's own code it was raised in, which the engine writes into the synthesis's failure; the node's journal
-  holds the whole traceback.
-- **A line's words are never logged** on the node.
-
-### How it holds the card
-
-- **The model stays on the card between lines** until another occupant asks for the card, and off the card it stands
-  nowhere: the server keeps no copy of it in host memory, pinned or not, so a card given away costs the node's memory
-  nothing beside the server's own process. The next line loads it from the disk (「How the model is loaded」). The
-  key-value caches are scratch every piece writes before it reads: they stay on the card from piece to piece while
-  the model stands, are let go before a long piece's codec pass (「What a long line takes of the card」) and with the
-  model, and are made again, on the card, by the next piece.
-- **After each line** the server asks the arbiter whether the next line waiting still stands first; while it does,
-  that line is spoken with the model still up. **With no line waiting the turn rests,** the model and the lock kept.
-- **It gives way the moment another occupant asks** or a claim begins: the model's weights are let go whole, off
-  the card and out of host memory, its frame kept without them (「How the model is loaded」), the C heap trimmed, and
-  the lock and the ticket are given back. With no model left
-  to rest on the card, the server asks for no ticket until its next line comes.
-- **A line being spoken is never given way under:** the model is let go only between lines, under the line's own lock,
-  once the line in hand has ended. A line that was waiting behind it when the card went elsewhere asks in line for
-  the card and loads the model when its turn comes.
-- **The card lock is `~/.gpu.lock`,** held under `flock` by every service that puts work on the card; it goes with
-  the process, so a server that falls over never leaves the card locked.
-- **The model loads on the first line,** not at start (「How the model is loaded」), on the first line after the server
-  gave way, and on a line in another voice. A line comes back the same whichever way the model stood.
-- **A line that fails lets the model go whole,** and so does a load that failed half way.
-
-### What a long line takes of the card
-
-- **No count of characters bounds a line.** The mouth speaks a line piece by piece, so what a line takes of the card
-  is what its longest piece takes; what grows with the line is only the sound held in host memory until it leaves,
-  about 10 MiB a minute, and the time it takes, which no clock bounds while its pieces keep coming. The engine bounds the line itself, at the
-  30,000 characters of spoken words a synthesis holds (`docs/boundary-api.md`, 「Syntheses」), and hands it to one
-  server whole.
-- **A line is cut into pieces:** a row that speaks a sentence at a time speaks each sentence as one piece, and any
-  other row speaks a line in passes of whole sentences of up to 240 characters, 0.3 seconds apart.
-- **No piece is longer than 340 characters.** A sentence longer than that is cut at its clauses — after a comma, a
-  semicolon, a colon or a dash before a space — and its clauses gathered in order into parts each as long as it can
-  be within 340, each part one piece; a clause longer than 340 alone is cut at the last space within the limit. A
-  cut never leaves a word out and never falls inside one. The bound is what the codec takes of the card: it makes a
-  piece's sound from its frames in one pass, its memory growing with the piece's length, beside the 9.4 GiB the
-  model and the codec keep. On a 4070 the sound of 1,000 frames fits beside them alone and 1,050 does not; dense
-  text, English names and figures among Korean, runs up to 2.7 frames a character, so 340 characters is at most
-  about 920 frames, and far inside the 2,048 a piece may generate.
-- **The key-value caches stay on the card from piece to piece,** 453 MiB at the context above, so the frame step's
-  graph stands for the whole of a card turn. They are let go, with the graph, and the allocator's cache emptied,
-  only before the codec pass of a piece of more than 600 frames: on a 4070 the sound of 750 frames fits beside the
-  caches and 800 does not, and 600 leaves a fifth of that to spare.
-- **Every piece carries one reference, the same through the line.** Where the voice has a delivery clip
-  (「The voices」), that clip is the reference of every piece, the first among them: its words and the codes the
-  codec reads from it as the model is loaded. Where it has none, the first piece of a line is asked as a bare
-  conversation, its text and nothing more, and every later piece is asked with the first piece as its reference: its
-  words and the codes the model generated for them, in the place S2-Pro reads a reference from. The model ends a
-  piece the way its reference ends, so a reference cut short makes the piece after it stop short too; a piece asked
-  bare ends on the voice's own fall, so only such a piece is ever carried. One sentence's sound is all the prompt
-  holds, inside the 1,024 tokens the context leaves it; a piece whose text would not fit beside the first piece is
-  asked bare. Every piece is spoken on the line's seed.
-- **A piece that stops short is spoken again.** A piece whose voice is still loud in its last 30 ms, within
-  30 dB of its loudest frame, with under 100 ms after its last loud frame, was ended by the model before its last
-  syllable fell away. It is asked once more on the same reference, on the seed after the line's, so its delivery
-  stays the line's; only where that take stops short too is it asked with no reference, on the line's seed, and
-  that one is kept.
-- **A piece the card runs out of memory for is spoken once more,** as its sentences one by one on an emptied cache,
-  each cut at its clauses into parts of at most 170 characters; only a second shortfall fails the line.
+- **A granted node out of reach fails the line at once,** naming the node and what it met. It is not spoken elsewhere
+  instead: a line quietly spoken elsewhere would hide the fault.
 
 ## The speech server
 
@@ -596,7 +346,8 @@ the voice nodes. What a caller does with the sound is the caller's.
   card」) once, without waiting: where it gets it, the converter runs on the card until the line ends; otherwise, and
   again from the start where the card runs out of memory, it runs on the processor. Supertonic runs on the
   processor. It asks the card arbiter for no turn and never makes a resting model give way, the engine holding a
-  card of `voice` from the master for each line it forwards, and between lines nothing of it is on the card. The line's words are never logged.
+  card of `voice` from the master for each line it forwards, and between lines nothing of it is on the card. The
+  line's words are never logged.
 - **Its environment** is `bmo-voice/applio/`, Applio checked out at the commit `synth/speech.toml` pins with its
   virtual environment inside, which also holds the Supertonic package that file pins; Supertonic's model stands in
   `bmo-voice/supertonic/`.
@@ -620,13 +371,16 @@ the voice nodes. What a caller does with the sound is the caller's.
 - **What it takes of a card:** a line's process peaks at about 3,300 MiB at the longest sentence, and nothing of it
   stays between lines; the card declaration (`weights/voice.card.toml`) asks 3,800 MiB.
 
+### How it holds the card
+
+- **The card lock is `~/.gpu.lock`,** held under `flock` by every service that puts work on the card; it goes with
+  the process, so a process that falls over never leaves the card locked.
+
 ## What the sound carries
 
 - **Nothing is laid over the voice:** no band filter, bit reduction, noise or imitation, on any road. The one change
-  is the rate: the codec speaks at 44.1 kHz and OGG/Opus is written at 48 kHz, so the mouth resamples the line once,
-  band-limited, before it leaves.
-- **Every piece is levelled to one loudness** before the line is joined: its RMS over its voiced frames, those
-  within 40 dB of its loudest, is brought to −20 dBFS, so no sentence stands louder or quieter than the next.
-- **The mouth then matches the whole line's peak to 0.95,** one gain for all of it, and **the encoder only ever
-  lowers:** a sound over the ceiling is scaled down whole rather than clipped, one under it written exactly as it
-  arrived. Length is untouched.
+  is the rate: a sentence converted at the RVC voice's own rate is resampled to 48 kHz, band-limited, since
+  OGG/Opus is written at that rate.
+- **A line's level is only ever lowered:** a sound whose peak stands over 0.95 is scaled down whole rather than
+  clipped, by the speech server and by the encoder alike, and one under it is written as it arrived. Length is
+  untouched.

@@ -3,8 +3,8 @@
 # read it (docs/voice-plan.md, 「The voices」).
 
 # Under the runtime data root on the operations machine: every installed voice, a folder per voice holding its
-# `voice.toml` (its engine, where it was trained, the words of its delivery clip), its adapter `lora.pt` and, where it
-# has one, its delivery clip `reference.wav`. The retired VoxCPM2 voices keep their LoRA settings, weights and continuation prompt clips there, never served.
+# `voice.toml`, which names its engine and the speech API that speaks it. The retired Fish S2-Pro and VoxCPM2 voices
+# keep their weights, settings and clips there, never served.
 voices = "voice/voices"
 
 # Under the same root: the retired VoxCPM2 voices' reference clips, one `<key>.wav` each.
@@ -14,15 +14,10 @@ references = "voice/voices/reference"
 # `model.index`. This is the record every voice node's copy is pushed from.
 speech_voices = "voice/speech-voices"
 
-# Under the account's home on a voice node: the server's folder, the copy of the voices pushed to it beneath
-# (`voices/`), the engine environment (`fish-speech/`, its virtual environment inside) and the base weights
-# (`s2-pro/`), which `synth/engine.toml` pins.
+# Under the account's home on a voice node: the speech server's folder, its environment and models beneath.
 node_place = "bmo-voice"
 
 # Under that folder on a voice node: the speech server's copy of `speech_voices`, made the data root's own on every
 # push of the speech server.
 node_speech_voices = "speech-voices"
 
-# The base weights stand on the operations machine as their pinned revision's snapshot in the account's Hugging Face
-# cache, where `setup` carries them to each node from.
-base_model_cache = "huggingface"

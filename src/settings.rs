@@ -225,11 +225,6 @@ impl Settings {
     self.voice_folder().join("voices")
   }
 
-  /// The locks the voice takes: the synthesis on this machine's card, and one per voice node.
-  pub fn locks_folder(&self) -> PathBuf {
-    self.voice_folder().join("locks")
-  }
-
   /// The ledger of the demands of the arbiter's master the service holds, one file each.
   pub fn demands_folder(&self) -> PathBuf {
     self.voice_folder().join("demands")

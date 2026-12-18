@@ -12,13 +12,13 @@ How the repository is laid out, what each part is, and where it runs. Read this 
 | `plugin/` | The harness plugin's skill, `plugin/skills/bmo-voice/`, saying how the hosted voice tools and the MCP server are used |
 | `policy/` | The engine's own policy values, `policy/voice.toml` |
 | `prompts/` | What the engine's own model runs are told: the training lines' writer and the spoken words' deriver. English only |
-| `scripts/` | The node and training scripts, a Bun project of its own: the speech server's setup, push, sync, health, voice install and card adapter on the voice nodes, a voice installed and checked, the voice names, training stages placed on a card, the training lines written |
+| `scripts/` | The node scripts, a Bun project of its own: the speech server's setup, push, sync, health, voice install and card adapter on the voice nodes, a voice installed and checked, the voice names, the training lines written |
 | `src/` | The crate: the settings, the store, the event log, the service's client, the MCP server, the OpenAPI document, the script rules, synthesis and the voice nodes, the routes, a document's narration, the script studio's server, and the `voice-server`, `bmo-voice` and `script-studio` binaries |
 | `studio/` | The script studio's screen (`studio/client/`, a Nuxt project) and its media tools (`studio/lib/` and `studio/scripts/`, Bun and Python), with their records' shared fixtures |
-| `synth/` | What speaks: the Fish S2-Pro mouth and voice server and the engine's pinned install (`engine.toml`), the speech server and its pinned environment (`speech.toml`), the encoder, the transcriber, the tool entries and their schemas, and the frozen package list of the voice environment |
+| `synth/` | What speaks: the speech server and its pinned environment (`speech.toml`), the encoder, the transcriber, the tool entries and their schemas, and the frozen package list of the voice environment |
 | `tests/` | Every test of the repository's crate and of its node scripts, whatever its language |
 | `tools/` | The voice's hosted tools, each a folder of its own with a crate, its manifest, its input schemas and its tests: `tools/servers/`, the `voice/servers`, `voice/generate` and `worker/voice_sound` entries |
-| `weights/` | The declarations of the voice's weights: the voice server's card declaration and where the voices and the base model stand; never the weights themselves |
+| `weights/` | The declarations of the voice's weights: the speech server's card declaration and where the voices stand; never the weights themselves |
 
 A folder stands only once something is in it. The README's folder table names every top-level folder that
 stands, and no other.
@@ -71,7 +71,7 @@ stands, and no other.
   and the archive a narration is attached to.
 - **Every token** stands in its own file under the data root's `env/`, never in the settings, a log, a command
   line or an environment variable.
-- **The node and training scripts** read the same file, and the Python under `synth/` is handed what it needs on
+- **The node scripts** read the same file, and the Python under `synth/` is handed what it needs on
   its command line or standard input.
 
 ## The harness plugin
@@ -84,12 +84,10 @@ stands, and no other.
 
 ## Where things run
 
-- **The operations machine** runs the service, the command, the script studio's server and the node and
-  training scripts, from the testbed's deploy tree (`docs/deploy.md`).
+- **The operations machine** runs the service, the command, the script studio's server and the node scripts, from
+  the testbed's deploy tree (`docs/deploy.md`).
 - **Each voice node** runs the speech server, `synth/voice-speech.py` on its Applio environment, as the user unit
   `bmo-voice-speech.service` the node scripts write there (`docs/voice-plan.md`, 「The speech server」).
-- **A training node** runs a training stage as a transient user unit the training scripts start there
-  (`docs/voice-plan.md`, 「Where the voice is trained」).
 
 ## Tests
 

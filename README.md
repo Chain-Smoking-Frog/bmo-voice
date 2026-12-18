@@ -13,8 +13,8 @@ The voice engine, as one service of its own:
 - **script readings:** a text made speakable by the engine's own reading rules;
 - **the speech server:** Supertonic reading a line and an RVC voice giving it its timbre, on every voice node, set
   up, fed and placed by this repository's node scripts;
-- **voice training:** the lines a voice is trained on, written in the agent's manner, training stages placed
-  on a card through the card arbiter's queue, a trained voice checked and installed;
+- **training lines:** the lines a voice is trained on, written in the agent's manner; the training itself is done
+  outside this repository;
 - **the script studio:** the screen and server where the lines a voice is trained on are recorded from the
   original material, with its Korean language pack in this repository;
 - **briefings:** a line spoken for a room and kept with its room, its line and its moment, told on the event
@@ -32,16 +32,10 @@ The repository holds no weights. A voice node needs:
 
 | What | Where it comes from | Licence |
 |---|---|---|
-| Fish Audio S2-Pro, the base weights | [`fishaudio/s2-pro`](https://huggingface.co/fishaudio/s2-pro) at the revision `synth/engine.toml` pins; `setup` carries it to each node | Fish Audio Research License: research and non-commercial use only |
-| fish-speech, the engine's code | [`fishaudio/fish-speech`](https://github.com/fishaudio/fish-speech) at the commit `synth/engine.toml` pins | its own |
 | Supertonic 3, which the speech server reads with | [`Supertone/supertonic-3`](https://huggingface.co/Supertone/supertonic-3) at the revision `synth/speech.toml` pins; its `setup` fetches it | OpenRAIL-M |
 | Applio, the speech server's RVC converter | [`IAHispano/Applio`](https://github.com/IAHispano/Applio) at the commit `synth/speech.toml` pins | MIT |
 | Whisper, for the transcriber and for measuring a voice | [`openai/whisper-large-v3-turbo`](https://huggingface.co/openai/whisper-large-v3-turbo) | MIT |
-| A trained voice | yours, trained by the scripts here on your agent's recorded lines; or BMO's own, [`ahas-io/bmo-voice`](https://huggingface.co/ahas-io/bmo-voice), copied under the voices folder | as its base: Fish Audio Research License |
-
-**Built with Fish Audio.** The code here is MIT; the S2-Pro weights and every voice trained on them are not, and a
-voice spoken for a paying service, a business's own operations or a hosted API needs Fish Audio's own licence
-first (`docs/voice-plan.md`).
+| A trained voice, an RVC model | yours, or BMO's own, [`ahas-io/bmo-voice`](https://huggingface.co/ahas-io/bmo-voice), which the install fetches | as its Hugging Face page states |
 
 ## Folders
 
@@ -53,13 +47,13 @@ first (`docs/voice-plan.md`).
 | `plugin/` | The harness plugin's skill, `plugin/skills/bmo-voice/` |
 | `policy/` | The engine's own policy values, `policy/voice.toml` |
 | `prompts/` | What the engine's own model runs are told: the training lines' writer, in English |
-| `scripts/` | The node and training scripts, a Bun project of its own: the speech server's setup, push, sync, health, voice install and card adapter on the voice nodes, a voice installed and checked, the voice names, training steps placed on a card, the training lines written |
+| `scripts/` | The node scripts, a Bun project of its own: the speech server's setup, push, sync, health, voice install and card adapter on the voice nodes, a voice installed and checked, the voice names, the training lines written |
 | `src/` | The crate: the settings, the store, the event log, the client, the MCP server, the OpenAPI document, the script rules, the voice nodes, the routes, a document's narration, the script studio's server, and the `voice-server`, `bmo-voice` and `script-studio` binaries |
 | `studio/` | The script studio's media tools, a Bun project with Python scripts beside it (`studio/lib/`, `studio/scripts/`, `studio/fixtures/`), and its screen, `studio/client/`, a Nuxt project on bmo-ui |
-| `synth/` | What speaks: the Fish S2-Pro mouth and voice server and the engine's pinned install (`engine.toml`), the speech server and its pinned environment (`speech.toml`), the encoder, the transcriber, the tool entries and their schemas, and the frozen package list of the voice environment |
+| `synth/` | What speaks: the speech server and its pinned environment (`speech.toml`), the encoder, the transcriber, the tool entries and their schemas, and the frozen package list of the voice environment |
 | `tests/` | Every test of the repository's crate and of its node scripts, whatever its language |
 | `tools/` | The voice's hosted tools, each a crate of the workspace with its manifest, schema and tests: `tools/servers/`, the `voice/servers` entry a session reads the voice servers through |
-| `weights/` | The declarations of the voice's weights: the voice server's card declaration and where the voices and the base model stand; never the weights themselves |
+| `weights/` | The declarations of the voice's weights: the speech server's card declaration and where the voices stand; never the weights themselves |
 
 ## Tests
 

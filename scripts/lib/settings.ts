@@ -15,7 +15,6 @@ export interface Unit {
 export interface Settings {
   database: string;
   data_root: string;
-  synth?: string;
   units: { node: Unit };
   // The speech server on every voice node, by the address each node sees its own at.
   speech_server?: { address: string };
@@ -72,19 +71,6 @@ export function speechVoicesFolder(): string {
   return join(settings().data_root, checkpoints.speech_voices);
 }
 
-// The locks the voice takes: the synthesis on this machine's card, and one per voice node.
-export function locksFolder(): string {
-  return join(voiceFolder(), "locks");
-}
-
-// The script studio's data root: the folder `BMO_VOICE_STUDIO_DATA` names, else the voice folder's `studio/`
-// (docs/script-studio.md).
-export function studioFolder(): string {
-  const named = process.env.BMO_VOICE_STUDIO_DATA;
-
-  return named === undefined || named === "" ? join(voiceFolder(), "studio") : named;
-}
-
 // The token the speech server checks, which the engine calls it with.
 export function speechTokenPath(): string {
   return join(voiceFolder(), "speech.token");
@@ -95,11 +81,6 @@ export const nodePlace: string = checkpoints.node_place;
 
 // The speech server's installed voices under that folder.
 export const nodeSpeechVoices: string = checkpoints.node_speech_voices;
-
-// The folder of the voice's Python side: the one the settings name, else `synth/` beside the scripts.
-export function synthFolder(): string {
-  return settings().synth ?? join(releaseRoot, "synth");
-}
 
 // The language data the scripts read, `data/<language>/<name>`.
 export function dataFile(language: string, name: string): string {

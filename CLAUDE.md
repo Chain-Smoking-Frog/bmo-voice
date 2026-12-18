@@ -13,8 +13,8 @@ only what it uses itself, since the same thing kept in several places is the wro
 #301, 「원칙」).
 
 This repository is `bmo-voice`: the voice engine, which keeps trained voices, speaks a text in one of them on the
-voice servers of the voice nodes, transcribes spoken files, encodes recordings and reads a text into a script for
-the ear; the scripts that install, push and train voices; the script studio where the lines a voice is trained on
+speech servers of the voice nodes, transcribes spoken files, encodes recordings and reads a text into a script for
+the ear; the scripts that install and push voices; the script studio where the lines a voice is trained on
 are recorded; the briefings, each a line spoken for a room and kept with its room and its line, and the events
 their listeners play them from; and the harness plugin that offers the engine to a coding harness. When a briefing
 is spoken, and what it says, is its caller's to decide.
@@ -54,10 +54,9 @@ is spoken, and what it says, is its caller's to decide.
 
 ## Weights
 
-- Trained voices, the Fish S2-Pro base weights and the retired VoxCPM2 voices' clips are runtime data and are never
-  committed. `weights/checkpoints.toml` declares where they stand, `synth/engine.toml` pins the engine's code and
-  base weights, and `weights/voice.card.toml` declares the voice
-  server to the card arbiter.
+- Trained voices, the retired Fish S2-Pro and VoxCPM2 voices' weights and clips among them, are runtime data and are
+  never committed. `weights/checkpoints.toml` declares where they stand, `synth/speech.toml` pins the speech server's
+  engine and model, and `weights/voice.card.toml` declares the speech server to the card arbiter.
 
 ## Checking a change
 

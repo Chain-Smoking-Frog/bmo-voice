@@ -7,7 +7,7 @@
 - **Written by Codex, run directly by the generator** `scripts/voice-lines.ts`. The generator starts the Codex CLI
   itself; no provider order or switch of another unit is read or changed.
 - **Recording and synthesis are not part of it.** The list is the text side of a training set; the sound is made by
-  whoever trains the voice (`docs/voice-plan.md`, 「Where the voice is trained」).
+  whoever trains the voice, outside this repository.
 
 ## The speech standard
 

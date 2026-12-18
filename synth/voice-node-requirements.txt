@@ -3,7 +3,7 @@
 #
 # It is installed into `bmo-voice/.venv` on the operations machine as it stands, without resolving dependencies:
 # torch and torchaudio come from PyTorch's CUDA 13.0 index, everything else from PyPI, and a freeze already names
-# every package. The voice servers speak on the engine environment instead (`synth/engine.toml`).
+# every package. The speech server runs on an environment of its own (`synth/speech.toml`).
 --extra-index-url https://download.pytorch.org/whl/cu130
 addict==2.4.0
 aiohappyeyeballs==2.7.1

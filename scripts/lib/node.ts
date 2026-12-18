@@ -1,7 +1,7 @@
 import { settings, unitToken, voiceKey } from "./settings";
 
-// bmo-node, as its `docs/api.md` states it (「Agency's calls」, 「Node reads」, 「Registry routes」): the node list, how
-// a node is reached by its name, and the arguments of a batch SSH login to it. Bodies are camelCase, and a refusal is an answer of its own.
+// bmo-node, as its `docs/api.md` states it (「Agency's calls」, 「Node reads」, 「Registry routes」): how
+// a node is reached by its name and the arguments of a batch SSH login to it. Bodies are camelCase, and a refusal is an answer of its own.
 // This is the scripts' whole client of the node service, standing until that service publishes its own.
 
 // An ssh node by its host, port, account, key and shell, or a hub node through its hub by the hub's address, its
@@ -67,33 +67,6 @@ async function ask<T>(method: "GET" | "POST", path: string, body?: unknown): Pro
   }
 
   return read as T;
-}
-
-// Every node the service lists, by name, in the list's order: its pages read one after another, each after the last
-// name the one before ended on.
-export async function nodeNames(): Promise<string[]> {
-  return await pagedNames(async (query) => await ask<NodePage>("GET", `/nodes${query}`));
-}
-
-// A page of the node list, as the node service answers one (its `docs/api.md`, 「Node reads」).
-export interface NodePage {
-  items?: { name: string }[];
-  more?: boolean;
-}
-
-// The names of every page `read` answers, the first asked with no query and each after it after the last name read.
-export async function pagedNames(read: (query: string) => Promise<NodePage>): Promise<string[]> {
-  const names: string[] = [];
-
-  for (;;) {
-    const query = names.length === 0 ? "" : `?after=${encodeURIComponent(names.at(-1) as string)}`;
-    const page = await read(query);
-    const items = page.items ?? [];
-
-    names.push(...items.map((node) => node.name));
-
-    if (page.more !== true || items.length === 0) return names;
-  }
 }
 
 // How a node is reached by its name.

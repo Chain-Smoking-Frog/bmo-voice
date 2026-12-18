@@ -8,12 +8,12 @@ and nowhere else. No other unit reads them; they reach what is in them through t
 
 - **A PostgreSQL database of the engine's own,** at the address the settings' `database` names, read and
   written through sea-orm. The service runs the migrations as it starts.
-- **The node and training scripts** read and write the same tables, at the same address, through the
+- **The node scripts** read and write the same tables, at the same address, through the
   settings file the service reads.
 
 ### `voices`
 
-One row per trained voice.
+One row per voice.
 
 | Column | What it holds |
 |---|---|
@@ -25,9 +25,9 @@ One row per trained voice.
 | `steps` | a retired VoxCPM2 voice's diffusion steps per patch; not read for a served voice |
 | `current` | 1 for the one current voice, 0 for every other; at most one row is current |
 | `set_at` | when the row was last written, in epoch seconds |
-| `style` | its delivery instruction, plain words without brackets, empty for none |
-| `seed` | the seed every line is spoken on, from 0 up |
-| `by_sentence` | 1 where a line is spoken a sentence at a time |
+| `style` | a retired voice's delivery instruction, empty for none; not read for a served voice |
+| `seed` | a retired voice's seed; not read for a served voice |
+| `by_sentence` | 1 where a retired voice spoke a line a sentence at a time; not read for a served voice |
 | `prompt_clip`, `prompt_words` | a retired VoxCPM2 voice's Korean continuation prompt: a clip in its own directory and the words it says, both empty for none |
 | `prompt_en_clip`, `prompt_en_words` | its English continuation prompt, the same way |
 
@@ -47,12 +47,12 @@ A table first made is given the seed names of `data/ko/voice-names.toml`; a tabl
 
 ### `voice_nodes`
 
-The voice node list: the nodes whose voice server speaks a line (`docs/voice-plan.md`, 「The voice nodes」).
+The voice node list: the nodes whose speech server speaks a line (`docs/voice-plan.md`, 「The voice nodes」).
 
 | Column | What it holds |
 |---|---|
 | `name` | a node, by its name in the node service's list, the key |
-| `position` | its place in the list, the order free nodes are tried in |
+| `position` | its place in the list |
 | `added_at` | when it was put on the list |
 
 It starts empty. The card arbiter changes it through the voice's adapter; nothing else keeps a list of voice
@@ -199,9 +199,8 @@ Under the data root's `voice/`:
 | `voices/` | the installed voices, a folder per checkpoint, and `reference/` (`weights/checkpoints.toml`) |
 | `syntheses/` | a synthesis's sound, one `<id>.ogg` each, OGG/Opus |
 | `encodings/` | an encoding's sound, one `<id>.ogg` each, OGG/Opus |
-| `locks/` | `voice-train.lock`, held while the training runner chooses a card |
 | `demands/` | the ledger of the demands of the arbiter's master the service holds, one empty file each, named by the demand's id: written as it is asked, removed once the master answers its give-back or answers `404` for its id, and every one left given back as the service starts, with every demand of a `voice:speech:` work key the master holds |
-| `voice.token` | the bearer token every voice server checks, `0600` |
+| `voice.token` | the service's bearer token (`docs/boundary-api.md`, 「Who calls」), `0600` |
 | `speech-voices/` | the speech server's voices, a folder per voice, which every voice node's copy is pushed from |
 | `speech.token` | the bearer token every speech server checks, `0600` |
 | `studio/` | the script studio's data root where the settings name no other (`docs/script-studio.md`) |

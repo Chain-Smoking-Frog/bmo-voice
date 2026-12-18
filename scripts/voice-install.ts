@@ -1,37 +1,27 @@
-// The trained voices, brought where a synthesis may rely on them and written into the table that says which one
-// speaks (docs/voice-plan.md, 「The voices」).
+// The voices, brought where a synthesis may rely on them and written into the table that says which one speaks
+// (docs/voice-plan.md, 「The voices」).
 //
-// The weights are trained in an experiment directory, a scratch area another job may prune, rewrite or clean. The
-// engine is a live service, so what it speaks with lives in the runtime data root instead: outside every checkout,
-// taken by the deploy's own backup. This copies what a voice needs, its folder's `voice.toml` and, for a voice
-// spoken on a node, its adapter `lora.pt`, and nothing else.
-//
-// `--add <name> --checkpoint <dir>` brings one voice in under a name of its own, a trained adapter or a speech API's
-// voice; a folder whose `voice.toml` names an engine the policy does not is refused, and so is a speech API's voice
-// whose `[speech]` table names no `address`, `model` or `voice`. A voice speaks with no reference clip. The first
-// voice on an empty table is the current one; any later one is not, so it can be heard by name and then chosen with `--use`.
-// Running it again for a name the table holds is refused, and a file already in place is left alone.
+// `--add <name> --checkpoint <dir>` brings one voice in under a name of its own, by its folder's `voice.toml` alone:
+// a speech API's voice, kept in the runtime data root, outside every checkout and taken by the deploy's own backup.
+// A folder whose `voice.toml` names an engine the policy does not is refused, and so is one whose `[speech]` table
+// names no `address`, `model` or `voice`. The first voice on an empty table is the current one; any later one is not,
+// so it can be heard by name and then chosen with `--use`. Running it again for a name the table holds is refused,
+// and a file already in place is left alone.
 //
 // The current voice speaks wherever nothing names another; `--use <name>` moves the mark and copies nothing, and a
 // retired voice is refused. An agent whose registration names a voice of its own speaks in that one, which is the
-// registration's to change. `--style <name> '<instruction>'` rewrites the delivery instruction a voice is spoken under,
-// and an empty one speaks it with none. `--seed <name> <n>` sets the seed it is spoken at. `--sentences <name> on|off`
-// says whether it speaks a line a sentence at a time or in passes. `--prompt` and `--prompt-en` are refused: no served
-// voice takes a continuation prompt.
+// registration's to change. `--prompt` and `--prompt-en` are refused: no served voice takes a continuation prompt.
 //
 //   bun scripts/voice-install.ts
 //   bun scripts/voice-install.ts --add <name> --checkpoint <dir> [--dry-run]
 //   bun scripts/voice-install.ts --use <name>
-//   bun scripts/voice-install.ts --style <name> '<instruction>'
-//   bun scripts/voice-install.ts --seed <name> <n>
-//   bun scripts/voice-install.ts --sentences <name> on|off
 
 import { copyFileSync, existsSync, mkdirSync, statSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 
 import { voicesFolder } from "./lib/settings";
 import { nowSeconds, store } from "./lib/store";
-import { deliveryRefusal, servedEngines, speechEngine, speechUnnamed, voiceEngine } from "./lib/voice";
+import { servedEngines, speechUnnamed, voiceEngine } from "./lib/voice";
 
 const args = process.argv.slice(2);
 const argValue = (name: string): string | null => {
@@ -41,21 +31,16 @@ const argValue = (name: string): string | null => {
 };
 const dryRun = args.includes("--dry-run");
 const use = argValue("--use");
-const styleOf = argValue("--style");
-const seedOf = argValue("--seed");
 const added = argValue("--add");
 const promptOf = argValue("--prompt");
 const promptEnOf = argValue("--prompt-en");
-const sentencesOf = argValue("--sentences");
 
 async function list(): Promise<void> {
   for (const row of await store().voices()) {
     const engine = voiceEngine(row.checkpoint);
-    const style = row.style === "" ? "no delivery instruction" : `[${row.style}]`;
-    const spoken = row.bySentence ? "a sentence at a time" : "in passes";
     const served = servedEngines.includes(engine) ? engine : `${engine}, retired and never spoken`;
 
-    console.log(`voice-install: ${row.current ? ">" : " "} ${row.name} · ${served} · ${row.checkpoint} · seed ${row.seed} · ${style} · ${spoken}`);
+    console.log(`voice-install: ${row.current ? ">" : " "} ${row.name} · ${served} · ${row.checkpoint}`);
   }
 }
 
@@ -69,61 +54,8 @@ function refuse(why: string): never {
   process.exit(1);
 }
 
-if (seedOf !== null) {
-  const given = args[args.indexOf("--seed") + 2] ?? "";
-
-  if (!/^\d+$/.test(given) || !Number.isSafeInteger(Number(given))) {
-    refuse("--seed <name> <n>: a seed is a whole number from 0 up");
-  }
-
-  if (!await store().setVoiceSeed(seedOf, Number(given), nowSeconds())) {
-    await refuseUnknown(seedOf);
-  }
-
-  await list();
-  process.exit(0);
-}
-
-if (sentencesOf !== null) {
-  const given = args[args.indexOf("--sentences") + 2];
-
-  if (given !== "on" && given !== "off") {
-    refuse("--sentences <name> on|off: on speaks a line a sentence at a time, off in one pass");
-  }
-
-  if (!await store().setVoiceBySentence(sentencesOf, given === "on", nowSeconds())) {
-    await refuseUnknown(sentencesOf);
-  }
-
-  await list();
-  process.exit(0);
-}
-
-if (styleOf !== null) {
-  const given = args[args.indexOf("--style") + 2];
-
-  // Clearing an instruction is said out loud with an empty one, never inferred from a missing word.
-  if (given === undefined) {
-    refuse("--style <name> '<instruction>': an empty instruction speaks the voice with none");
-  }
-
-  const style = given.trim();
-  const refusal = deliveryRefusal(style);
-
-  if (refusal !== null) {
-    refuse(refusal);
-  }
-
-  if (!await store().setVoiceStyle(styleOf, style, nowSeconds())) {
-    await refuseUnknown(styleOf);
-  }
-
-  await list();
-  process.exit(0);
-}
-
 if (promptOf !== null || promptEnOf !== null) {
-  refuse("no served voice takes a continuation prompt: a voice of the engine speaks with none (docs/voice-plan.md, 「The voices」)");
+  refuse("no served voice takes a continuation prompt (docs/voice-plan.md, 「The voices」)");
 }
 
 if (use !== null) {
@@ -174,27 +106,23 @@ if (added !== null) {
   }
 
   if (from === "") {
-    refuse("--add <name> --checkpoint <dir>: the folder the voice.toml, and the adapter where the voice has one, come from");
+    refuse("--add <name> --checkpoint <dir>: the folder the voice.toml comes from");
+  }
+
+  if (!existsSync(join(from, "voice.toml"))) {
+    refuse(`${from} does not hold voice.toml`);
   }
 
   const engine = voiceEngine(from);
-  // What a voice is made of on disk, and the whole of what gets copied: a speech API's voice has no weights here.
-  const voiceFiles = engine === speechEngine ? ["voice.toml"] : ["voice.toml", "lora.pt"];
-
-  if (voiceFiles.some((file) => !existsSync(join(from, file)))) {
-    refuse(`${from} does not hold ${voiceFiles.join(" and ")}`);
-  }
 
   if (!servedEngines.includes(engine)) {
     refuse(`${from} is a ${engine} voice, and the voice speaks ${servedEngines.join(" and ")} voices only`);
   }
 
-  if (engine === speechEngine) {
-    const unnamed = speechUnnamed(from);
+  const unnamed = speechUnnamed(from);
 
-    if (unnamed.length > 0) {
-      refuse(`${from}'s voice.toml names no ${unnamed.join(", ")} under [speech]`);
-    }
+  if (unnamed.length > 0) {
+    refuse(`${from}'s voice.toml names no ${unnamed.join(", ")} under [speech]`);
   }
 
   if (await store().voice(added) !== null) {
@@ -203,9 +131,7 @@ if (added !== null) {
 
   const checkpoint = join(voicesFolder(), added);
 
-  for (const file of voiceFiles) {
-    bring(join(from, file), join(checkpoint, file));
-  }
+  bring(join(from, "voice.toml"), join(checkpoint, "voice.toml"));
 
   const current = (await store().currentVoice()) === null;
 
@@ -214,7 +140,7 @@ if (added !== null) {
     process.exit(0);
   }
 
-  // A served voice speaks with no reference clip and reads no guidance or steps, so those columns stand empty.
+  // A speech API's voice takes no clip, guidance, steps or delivery, so those columns stand empty.
   await store().seedVoice({ name: added, checkpoint, reference: "", cfg: 0, steps: 0, style: "", seed: 0, prompts: {}, bySentence: true, current }, nowSeconds());
 }
 

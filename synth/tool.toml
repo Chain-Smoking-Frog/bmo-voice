@@ -1,7 +1,7 @@
-# The voice as a tool (docs/voice-plan.md, 「The voice as a tool」): the mouth, the encoder and the transcriber,
+# The voice as a tool (docs/voice-plan.md, 「The voice as a tool」): the encoder and the transcriber,
 # each an entry of the `voice` namespace for the system, answered by `voice-tool.py` on the system's
 # `python3`. The tool's name is its folder's, as the tool host reads it; its entries' full names are their
-# namespace's. The placement carries the manifest, the schemas, the executable, the three files it runs and the
+# namespace's. The placement carries the manifest, the schemas, the executable, the two files it runs and the
 # answer of the call protocol it answers through. The voice server's card declaration is weights/voice.card.toml,
 # and every voice node is brought up to date by the deployment (docs/deploy.md).
 
@@ -9,18 +9,10 @@
 name = "synth"
 protocol = 1
 language = "python"
-build = 'cp voice-tool.py tool_protocol.py voice-fish.py voice-encode.py voice-transcribe.py "$BMO_TOOL_OUT/"'
+build = 'cp voice-tool.py tool_protocol.py voice-encode.py voice-transcribe.py "$BMO_TOOL_OUT/"'
 # The tests are deferred (README.md, 「Tests」); until they stand, the check reads every file the placement carries.
-check = 'python3 -m py_compile voice-tool.py tool_protocol.py voice-fish.py voice-encode.py voice-transcribe.py'
+check = 'python3 -m py_compile voice-tool.py tool_protocol.py voice-encode.py voice-transcribe.py'
 run = ["python3", "voice-tool.py"]
-
-[[entry]]
-namespace = "voice"
-name = "mouth"
-title = "Mouth"
-description = "Speak one line on this machine's card in a trained voice, standing in the card's line, and write it as OGG/Opus."
-input = "mouth.json"
-system = true
 
 [[entry]]
 namespace = "voice"

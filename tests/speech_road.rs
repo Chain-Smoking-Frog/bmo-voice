@@ -375,3 +375,85 @@ async fn the_install_script_brings_a_speech_voice_in_by_its_declaration_alone() 
 
   assert_eq!((&read["engine"], &read["served"]), (&json!("openai-speech"), &json!(true)), "{read}");
 }
+
+#[tokio::test]
+async fn the_install_declarations_voice_step_installs_bmo_as_a_speech_voice() {
+  let scratch = Scratch::new().await;
+  let served = served_with(&scratch, None, None, Clocks::default()).await;
+  let engine = router(served.clone());
+  let repository = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+  let settings = scratch.root.join("env/voice.toml");
+  let given = std::fs::read_to_string(&settings).expect("the settings stand");
+
+  std::fs::write(&settings, format!("{given}\n[speech_server]\naddress = \"http://127.0.0.1:1\"\n"))
+    .expect("the speech server is named");
+
+  let release = scratch.root.join("prefix/bmo-voice/deploy");
+  let bin = scratch.root.join("bin");
+
+  std::fs::create_dir_all(&release).expect("the release is made");
+  std::fs::create_dir_all(&bin).expect("the stand-ins' folder is made");
+  std::os::unix::fs::symlink(repository.join("scripts"), release.join("scripts")).expect("the scripts");
+  std::fs::copy(&settings, release.join("settings.toml")).expect("the release's settings");
+  // The download answers the three files of the voice, in the folder it is told.
+  std::fs::write(
+    bin.join("uvx"),
+    "#!/bin/sh\nfor to; do :; done\nmkdir -p \"$to\"\necho 'engine = \"supertonic-rvc\"' > \"$to/voice.toml\"\n\
+     echo weights > \"$to/model.pth\"\necho index > \"$to/model.index\"\n",
+  )
+  .expect("the download is stood in");
+  std::fs::set_permissions(bin.join("uvx"), std::os::unix::fs::PermissionsExt::from_mode(0o755))
+    .expect("it runs");
+
+  let declared: toml::Value = toml::from_str(
+    &std::fs::read_to_string(repository.join("install.toml")).expect("the declaration stands"),
+  )
+  .expect("it reads");
+  let step = declared["after"]
+    .as_array()
+    .expect("the after-steps")
+    .iter()
+    .find(|step| step["id"].as_str() == Some("bmo-voice"))
+    .expect("the voice step");
+  let path = format!("{}:{}", bin.display(), std::env::var("PATH").expect("a search path"));
+  let shell = async |line: &str| {
+    tokio::process::Command::new("sh")
+      .args(["-c", line])
+      .current_dir(repository)
+      .env("PATH", &path)
+      .env("BMO_INSTALL_PREFIX", scratch.root.join("prefix"))
+      .env("BMO_DATA_DIR", &scratch.root)
+      .env("BMO_VOICE_SETTINGS", &settings)
+      .kill_on_drop(true)
+      .output()
+      .await
+      .expect("the step runs")
+  };
+
+  assert!(!shell(step["done"].as_str().expect("its check")).await.status.success());
+
+  let ran = shell(step["run"].as_str().expect("its script")).await;
+
+  assert!(ran.status.success(), "{}", String::from_utf8_lossy(&ran.stderr));
+  assert!(shell(step["done"].as_str().expect("its check")).await.status.success());
+
+  for file in ["voice.toml", "model.pth", "model.index"] {
+    assert!(scratch.root.join("voice/speech-voices/bmo").join(file).is_file(), "{file}");
+  }
+
+  let kept: toml::Value = toml::from_str(
+    &std::fs::read_to_string(served.context.settings.voices_folder().join("bmo/voice.toml"))
+      .expect("the voice stands"),
+  )
+  .expect("it reads");
+  let speech = &kept["speech"];
+
+  assert_eq!(
+    ["address", "model", "voice", "key_file"].map(|field| speech[field].as_str()),
+    [Some("http://127.0.0.1:0"), Some("supertonic-rvc"), Some("bmo"), Some("voice.token")]
+  );
+
+  let (_, read) = call(&engine, "GET", "/voices/bmo", None).await;
+
+  assert_eq!((&read["engine"], &read["served"]), (&json!("openai-speech"), &json!(true)), "{read}");
+}

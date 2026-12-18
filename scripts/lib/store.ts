@@ -20,26 +20,20 @@ export interface VoicePrompt {
 // A voice's continuation prompts by language; a language it has none for is absent.
 export type VoicePrompts = Partial<Record<VoiceLanguage, VoicePrompt>>;
 
-// One voice a line can be spoken in: the trained weights, the clip they are conditioned on, and the settings
-// the synthesiser is asked for. `current` is the one that speaks where nothing names another; exactly one row
-// carries it.
+// One voice on the table: its folder, and the settings a retired voice was spoken with. `current` is the one that
+// speaks where nothing names another; exactly one row carries it.
 export interface VoiceRow {
   name: string;
-  // The voice's folder: its `voice.toml` says its engine, and a served voice's adapter is its `lora.pt`.
+  // The voice's folder: its `voice.toml` says its engine.
   checkpoint: string;
-  // A retired VoxCPM2 voice's reference clip, its guidance and its steps; empty and naught on a served voice, which
-  // speaks with no reference.
+  // A retired VoxCPM2 voice's reference clip, its guidance and its steps; empty and naught on a served voice.
   reference: string;
   cfg: number;
   steps: number;
-  // The delivery instruction the voice is spoken under, as plain words, or empty for none.
+  // A retired voice's delivery instruction, seed, continuation prompts and whether it spoke a sentence at a time.
   style: string;
-  // Which of the model's deliveries of a line this voice speaks: the same line, seed and settings give back the
-  // same samples, so the seed a voice was chosen on by ear is the one it keeps.
   seed: number;
   prompts: VoicePrompts;
-  // Whether a line is spoken a sentence at a time, each on from the voice's continuation prompt, rather than in one
-  // pass: one pass of a long line grows a scratchy layer over the vowels toward its end.
   bySentence: boolean;
   current: boolean;
 }
@@ -62,8 +56,7 @@ const LANGUAGES = Object.keys(PROMPT_COLUMNS) as VoiceLanguage[];
 
 type StoredVoice = Record<string, unknown>;
 
-// A pair with either half filled is handed on as it stands, so a prompt half written is refused by the mouth
-// rather than quietly spoken without.
+// A pair with either half filled is read as it stands.
 function voiceRow(row: StoredVoice): VoiceRow {
   const prompts: VoicePrompts = {};
 
@@ -149,27 +142,12 @@ export class VoiceStore {
     });
   }
 
-  // A voice's delivery instruction rewritten; an empty one speaks the line with none.
-  async setVoiceStyle(name: string, style: string, at: number): Promise<boolean> {
-    return (await this.sql`UPDATE voices SET style = ${style}, set_at = ${at} WHERE name = ${name}`).count > 0;
-  }
-
-  // A voice's seed rewritten.
-  async setVoiceSeed(name: string, seed: number, at: number): Promise<boolean> {
-    return (await this.sql`UPDATE voices SET seed = ${seed}, set_at = ${at} WHERE name = ${name}`).count > 0;
-  }
-
   // A voice's continuation prompt in one language rewritten; null leaves that language with none.
   async setVoicePrompt(name: string, language: VoiceLanguage, prompt: VoicePrompt | null, at: number): Promise<boolean> {
     const { clip, words } = PROMPT_COLUMNS[language];
     const changed = await this.sql.unsafe(`UPDATE voices SET ${clip} = $1, ${words} = $2, set_at = $3 WHERE name = $4`, [prompt?.clip ?? "", prompt?.words ?? "", at, name]);
 
     return changed.count > 0;
-  }
-
-  // Whether a voice speaks a line a sentence at a time, rewritten.
-  async setVoiceBySentence(name: string, bySentence: boolean, at: number): Promise<boolean> {
-    return (await this.sql`UPDATE voices SET by_sentence = ${bySentence ? 1 : 0}, set_at = ${at} WHERE name = ${name}`).count > 0;
   }
 
   // How the names a voice says are read aloud.
@@ -190,7 +168,7 @@ export class VoiceStore {
     return (await this.sql`DELETE FROM voice_names WHERE written = ${written}`).count > 0;
   }
 
-  // The voice node list: the nodes whose voice servers speak the trained voice, in the order a free one is taken.
+  // The voice node list: the nodes the speech server stands on, in their order.
   async voiceNodes(): Promise<string[]> {
     return ((await this.sql`SELECT name FROM voice_nodes ORDER BY position, name`) as { name: string }[]).map((row) => row.name);
   }
