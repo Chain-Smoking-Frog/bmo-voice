@@ -11,9 +11,9 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 use crate::wire::{
-  Briefing, Encoding, Event, EventQuery, Health, NewBriefing, NewEncoding, NewScriptReading, NewSynthesis,
-  NewTranscription, Page, PageQuery, ScriptReading, Synthesis, Transcription, Voice, VoiceServer,
-  WireError,
+  Briefing, Encoding, Event, EventQuery, Health, NewBriefing, NewEncoding, NewScriptReading,
+  NewSpokenConversion, NewSynthesis, NewTranscription, NewVoiceName, Page, PageQuery, ScriptReading,
+  SpokenConversion, Synthesis, Transcription, Voice, VoiceName, VoiceServer, WireError,
 };
 
 /// The query of a route that takes none.
@@ -236,6 +236,39 @@ impl VoiceClient {
   /// `POST /script-readings`.
   pub async fn read_script(&self, asked: &NewScriptReading) -> Called<ScriptReading> {
     self.send(Method::POST, &["script-readings"], asked).await
+  }
+
+  /// `POST /spoken-conversions`.
+  pub async fn convert_spoken(&self, asked: &NewSpokenConversion) -> Called<SpokenConversion> {
+    self.send(Method::POST, &["spoken-conversions"], asked).await
+  }
+
+  /// `GET /voice-names`.
+  pub async fn voice_names(&self, query: &PageQuery) -> Called<Page<VoiceName>> {
+    self.get(&["voice-names"], query).await
+  }
+
+  /// `PUT /voice-names/{written}`.
+  pub async fn set_voice_name(&self, written: &str, asked: &NewVoiceName) -> Called<VoiceName> {
+    self.send(Method::PUT, &["voice-names", written], asked).await
+  }
+
+  /// `DELETE /voice-names/{written}`.
+  pub async fn remove_voice_name(&self, written: &str) -> Called<()> {
+    let answered = self.answered(self.request(Method::DELETE, &["voice-names", written])).await?;
+    let status = answered.status().as_u16();
+
+    if (200..300).contains(&status) {
+      return Ok(());
+    }
+
+    let body = answered.text().await.map_err(|why| ClientFailure::Unreadable(why.to_string()))?;
+
+    Err(ClientFailure::Answered {
+      status,
+      answer: serde_json::from_str(&body).ok(),
+      body,
+    })
   }
 
   /// `GET /voice-servers`.

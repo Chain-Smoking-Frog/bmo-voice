@@ -29,3 +29,4 @@ mod synth_entry;
 mod synthesis_clocks;
 mod synthesis_record;
 mod transcriber_card;
+mod voice_names;

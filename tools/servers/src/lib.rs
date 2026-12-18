@@ -1,12 +1,14 @@
 //! The voice's hosted tool (docs/boundary-api.md, 「The hosted tool」): the tool host hands it one call of
-//! `voice/servers`, `voice/generate` or `worker/voice_sound`, and it answers which voice nodes stand in the voice
+//! `voice/servers`, `voice/generate`, `voice/convert`, `voice/reading_set` or `worker/voice_sound`, and it answers which voice nodes stand in the voice
 //! node list, whether their servers answer and the voices they hold loaded, makes a sound of any words in any served
-//! voice and writes it to a file, or writes a finished synthesis's sound to the file its caller names, for a session
+//! voice and writes it to a file, says what the mechanical conversion makes of a line, writes a row of the voice name
+//! table, or writes a finished synthesis's sound to the file its caller names, for a session
 //! the shell guard keeps off the engine's port. Both entries that write hold to the caller's own ground on this
 //! machine (`ground`, docs/boundary-api.md, 「The hosted tool」), which is why the tool asks the receiver one
 //! question of its own.
 
 mod call;
+mod convert;
 mod generate;
 mod ground;
 mod servers;
@@ -15,6 +17,10 @@ mod sound;
 use serde_json::{Value, json};
 
 pub use call::{Answer, Asked, Content, Handed, PROTOCOL, read_handed};
+pub use convert::{
+  CONVERT_ENTRY, ConvertAsked, READING_ENTRY, ReadingAsked, conversion_text, convert,
+  read_convert_arguments, read_reading_arguments, reading_set,
+};
 pub use generate::{
   Asked as GenerateAsked, ENTRY as GENERATE_ENTRY, Pace, generate, generate_at, not_spoken,
   read_generate_arguments, written_text,
@@ -79,8 +85,22 @@ pub async fn answer(handed: &Handed) -> Result<Value, String> {
           },
           Err(why) => Answer::error(why),
         },
+        CONVERT_ENTRY => match read_convert_arguments(arguments) {
+          Ok(asked) => match settings_of_process() {
+            Ok(settings) => convert(&settings, &asked).await,
+            Err(why) => Answer::error(why),
+          },
+          Err(why) => Answer::error(why),
+        },
+        READING_ENTRY => match read_reading_arguments(arguments) {
+          Ok(asked) => match settings_of_process() {
+            Ok(settings) => reading_set(&settings, &asked).await,
+            Err(why) => Answer::error(why),
+          },
+          Err(why) => Answer::error(why),
+        },
         other => Answer::error(format!(
-          "this tool answers {ENTRY}, {GENERATE_ENTRY} and {SOUND_ENTRY}, not {other}"
+          "this tool answers {ENTRY}, {GENERATE_ENTRY}, {CONVERT_ENTRY}, {READING_ENTRY} and {SOUND_ENTRY}, not {other}"
         )),
       };
 

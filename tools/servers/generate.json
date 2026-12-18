@@ -12,7 +12,13 @@
       "type": "string",
       "minLength": 1,
       "maxLength": 10000,
-      "description": "The words to say, as written. The engine derives how the voice says them."
+      "description": "The words to say, as written. The engine converts them mechanically first (the voice name table, figures, units, capital-letter abbreviations); words it leaves are said as written unless you give `spoken`."
+    },
+    "spoken": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 30000,
+      "description": "The words the voice says, written by you for the ear after `voice/convert` showed what the conversion left; the engine checks them the way it checks any caller's spoken words and refuses a line that fails. Where absent, the conversion's own words are said."
     },
     "emotion": {
       "type": "string",

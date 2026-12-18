@@ -147,28 +147,79 @@ pub async fn said_names(db: &DatabaseConnection) -> Result<Vec<VoiceName>, Store
   .collect()
 }
 
-/// A names table first made given its seed names; a table that holds any row is left as it is. Answers whether
-/// it seeded.
-pub async fn seed_names(
+/// The names of the table after `after`, in spelling order, at most `limit` of them.
+pub async fn said_names_after(
   db: &DatabaseConnection,
-  seeds: &[VoiceName],
+  after: Option<&str>,
+  limit: i64,
+) -> Result<Vec<VoiceName>, StoreError> {
+  all(
+    db,
+    r#"SELECT "written"::text AS "written", "ko", "en" FROM "voice_names"
+       WHERE $1::text IS NULL OR "written" > $1::citext ORDER BY "written" LIMIT $2"#,
+    vec![after.map(str::to_owned).into(), limit.into()],
+  )
+  .await?
+  .iter()
+  .map(|row| {
+    Ok(VoiceName {
+      written: row.try_get("", "written")?,
+      ko: row.try_get("", "ko")?,
+      en: row.try_get("", "en")?,
+    })
+  })
+  .collect()
+}
+
+/// A name's readings written, the row made where the spelling has none; the row as it stands.
+pub async fn set_name(
+  db: &DatabaseConnection,
+  name: &VoiceName,
   now: i64,
-) -> Result<bool, StoreError> {
-  if one(db, r#"SELECT 1 AS "held" FROM "voice_names" LIMIT 1"#, vec![]).await?.is_some() {
-    return Ok(false);
-  }
+) -> Result<VoiceName, StoreError> {
+  let row = one(
+    db,
+    r#"INSERT INTO "voice_names" ("written", "ko", "en", "set_at") VALUES ($1, $2, $3, $4)
+       ON CONFLICT ("written") DO UPDATE SET "ko" = excluded."ko", "en" = excluded."en", "set_at" = excluded."set_at"
+       RETURNING "written"::text AS "written", "ko", "en""#,
+    vec![name.written.clone().into(), name.ko.clone().into(), name.en.clone().into(), now.into()],
+  )
+  .await?
+  .ok_or_else(|| StoreError("the voice's database: a name's row was not written".to_owned()))?;
+
+  Ok(VoiceName {
+    written: row.try_get("", "written")?,
+    ko: row.try_get("", "ko")?,
+    en: row.try_get("", "en")?,
+  })
+}
+
+/// A name taken off the table; false where no row had that spelling.
+pub async fn remove_name(db: &DatabaseConnection, written: &str) -> Result<bool, StoreError> {
+  Ok(run(db, r#"DELETE FROM "voice_names" WHERE "written" = $1::citext"#, vec![written.into()]).await? > 0)
+}
+
+/// Every seed name the table was not yet given is given, each once: a row already there is kept as it stands, and a
+/// seed given before and since removed is not given again. Answers how many it gave.
+pub async fn seed_names(db: &DatabaseConnection, seeds: &[VoiceName], now: i64) -> Result<u64, StoreError> {
+  let mut given = 0;
 
   for seed in seeds {
-    run(
+    given += run(
       db,
-      r#"INSERT INTO "voice_names" ("written", "ko", "en", "set_at") VALUES ($1, $2, $3, $4)
+      r#"WITH claimed AS (
+           INSERT INTO "voice_name_seeds" ("written", "seeded_at") VALUES ($1, $4)
+           ON CONFLICT ("written") DO NOTHING RETURNING "written"
+         )
+         INSERT INTO "voice_names" ("written", "ko", "en", "set_at")
+         SELECT "written", $2, $3, $4 FROM claimed
          ON CONFLICT ("written") DO NOTHING"#,
       vec![seed.written.clone().into(), seed.ko.clone().into(), seed.en.clone().into(), now.into()],
     )
     .await?;
   }
 
-  Ok(true)
+  Ok(given)
 }
 
 /// The voice node list, the voice's own placement in the order the card arbiter placed it.

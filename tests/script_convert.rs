@@ -42,6 +42,7 @@ fn name_of(change: &Change) -> &'static str {
     Rule::Name => "name",
     Rule::Particle => "particle",
     Rule::Figure => "figure",
+    Rule::Letters => "letters",
   }
 }
 
@@ -243,13 +244,13 @@ fn a_word_of_an_address_a_path_or_code_is_left_whole() {
 fn a_word_nothing_says_is_left_and_named_once() {
   let names = [row("OpenAI", "오픈아이", "")];
 
-  let conversion = convert::convert("HY-MT3와 VL을 OpenAI가 올렸다", Language::Ko, &names)
+  let conversion = convert::convert("HY-MT3와 Vl을 OpenAI가 올렸다", Language::Ko, &names)
     .expect("the figure templates fill");
 
-  assert_eq!(conversion.line, "HY-MT3와 VL을 오픈아이가 올렸다");
+  assert_eq!(conversion.line, "HY-MT3와 Vl을 오픈아이가 올렸다");
   assert_eq!(
     left(&conversion),
-    vec!["HY-MT3와:no-rule", "VL을:no-rule"],
+    vec!["HY-MT3와:no-rule", "Vl을:no-rule"],
     "a roman word no row of the table holds is named once, whole, and stands in the line once too"
   );
   assert_eq!(
@@ -463,4 +464,48 @@ fn a_spelling_inside_a_longer_word_is_no_name() {
 
   assert_eq!(conversion.line, "OpenAIModel을 불렀어요");
   assert_eq!(left(&conversion), vec!["OpenAIModel을:no-rule"]);
+}
+
+#[test]
+fn a_capital_letter_abbreviation_the_table_has_no_row_for_is_said_by_the_names_of_its_letters() {
+  let conversion =
+    convert::convert("PR 올렸어", Language::Ko, &voices::seeds()).expect("the figure templates fill");
+
+  assert_eq!(conversion.line, "피알 올렸어");
+  assert_eq!(changed(&conversion), vec!["PR→피알:letters"]);
+  assert_eq!(left(&conversion), Vec::<String>::new());
+
+  let conversion =
+    convert::convert("API를 쓰고 CI도 돌려요.", Language::Ko, &[]).expect("the figure templates fill");
+
+  assert_eq!(conversion.line, "에이피아이를 쓰고 씨아이도 돌려요.");
+  assert_eq!(changed(&conversion), vec!["API→에이피아이:letters", "CI→씨아이:letters"]);
+}
+
+#[test]
+fn the_platforms_own_name_is_the_tables_reading_and_never_its_letters() {
+  let conversion =
+    convert::convert("BMO가 말해요", Language::Ko, &voices::seeds()).expect("the figure templates fill");
+
+  assert_eq!(conversion.line, "비모가 말해요");
+  assert_eq!(changed(&conversion), vec!["BMO→비모:name"]);
+
+  let conversion = convert::convert("ahas에게 보냈어요", Language::Ko, &voices::seeds()).expect("fills");
+
+  assert_eq!(conversion.line, "하스에게 보냈어요");
+}
+
+#[test]
+fn only_a_word_of_capital_letters_alone_is_said_by_its_letters() {
+  for line in ["Qwen 모델", "A 항목", "PR2 열기", "CI/CD 켜기", "iOS 앱", "PRs 열기", "PR리뷰 열기"]
+  {
+    let conversion = convert::convert(line, Language::Ko, &[]).expect("the figure templates fill");
+
+    assert_eq!(conversion.line, line, "{line} stands as written");
+    assert!(conversion.changed.iter().all(|change| change.rule != Rule::Letters), "{line}");
+  }
+
+  let english = convert::convert("open the PR now", Language::En, &[]).expect("fills");
+
+  assert_eq!(english.line, "open the PR now", "an English line's abbreviations are English's to say");
 }

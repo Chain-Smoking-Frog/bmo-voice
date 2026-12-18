@@ -4,6 +4,7 @@
 
 mod m20261124_000001_baseline;
 mod m20261203_000001_stages;
+mod m20261218_000001_name_seeds;
 
 use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, Statement, TransactionTrait};
 use sea_orm_migration::prelude::*;
@@ -12,9 +13,10 @@ use sea_orm_migration::prelude::*;
 pub const MIGRATIONS_TABLE: &str = "voice_migrations";
 
 /// Every table the store's migrations make, beside the record of what ran.
-pub const OWN_TABLES: [&str; 8] = [
+pub const OWN_TABLES: [&str; 9] = [
   "voices",
   "voice_names",
+  "voice_name_seeds",
   "voice_nodes",
   "voice_briefings",
   "voice_syntheses",
@@ -28,6 +30,9 @@ pub const BASELINE: &str = m20261124_000001_baseline::NAME;
 
 /// The migration that keeps what each stage of a line gave with the synthesis it was spoken from.
 pub const STAGES: &str = m20261203_000001_stages::NAME;
+
+/// The migration that keeps which seed names a table was given.
+pub const NAME_SEEDS: &str = m20261218_000001_name_seeds::NAME;
 
 /// The record an install from before 1.0.0 holds once every migration of its last release ran. Its schema
 /// is the baseline's.
@@ -51,6 +56,7 @@ impl MigratorTrait for Migrator {
     vec![
       Box::new(m20261124_000001_baseline::Migration),
       Box::new(m20261203_000001_stages::Migration),
+      Box::new(m20261218_000001_name_seeds::Migration),
     ]
   }
 

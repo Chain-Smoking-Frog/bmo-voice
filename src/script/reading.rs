@@ -7,6 +7,7 @@ use std::sync::LazyLock;
 
 use bmo_text::js;
 use regex::Regex;
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use super::figures::RUN;
@@ -69,7 +70,7 @@ fn is_latin_letter(character: char) -> bool {
 
 /// One row of the voice name table: a spelling, and what a Korean and an English line say in its place,
 /// empty where that language leaves it as written (docs/voice-plan.md, 「How names are said」).
-#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
 pub struct VoiceName {
   pub written: String,
   pub ko: String,

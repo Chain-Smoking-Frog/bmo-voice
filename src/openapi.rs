@@ -12,8 +12,9 @@ use crate::events::KINDS;
 use crate::mcp::{ENTRY, MCP, PLUGIN, generator, tools};
 use crate::wire::{
   Briefing, BriefingLine, BriefingQuery, BriefingStop, Encoding, Event, EventQuery, Health, ModelList,
-  NewBriefing, NewEncoding, NewScriptReading, NewSpeech, NewSynthesis, NewTranscription, Page,
-  ScriptReading, Synthesis, Transcription, Voice, VoiceServer, WireError,
+  NewBriefing, NewEncoding, NewScriptReading, NewSpeech, NewSpokenConversion, NewSynthesis,
+  NewTranscription, NewVoiceName, Page, ScriptReading, SpokenConversion, Synthesis, Transcription, Voice,
+  VoiceName, VoiceServer, WireError,
 };
 
 /// Where the schemas the routes refer to stand in the document.
@@ -68,6 +69,17 @@ fn transcription_key() -> Value {
     "required": true,
     "description": "The transcription's id.",
     "schema": { "type": "integer", "format": "int64" },
+  })
+}
+
+/// The path's name spelling.
+fn written_key() -> Value {
+  json!({
+    "name": "written",
+    "in": "path",
+    "required": true,
+    "description": "The spelling of a voice name table row, matched whatever its case.",
+    "schema": { "type": "string" },
   })
 }
 
@@ -465,6 +477,70 @@ pub fn openapi() -> Value {
       200,
       json_answer::<ScriptReading>(&mut generator),
       &["unauthorized", "bad-request"],
+    ),
+  );
+  path(
+    "/spoken-conversions",
+    "post",
+    operation(
+      "createSpokenConversion",
+      "spoken-conversions",
+      "What the mechanical conversion makes of a line, and the words the voice would be handed.",
+      Asked {
+        parameters: Vec::new(),
+        body: Some(generator.subschema_for::<NewSpokenConversion>().to_value()),
+      },
+      200,
+      json_answer::<SpokenConversion>(&mut generator),
+      &["unauthorized", "bad-request", "unconverted-run", "spoken-too-long"],
+    ),
+  );
+  path(
+    "/voice-names",
+    "get",
+    operation(
+      "listVoiceNames",
+      "voice-names",
+      "The voice name table: each spelling and what a Korean and an English line say in its place.",
+      Asked {
+        parameters: page_params("The last spelling; the page starts past it."),
+        body: None,
+      },
+      200,
+      json_answer::<Page<VoiceName>>(&mut generator),
+      &["unauthorized", "bad-request"],
+    ),
+  );
+  path(
+    "/voice-names/{written}",
+    "put",
+    operation(
+      "setVoiceName",
+      "voice-names",
+      "Write the row of a spelling, made where it has none.",
+      Asked {
+        parameters: vec![written_key()],
+        body: Some(generator.subschema_for::<NewVoiceName>().to_value()),
+      },
+      200,
+      json_answer::<VoiceName>(&mut generator),
+      &["unauthorized", "bad-request", "refused-reading"],
+    ),
+  );
+  path(
+    "/voice-names/{written}",
+    "delete",
+    operation(
+      "removeVoiceName",
+      "voice-names",
+      "Take the row of a spelling off the table.",
+      Asked {
+        parameters: vec![written_key()],
+        body: None,
+      },
+      204,
+      json!({}),
+      &["unauthorized", "not-found"],
     ),
   );
   path(

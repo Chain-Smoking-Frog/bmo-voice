@@ -15,12 +15,15 @@ use crate::servers::{client_of, failure_text};
 /// The entry's full name.
 pub const ENTRY: &str = "voice/generate";
 
-/// What the entry is given: the voice, the words, and optionally the emotion, the language and the file to write.
+/// What the entry is given: the voice, the words, and optionally the spoken words, the emotion, the language and the
+/// file to write.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Asked {
   pub voice_name: String,
   pub text: String,
+  #[serde(default)]
+  pub spoken: Option<String>,
   #[serde(default)]
   pub emotion: Option<String>,
   #[serde(default)]
@@ -176,7 +179,7 @@ pub async fn generate_at(ground: &Ground, settings: &Path, asked: &Asked, pace: 
     .create_synthesis(&NewSynthesis {
       voice_name: asked.voice_name.clone(),
       text: asked.text.clone(),
-      spoken: None,
+      spoken: asked.spoken.clone(),
       language: asked.language.clone(),
       emotion: asked.emotion.clone(),
       style: None,

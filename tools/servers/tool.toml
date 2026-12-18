@@ -1,5 +1,5 @@
 # The voice's hosted tool: a session the shell guard keeps off every unit's loopback port reads the voice servers,
-# makes a sound of any words in a served voice, or writes a finished synthesis's sound where it names, through the
+# makes a sound of any words in a served voice, shows what the mechanical conversion makes of a line, sets a name's reading, or writes a finished synthesis's sound where it names, through the
 # tool host, which runs this executable outside every harness (docs/boundary-api.md, 「The hosted tool」).
 [tool]
 name = "servers"
@@ -31,6 +31,32 @@ description = "Make a sound of any words in a served voice and write it to an OG
 input = "generate.json"
 manual = "generate.md"
 capabilities = ["room.tools"]
+
+# What the mechanical conversion makes of a line before it is spoken, so a caller reviews the reading of what the
+# conversion left, and a row of the voice name table set at run time (docs/boundary-api.md, 「The hosted tool」).
+[[entry]]
+namespace = "voice"
+name = "convert"
+title = "Convert words for the voice"
+description = "Show what the mechanical conversion makes of a line to be spoken, which words it left, and check the spoken words you wrote."
+input = "convert.json"
+manual = "convert.md"
+capabilities = ["room.tools"]
+
+[entry.hints]
+read_only = true
+
+[[entry]]
+namespace = "voice"
+name = "reading_set"
+title = "Set a name's reading"
+description = "Set how the voice reads a name in Korean and in English, a row of the voice name table that applies from the next line on."
+input = "reading_set.json"
+manual = "reading_set.md"
+capabilities = ["room.tools"]
+
+[entry.hints]
+idempotent = true
 
 # A worker whose role holds `room.send`, the producer among them, reaches this entry through the `worker`
 # namespace its line already names: the line is taken in under the caller's own key, which is what makes the sound

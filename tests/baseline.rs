@@ -1,13 +1,14 @@
 //! The schema's starting point (docs/store.md, 「The migrations」): a blank database gets the baseline whole, an install holding the
 //! record of the last release before 1.0.0 is taken as it stands, and one holding part of it is refused.
 
-use bmo_voice::store::migration::{BASELINE, BEFORE, MIGRATIONS_TABLE, STAGES};
+use bmo_voice::store::migration::{BASELINE, BEFORE, MIGRATIONS_TABLE, NAME_SEEDS, STAGES};
 use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, Statement};
 
 use crate::scratch::Scratch;
 
 const SCHEMA: &str = include_str!("../src/store/migration/baseline.sql");
 const STAGES_SQL: &str = include_str!("../src/store/migration/stages.sql");
+const NAME_SEEDS_SQL: &str = include_str!("../src/store/migration/name_seeds.sql");
 
 // A database laid from the schema files the migrations run, with the scratch it stands on kept alive beside it.
 async fn laid() -> (DatabaseConnection, Scratch) {
@@ -15,6 +16,7 @@ async fn laid() -> (DatabaseConnection, Scratch) {
   let db = bmo_voice::store::connect(&scratch.address(), 2).await.unwrap();
   db.execute_unprepared(SCHEMA).await.unwrap();
   db.execute_unprepared(STAGES_SQL).await.unwrap();
+  db.execute_unprepared(NAME_SEEDS_SQL).await.unwrap();
 
   (db, scratch)
 }
@@ -78,7 +80,7 @@ async fn a_blank_database_gets_the_baseline_whole() {
   let (laid, _scratch) = laid().await;
 
   assert_eq!(shape(&migrated).await, shape(&laid).await);
-  assert_eq!(recorded(&migrated).await, [BASELINE, STAGES]);
+  assert_eq!(recorded(&migrated).await, [BASELINE, STAGES, NAME_SEEDS]);
 }
 
 #[tokio::test]
@@ -88,13 +90,13 @@ async fn an_install_at_the_last_release_before_the_baseline_only_has_its_record_
   let (whole, _laid) = laid().await;
 
   bmo_voice::store::migration::up(&db).await.unwrap();
-  assert_eq!(recorded(&db).await, [BASELINE, STAGES]);
+  assert_eq!(recorded(&db).await, [BASELINE, STAGES, NAME_SEEDS]);
   assert_eq!(shape(&db).await, shape(&whole).await);
   assert_eq!(texts(&db, "SELECT COUNT(*)::text FROM voice_events").await, ["1"]);
 
   // A second start finds every migration recorded and changes nothing.
   bmo_voice::store::migration::up(&db).await.unwrap();
-  assert_eq!(recorded(&db).await, [BASELINE, STAGES]);
+  assert_eq!(recorded(&db).await, [BASELINE, STAGES, NAME_SEEDS]);
   assert_eq!(shape(&db).await, shape(&whole).await);
 }
 

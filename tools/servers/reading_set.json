@@ -1,0 +1,20 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["written"],
+  "properties": {
+    "written": {
+      "type": "string",
+      "minLength": 1,
+      "description": "The spelling as it is written in a line, matched whatever its case."
+    },
+    "ko": {
+      "type": "string",
+      "description": "What a Korean line says in its place, in Hangul with no roman letter; empty to leave the spelling as written in Korean lines."
+    },
+    "en": {
+      "type": "string",
+      "description": "What an English line says in its place, with no Hangul; empty to leave the spelling as written in English lines."
+    }
+  }
+}

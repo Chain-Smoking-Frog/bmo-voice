@@ -1,0 +1,24 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["text"],
+  "properties": {
+    "text": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 10000,
+      "description": "The words as you would send them to speak, written for the eye."
+    },
+    "spoken": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 30000,
+      "description": "Spoken words you wrote, to be checked as the engine checks any caller's; the checked words come back as `spoken`. Where absent, the conversion's own words are what would be said."
+    },
+    "language": {
+      "type": "string",
+      "enum": ["ko", "en"],
+      "description": "The language the words are said in; where absent, the one the words are in."
+    }
+  }
+}

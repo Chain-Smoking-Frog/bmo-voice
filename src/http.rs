@@ -12,7 +12,7 @@ use axum::http::{StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::sse::{Event as Sent, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::{get, post, put};
 use axum::{Json, Router};
 use futures_util::stream::{self, StreamExt};
 use serde::de::DeserializeOwned;
@@ -36,8 +36,9 @@ use crate::store::syntheses::{Record, SpokenFrom};
 use crate::store::{self, StoreError, voices};
 use crate::wire::{
   Briefing, BriefingLine, BriefingQuery, BriefingStop, BriefingsStopped, Encoding, Event, EventQuery,
-  Health, NewBriefing, NewEncoding, NewScriptReading, NewSynthesis, NewTranscription, Page, PageQuery,
-  ScriptReading, Synthesis, SynthesisState, Transcription, Voice, VoiceServer, WireError,
+  Health, NewBriefing, NewEncoding, NewScriptReading, NewSpokenConversion, NewSynthesis, NewTranscription,
+  NewVoiceName, Page, PageQuery, ScriptReading, SpokenConversion, Synthesis, SynthesisState, Transcription,
+  Voice, VoiceName, VoiceServer, WireError,
 };
 
 mod speech_api;
@@ -163,6 +164,9 @@ pub fn router(served: Served) -> Router {
     .route("/transcriptions/{transcriptionId}", get(read_transcription))
     .route("/encodings", post(create_encoding))
     .route("/script-readings", post(create_script_reading))
+    .route("/spoken-conversions", post(create_spoken_conversion))
+    .route("/voice-names", get(list_voice_names))
+    .route("/voice-names/{written}", put(set_voice_name).delete(remove_voice_name))
     .route("/voice-servers", get(list_voice_servers))
     .route("/v1/audio/speech", post(speech_api::speech))
     .route("/v1/models", get(speech_api::models))
@@ -1490,6 +1494,117 @@ async fn create_script_reading(
   let sentences = sentences_of(&script);
 
   Ok(Json(ScriptReading { script, sentences }))
+}
+
+/// `POST /spoken-conversions`: what the mechanical conversion makes of a line and the words the voice would be handed,
+/// the caller's own where it gave a line that passes the check. It asks no model and keeps nothing.
+async fn create_spoken_conversion(
+  State(served): State<Served>,
+  read: Result<Json<NewSpokenConversion>, JsonRejection>,
+) -> Result<Json<SpokenConversion>, Refused> {
+  let asked = body_of(read)?;
+  let script = spoken::finished_script(&spoken::spoken_script(&asked.text));
+  let script = if script.trim().is_empty() { asked.text.trim().to_owned() } else { script };
+  let language = match asked.language.as_deref() {
+    Some(named) => {
+      Language::parse(named).ok_or_else(|| Refused::bad_request(format!("there is no language {named}")))?
+    }
+    None => Language::of_line(&script).unwrap_or(Language::Ko),
+  };
+  let conversion = crate::speech::spoken::converted(&served.context, language, &script).await.map_err(
+    |why| match why {
+      crate::speech::spoken::NotConverted::Table(why) => Refused::failed(why),
+      crate::speech::spoken::NotConverted::Unfilled(why) => Refused::failed(why),
+    },
+  )?;
+  let made = crate::speech::spoken::mechanical(&conversion, language).map_err(unspeakable)?;
+  let said = match asked.spoken.as_deref() {
+    Some(given) => checked_spoken(&script, Some(&conversion), given, language)?,
+    None => made.words,
+  };
+
+  Ok(Json(SpokenConversion {
+    language: language.code().to_owned(),
+    converted: conversion.line,
+    changed: conversion.changed,
+    left: conversion.left,
+    found: made.found.map(|found| found.to_string()),
+    spoken: said,
+  }))
+}
+
+/// `GET /voice-names`.
+async fn list_voice_names(
+  State(served): State<Served>,
+  read: Result<Query<PageQuery>, QueryRejection>,
+) -> Result<Json<Page<VoiceName>>, Refused> {
+  let query = query_of(read)?;
+  let limit = page_size(query.limit)?;
+  let mut items =
+    voices::said_names_after(&served.context.db, query.after.as_deref(), limit as i64 + 1).await?;
+  let more = items.len() > limit;
+
+  items.truncate(limit);
+
+  Ok(Json(Page { items, more }))
+}
+
+// What a reading may not carry: a Korean reading with a roman letter would send its line back to the conversion for
+// the very word it was meant to settle, an English reading with Hangul would turn an English line into a Korean one,
+// and a row with neither reading says nothing.
+fn reading_refusal(ko: &str, en: &str) -> Option<String> {
+  if ko.chars().any(|character| character.is_ascii_alphabetic()) {
+    return Some(format!("a Korean reading is written without roman letters: {ko}"));
+  }
+
+  if crate::script::spoken::holds_korean(en) {
+    return Some(format!("an English reading is written without Hangul: {en}"));
+  }
+
+  if ko.is_empty() && en.is_empty() {
+    return Some("a name with no reading in either language is taken off with DELETE".to_owned());
+  }
+
+  None
+}
+
+/// `PUT /voice-names/{written}`: the row of a spelling written, made where it has none.
+async fn set_voice_name(
+  State(served): State<Served>,
+  Path(written): Path<String>,
+  read: Result<Json<NewVoiceName>, JsonRejection>,
+) -> Result<Json<VoiceName>, Refused> {
+  let asked = body_of(read)?;
+  let written = written.trim();
+  let (ko, en) = (asked.ko.trim(), asked.en.trim());
+
+  if written.is_empty() {
+    return Err(Refused::bad_request("the spelling is empty"));
+  }
+
+  if let Some(why) = reading_refusal(ko, en) {
+    return Err(Refused::new(StatusCode::UNPROCESSABLE_ENTITY, "refused-reading", why));
+  }
+
+  let row = VoiceName {
+    written: written.to_owned(),
+    ko: ko.to_owned(),
+    en: en.to_owned(),
+  };
+
+  Ok(Json(voices::set_name(&served.context.db, &row, crate::now_ms() / 1000).await?))
+}
+
+/// `DELETE /voice-names/{written}`: the row of a spelling taken off; a seed taken off is not given again.
+async fn remove_voice_name(
+  State(served): State<Served>,
+  Path(written): Path<String>,
+) -> Result<StatusCode, Refused> {
+  if voices::remove_name(&served.context.db, written.trim()).await? {
+    return Ok(StatusCode::NO_CONTENT);
+  }
+
+  Err(Refused::not_found(format!("the table holds no name spelt {written}")))
 }
 
 // A script's sentences: the text cut after each end mark that closes a sentence, its own marks kept. A mark

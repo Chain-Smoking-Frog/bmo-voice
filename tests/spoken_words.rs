@@ -46,7 +46,7 @@ const QUICK: Retries = Retries {
 
 /// The engine's routes on the scratch store with one served voice, its speech API out of reach so no line it takes in is
 /// ever spoken, and its name table asked again [`QUICK`].
-async fn engine(scratch: &Scratch) -> axum::Router {
+pub(crate) async fn engine(scratch: &Scratch) -> axum::Router {
   router(served(scratch, QUICK).await)
 }
 
@@ -119,7 +119,12 @@ address = "http://[::1]:9"
   }
 }
 
-async fn call(engine: &axum::Router, method: &str, path: &str, body: Option<Value>) -> (StatusCode, Value) {
+pub(crate) async fn call(
+  engine: &axum::Router,
+  method: &str,
+  path: &str,
+  body: Option<Value>,
+) -> (StatusCode, Value) {
   let request = Request::builder()
     .method(method)
     .uri(path)

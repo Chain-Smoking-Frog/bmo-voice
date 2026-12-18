@@ -116,12 +116,16 @@ fn broken(figures: &str, reading: Reading) -> String {
 /// consonant carried onto the name after it, and the rest of the run is left out. None where the run is no
 /// identifier, since a name's spelling is the voice name table's to say.
 pub fn said_identifier(run: &str) -> Option<String> {
-  is_identifier(run).then(|| {
-    run.chars().take(FIRST_CHARACTERS).fold(String::new(), |said, character| {
-      let name = letter_word(character);
+  is_identifier(run).then(|| spelled_out(run.chars().take(FIRST_CHARACTERS)))
+}
 
-      carried(&said, name).unwrap_or_else(|| format!("{said}{name}"))
-    })
+/// The names of a run's letters and figures run together as one breath says them, a final consonant carried onto the
+/// name after it.
+pub fn spelled_out(characters: impl IntoIterator<Item = char>) -> String {
+  characters.into_iter().fold(String::new(), |said, character| {
+    let name = letter_word(character);
+
+    carried(&said, name).unwrap_or_else(|| format!("{said}{name}"))
   })
 }
 

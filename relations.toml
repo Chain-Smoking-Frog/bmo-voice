@@ -18,6 +18,18 @@ why = "The voice tool makes a sound of any words and writes a finished synthesis
 
 [[relation]]
 subject = "service:agency"
+relation = "editor"
+object = "voice/route:spoken-conversions"
+why = "The voice tool shows what the mechanical conversion makes of a line before it is sent."
+
+[[relation]]
+subject = "service:agency"
+relation = "editor"
+object = "voice/route:voice-names"
+why = "The voice tool reads the voice name table and sets a row of it."
+
+[[relation]]
+subject = "service:agency"
 relation = "viewer"
 object = "voice/route:voice-servers"
 why = "The voice tool lists the voice servers."
@@ -28,6 +40,12 @@ subject = "service:receiver"
 relation = "editor"
 object = "voice/route:briefings"
 why = "The receiver has a room's line spoken, names its line, reads it and stops it."
+
+[[relation]]
+subject = "service:receiver"
+relation = "editor"
+object = "voice/route:spoken-conversions"
+why = "The receiver checks the spoken words a speaking caller wrote before it takes the line in."
 
 # The console and the face play the briefings.
 [[relation]]

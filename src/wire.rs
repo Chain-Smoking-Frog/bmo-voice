@@ -7,6 +7,9 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+pub use crate::script::convert::{Change, Left};
+pub use crate::script::reading::VoiceName;
+
 /// Every failure: a kebab-case code a caller decides on, and an English sentence it decides nothing on.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[schemars(rename = "Error")]
@@ -327,6 +330,51 @@ pub struct NewScriptReading {
 pub struct ScriptReading {
   pub script: String,
   pub sentences: Vec<String>,
+}
+
+/// A line's written words to be converted mechanically, with the spoken words its caller wrote for them where it
+/// wrote any.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct NewSpokenConversion {
+  /// The written words, read into a script for the ear as a briefing's are.
+  pub text: String,
+  /// The words the caller would have the voice say, held to the same check a synthesis's are.
+  #[serde(default)]
+  pub spoken: Option<String>,
+  /// The language the line is said in, `ko` or `en`; where absent, the one its written words are in.
+  #[serde(default)]
+  pub language: Option<String>,
+}
+
+/// What the mechanical conversion made of a line and the words the voice would be handed.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SpokenConversion {
+  /// The language the line was converted in.
+  pub language: String,
+  /// The line as the conversion gave it.
+  pub converted: String,
+  /// Every word the conversion changed, with the words it put in and the rule that said them.
+  pub changed: Vec<Change>,
+  /// Every word the conversion left as written, with why.
+  pub left: Vec<Left>,
+  /// The first thing the check finds in the converted words, null where it finds nothing.
+  pub found: Option<String>,
+  /// The words the voice is handed: the caller's own where it gave a checked line, else the converted words.
+  pub spoken: String,
+}
+
+/// The reading a caller sets for a name.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct NewVoiceName {
+  /// What a Korean line says in the spelling's place, without roman letters; empty to leave it as written.
+  #[serde(default)]
+  pub ko: String,
+  /// What an English line says in the spelling's place, without Hangul; empty to leave it as written.
+  #[serde(default)]
+  pub en: String,
 }
 
 /// The speech server on one voice node.

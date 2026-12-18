@@ -7,16 +7,17 @@
 use std::collections::BTreeMap;
 
 use bmo_text::js;
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use super::figures::{Settled, is_figure_mark, said_word};
+use super::figures::{Settled, is_figure_mark, said_word, spelled_out};
 use super::reading::{Found, Language, VoiceName, places};
 use super::spoken::{fitted_particle, standing_particle};
 use super::unconverted::{found_in_reading, is_mark, unconverted};
 use super::words::Unfilled;
 
 /// Which of the conversion's rules said a word of the line.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Rule {
   /// A reading the voice name table agrees for the spelling the line writes.
@@ -26,10 +27,13 @@ pub enum Rule {
   /// A word of figures said by the engine's figure rules, an identifier among them
   /// (`docs/voice-plan.md`, 「How figures are said」).
   Figure,
+  /// A capital-letter abbreviation the table has no row for, said by the names of its letters
+  /// (`docs/voice-plan.md`, 「The mechanical conversion」).
+  Letters,
 }
 
 /// Why the conversion left a word as the line wrote it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Reason {
   /// No row of the table and no rule of the engine's says how the word is read.
@@ -49,7 +53,7 @@ pub enum Reason {
 
 /// One word of the line the conversion changed: the words as the line wrote them, the words put in their place, and
 /// the rule that said them.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Change {
   pub written: String,
   pub said: String,
@@ -57,7 +61,7 @@ pub struct Change {
 }
 
 /// One word the conversion left: the word as the line wrote it, whole, and why it was left.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Left {
   pub written: String,
   pub reason: Reason,
@@ -316,7 +320,14 @@ pub fn convert(line: &str, language: Language, names: &[VoiceName]) -> Result<Co
           });
           continue;
         }
-        Settled::Unsayable => {}
+        Settled::Unsayable => {
+          if let Some(said) = abbreviation(&characters, &word) {
+            previous = written;
+            out.push_str(&said.line);
+            changed.extend(said.changed);
+            continue;
+          }
+        }
       }
     }
 
@@ -340,6 +351,62 @@ pub fn convert(line: &str, language: Language, names: &[VoiceName]) -> Result<Co
     changed,
     left,
   })
+}
+
+// A capital-letter abbreviation said by the names of its letters.
+struct Spelled {
+  line: String,
+  changed: Vec<Change>,
+}
+
+// A word of a Korean line the table holds no row for that is two or more capital roman letters and nothing else but
+// the marks at its ends and a particle after the letters, said by the names of its letters with the particle fitted
+// to them. None for any other word: a word with a small letter, a figure or a mark inside it is not an abbreviation.
+fn abbreviation(characters: &[char], word: &Word) -> Option<Spelled> {
+  let (begins, ends) = core(characters, word);
+  let letters = characters[begins..ends]
+    .iter()
+    .take_while(|character| character.is_ascii_uppercase())
+    .count();
+
+  if letters < 2 {
+    return None;
+  }
+
+  let rest: String = characters[begins + letters..ends].iter().collect();
+  let particle = match rest.as_str() {
+    "" => None,
+    _ => Some(standing_particle(&rest).filter(|particle| *particle == rest)?),
+  };
+
+  let written = js::text(&characters[begins..begins + letters]);
+  let reading = spelled_out(characters[begins..begins + letters].iter().copied());
+  let mut changed = vec![Change {
+    written,
+    said: reading.clone(),
+    rule: Rule::Letters,
+  }];
+  let mut line: String = characters[word.start..begins].iter().collect();
+
+  line.push_str(&reading);
+
+  if let Some(particle) = particle {
+    let fitted = fitted_particle(&reading, particle);
+
+    if fitted != particle {
+      changed.push(Change {
+        written: particle.to_owned(),
+        said: fitted.clone(),
+        rule: Rule::Particle,
+      });
+    }
+
+    line.push_str(&fitted);
+  }
+
+  line.extend(characters[ends..word.end].iter());
+
+  Some(Spelled { line, changed })
 }
 
 // One word the conversion says whole: every reading put in its place, the particle written onto a name fitted to the
