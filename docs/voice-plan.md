@@ -139,8 +139,8 @@ caller does with the sound is the caller's.
   refuses for its own spelling, a figure in it not said as written, is put into no line.
 - **A reading a caller sets for a word nothing held is a row,** for the spelling the word is written with, so the same
   name is read the same way next time, by the conversion and with no model asked. What a caller writes for one line's
-  context alone is its own `spoken` and writes no row. A row is never keyed to a word of one character, to an address,
-  a path or code, or to an identifier, a commit hash or a digest.
+  context alone is its own `spoken` and writes no row. A row suits a name; a word of one character, an
+  address, a path or code, an identifier, a commit hash or a digest is better left unkeyed.
 - **A row is the owner's and the caller's to set,** and a setting wins from then on: `scripts/voice-names.ts` lists
   the table, `--set <spelling> <korean> <english>` writes a row, `--remove <spelling>` takes one off, and the engine's
   routes and the hosted tool's `voice/reading_set` do the same (`docs/boundary-api.md`, 「The conversion and the name
