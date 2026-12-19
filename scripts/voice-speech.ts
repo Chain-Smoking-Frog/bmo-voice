@@ -37,6 +37,8 @@ const argValue = (name: string): string | null => {
 };
 
 const serverFile = join(releaseRoot, "synth/voice-speech.py");
+// The server's own card-turn client, pushed beside it and imported by its name.
+const turnFile = join(releaseRoot, "synth/card_turn.py");
 const unit = "bmo-voice-speech.service";
 // The retired Fish S2-Pro server's unit, which a push stops wherever a node still carries it.
 const retiredUnit = "bmo-voice-server.service";
@@ -55,6 +57,9 @@ const setupBuild = "speech-setup";
 const systemCerts = "/etc/ssl/certs/ca-certificates.crt";
 // How long one question of the running server waits for its answer before it counts as unanswered.
 const askMs = 10_000;
+// How long the card policy call waits: a ban is answered only once the card stands empty, and the piece in
+// hand on it can run a few seconds.
+const cardAskMs = 30_000;
 
 interface Environment {
   applio: { repository: string; commit: string; requirements: string; torch_index: string; python: string };
@@ -149,6 +154,15 @@ const installedVoices = async (node: Node): Promise<string[]> => (await askOnNod
 
 const servedModels = async (node: Node): Promise<string[]> => (await askOnNode<{ data: { id: string }[] }>(node, "/v1/models")).data.map((model) => model.id);
 
+const cardUse = async (node: Node): Promise<boolean> => (await askOnNode<{ use: boolean }>(node, "/v1/card")).use;
+
+// The card policy set on the node's server: a ban empties the card before it is answered, an allowance brings
+// the turn back. The unit is left alone either way, so the server keeps speaking on the processor meanwhile.
+async function setCard(node: Node, use: boolean): Promise<void> {
+  const url = shellWord(new URL("/v1/card", address()).href);
+  await mustRun(node.shell, `printf 'header = "Authorization: Bearer %s"\\n' "$(cat ~/${tokenPlace})" | curl -sS -f --max-time ${cardAskMs / 1000} -K - -X POST --data ${shellWord(JSON.stringify({ use }))} ${url}`);
+}
+
 function unitText(): string {
   const url = address();
 
@@ -216,7 +230,7 @@ async function built(node: Node): Promise<boolean> {
 
 // What a push would bring a node now, as the stamp it leaves there.
 function stampNow(): string {
-  return voicePushStamp({ server: readFileSync(serverFile), unit: unitText(), token: token(), voices: voicesManifest(speechVoicesFolder()) });
+  return voicePushStamp({ server: readFileSync(serverFile), turn: readFileSync(turnFile), unit: unitText(), token: token(), voices: voicesManifest(speechVoicesFolder()) });
 }
 
 // The data root's speech voices, packed once for every node a verb pushes to.
@@ -243,6 +257,7 @@ async function push(node: Node): Promise<void> {
   await mustRun(node.shell, `test -x ~/${applioPlace}/.venv/bin/python || { echo "the speech server's environment is not on this node; run setup" >&2; exit 1; }`);
   await mustRun(node.shell, `mkdir -p ~/${VOICE_PLACE} ~/.config/${VOICE_PLACE} ~/.config/systemd/user`);
   await node.shell.put(`${home}/${VOICE_PLACE}/voice-speech.py`, readFileSync(serverFile));
+  await node.shell.put(`${home}/${VOICE_PLACE}/card_turn.py`, readFileSync(turnFile));
   await node.shell.put(`${home}/${voicesPlace}.tar`, voices);
   await mustRun(node.shell, voicesLaying(VOICE_PLACE, nodeSpeechVoices));
   await mustRun(node.shell, `umask 077 && cat > ~/${tokenPlace} && chmod 600 ~/${tokenPlace}`, `${secret}\n`);
@@ -378,6 +393,7 @@ async function adapterAnswer(asked: string, node: string | null, placed: readonl
       await mustRun(at.shell, `systemctl --user enable --quiet --now ${unit}`);
 
       const models = await untilAnswers(at.shell, unit, () => servedModels(at));
+      await setCard(at, true);
 
       return { ok: true, node, state: "running", detail: `the server answers with the model ${models.join(", ")}` };
     }
@@ -388,11 +404,21 @@ async function adapterAnswer(asked: string, node: string | null, placed: readonl
 
       return { ok: true, node, state: "stopped", detail: "" };
     }
-    case "start":
-    case "stop": {
-      await mustRun(await anyNodeShell(node), `systemctl --user ${asked} ${unit}`);
+    // The voice yields its card by its process (the arbiter's docs/placement.md, 「Yielding by the process」):
+    // the server holds the card through its turn and lets go when the card policy says, so `stop` bans the card
+    // and leaves the unit standing, and `start` brings the unit up and allows the card back.
+    case "start": {
+      const at: Node = { name: node, shell: await anyNodeShell(node) };
 
-      return { ok: true, node, state: asked === "start" ? "running" : "stopped", detail: "" };
+      await mustRun(at.shell, `systemctl --user start ${unit}`);
+      await untilAnswers(at.shell, unit, () => setCard(at, true));
+
+      return { ok: true, node, state: "running", detail: "" };
+    }
+    case "stop": {
+      await setCard({ name: node, shell: await anyNodeShell(node) }, false);
+
+      return { ok: true, node, state: "stopped", detail: "" };
     }
     case "health": {
       if (!listed) {
@@ -401,6 +427,12 @@ async function adapterAnswer(asked: string, node: string | null, placed: readonl
 
       try {
         const at: Node = { name: node, shell: await voiceNodeShell(node) };
+
+        // A banned card is the stopped state of a service that yields by its process: saying `running` here
+        // would have the master stop the server again at every round.
+        if (!(await cardUse(at))) {
+          return { ok: true, node, state: "stopped", detail: "the card is banned; the server speaks on the processor" };
+        }
 
         return { ok: true, node, state: "running", detail: JSON.stringify({ models: await servedModels(at), voices: await installedVoices(at) }) };
       } catch (error) {

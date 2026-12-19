@@ -4,8 +4,15 @@
 # this folder and is the node scripts' own (docs/layout.md), run by the Bun the release carries where it carries one
 # (an artifact's runtime/bun), else the account's own.
 service = "voice"
-card_mib = 3800
+# The server takes the card by its turn and speaks on the processor where it cannot get one, so a demand of `voice`
+# is never held back by what the card's free memory would take: it asks for a place in the line, not for room.
+card_mib = 1
 priority = 40
 spread = "many"
 alone = false
+# The server keeps its weights on the card between lines and asks no master-side unload: it yields the card by its
+# process, through the adapter's stop and start (the arbiter's docs/placement.md, 「Yielding by the process」). With
+# the default `turn` the master would restart the image service the moment the voice rests, and the voice could
+# never stay on the card.
+yield_by = "process"
 adapter = ["/bin/sh", "-c", 'PATH="../runtime/bun:$HOME/.bun/bin:$PATH" exec bun ../scripts/voice-speech.ts adapter "$@"', "voice-speech"]

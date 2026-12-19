@@ -46,12 +46,31 @@ async function exec(request: Request, node: string): Promise<Response> {
 
 const voicesOn = (node: string): string[] => readdirSync(join(home(node), "bmo-voice/speech-voices")).filter((name) => !name.startsWith(".")).sort();
 
-// A node's speech server, which knows the token as the node's own copy holds it.
-function speech(request: Request, node: string, path: string): Response {
+// A node's speech server, which knows the token as the node's own copy holds it and keeps its card policy in
+// `banned`: the card routes read and set it, and a ban is answered as the emptying the server makes before it.
+const banned = new Set<string>();
+
+async function speech(request: Request, node: string, path: string): Promise<Response> {
   const token = read(join(home(node), ".config/bmo-voice/speech.token")).trim();
 
   if (request.headers.get("authorization") !== `Bearer ${token}`) {
     return new Response("", { status: 401 });
+  }
+
+  if (path === "/v1/card") {
+    if (request.method === "POST") {
+      const asked = (await request.json()) as { use?: unknown };
+
+      if (asked.use === true) {
+        banned.delete(node);
+      } else if (asked.use !== false) {
+        return new Response("", { status: 400 });
+      } else {
+        banned.add(node);
+      }
+    }
+
+    return Response.json({ use: !banned.has(node) });
   }
 
   return Response.json(path === "/v1/models" ? { data: [{ id: "supertonic-rvc" }] } : { voices: voicesOn(node) });
@@ -106,6 +125,7 @@ async function answered(...args: string[]): Promise<Record<string, unknown>> {
 
 beforeEach(() => {
   scratch = mkdtempSync(join(tmpdir(), "voice-speech-node-"));
+  banned.clear();
   hub = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
@@ -125,7 +145,7 @@ beforeEach(() => {
         return events(["completed", {}]);
       }
 
-      return asked === null ? new Response("", { status: 404 }) : speech(request, asked[1] as string, asked[2] as string);
+      return asked === null ? new Response("", { status: 404 }) : await speech(request, asked[1] as string, asked[2] as string);
     },
   });
 
@@ -222,6 +242,37 @@ test("a node out of reach fails the verb, and the others are still asked", async
   expect(health.code).toBe(1);
   expect(health.stdout).toContain('n1: {"models":["supertonic-rvc"],"voices":["kept"]}');
   expect(health.stderr).toContain("away did not finish");
+});
+
+test("a push lays both of the server's files on the node", async () => {
+  makeNode("n1", true);
+
+  expect((await run("push", "--node", "n1")).code).toBe(0);
+  expect(read(join(home("n1"), "bmo-voice/voice-speech.py"))).toBe(readFileSync(join(import.meta.dir, "../synth/voice-speech.py"), "utf8"));
+  expect(read(join(home("n1"), "bmo-voice/card_turn.py"))).toBe(readFileSync(join(import.meta.dir, "../synth/card_turn.py"), "utf8"));
+
+  const again = await run("sync", "--node", "n1");
+
+  expect(again.stdout).toContain("n1: the node already holds what a push would bring");
+});
+
+test("the adapter's stop bans the card and leaves the unit standing, and start and install allow it back", async () => {
+  makeNode("n1", true);
+  listed(["n1"]);
+  await run("push", "--node", "n1");
+  const log = join(home("n1"), "systemctl.log");
+
+  expect(await answered("stop", "--node", "n1")).toMatchObject({ ok: true, state: "stopped" });
+  expect(read(log).split("\n")).not.toContain("--user stop bmo-voice-speech.service");
+  expect(await answered("health", "--node", "n1")).toMatchObject({ ok: true, state: "stopped", detail: "the card is banned; the server speaks on the processor" });
+
+  expect(await answered("start", "--node", "n1")).toMatchObject({ ok: true, state: "running" });
+  expect(read(log).split("\n")).toContain("--user start bmo-voice-speech.service");
+  expect(await answered("health", "--node", "n1")).toMatchObject({ ok: true, state: "running", detail: '{"models":["supertonic-rvc"],"voices":["kept"]}' });
+
+  await answered("stop", "--node", "n1");
+  expect(await answered("install", "--node", "n1", "--placed", "n1")).toMatchObject({ ok: true, state: "running" });
+  expect(await answered("health", "--node", "n1")).toMatchObject({ ok: true, state: "running" });
 });
 
 test("the adapter starts a node placed again, answers its health and takes it off the list", async () => {

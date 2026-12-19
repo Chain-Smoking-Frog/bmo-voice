@@ -377,7 +377,8 @@ caller does with the sound is the caller's.
   - `setup` builds the environment and fetches the models, apart on the node, its output in
     `bmo-voice/speech-setup.log`; the build is waited for until it writes its exit, or until its process has gone
     without one, which fails the setup.
-  - `push` copies the server file, the voices and the token, writes the unit, restarts it, waits until it answers on
+  - `push` copies the server's two files (`voice-speech.py` and the `card_turn.py` it imports), the voices and the
+    token, writes the unit, restarts it, waits until it answers on
     its node and leaves the stamp `bmo-voice/speech-pushed`.
   - `sync` first stops and disables a Fish S2-Pro server's unit `bmo-voice-server.service` where the node still
     carries one, its files left, then runs `setup` where no setup ended well on the node, and pushes only where the
@@ -386,10 +387,14 @@ caller does with the sound is the caller's.
     server to list the name; `voices` and `health` ask the running servers; `nodes` shows the list.
   - `adapter` answers the card arbiter: `install` puts the node last on the list, runs `sync` on it, enables its unit
     and asks the server for its models; `uninstall` takes it off the list and stops and disables its unit, keeping its
-    installation; `start`, `stop` and `health` act on its unit and server; `placed` reads the list.
+    installation; `start` brings the unit up and allows the card back, and `stop` bans the card and leaves the unit
+    standing — the voice yields its card by its process (the arbiter's docs/placement.md, 「Yielding by the
+    process」) — while `health` answers `stopped` as long as the card stands banned; `placed` reads the list.
 - **The unit** declares the server to the node's card arbiter as `BMO_CARD_SERVICE=voice`.
 - **What it takes of a card:** the converter's copy on the card peaks at about 1,752 MiB and stands there only
-  while the turn is held; the card declaration (`weights/voice.card.toml`) asks 3,800 MiB.
+  while the turn is held. The card declaration (`weights/voice.card.toml`) asks 1 MiB and yields by its `process`:
+  the server speaks on the processor where no turn comes, so its demands are never queued behind the card's free
+  memory, and the master stops and starts it through the adapter rather than unloading units it does not have.
 
 ### How it holds the card
 

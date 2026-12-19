@@ -532,7 +532,8 @@ its `GET /v1/voices` through its node's shell with no card.
 - **The card declaration** is `weights/voice.card.toml`: the service `voice`, standing on every node its placement
   names (`spread` `many`), not alone and at a priority below every service that stands alone on the GPU nodes, so it
   joins the reservation of the node it is placed on (`docs/voice-plan.md`, 「Where they run」), yielding the card by
-  its turn, its adapter the node scripts' own. The master reads it from
+  its process — the adapter's `stop` bans the card and `start` allows it back, the server itself taking the node's
+  turn and falling to the processor where none comes — its adapter the node scripts' own. The master reads it from
   this repository's deploy tree (`docs/deploy.md`); no node is named in it.
 - **Which node speaks a line is the arbiter's master's to say.** Every line the speech API forwards asks the master
   a demand for one card of the service `voice`, naming no node, with the work key `voice:speech:<random>` and a

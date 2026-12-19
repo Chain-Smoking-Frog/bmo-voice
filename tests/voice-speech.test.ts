@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { awaitBuild, startBuild } from "../scripts/lib/node-shell";
+import { voicePushStamp } from "../scripts/lib/voice-node";
 
 import type { NodeShell } from "../scripts/lib/node-shell";
 
@@ -39,6 +40,15 @@ beforeEach(() => {
 
 afterEach(() => {
   rmSync(scratch, { recursive: true, force: true });
+});
+
+test("the push stamp counts both of the server's files", () => {
+  const bytes = (text: string): Uint8Array => new TextEncoder().encode(text);
+  const push = { server: bytes("server"), turn: bytes("turn"), unit: "unit", token: "token", voices: [] };
+
+  expect(voicePushStamp(push)).toBe(voicePushStamp({ ...push }));
+  expect(voicePushStamp(push)).not.toBe(voicePushStamp({ ...push, turn: bytes("another turn") }));
+  expect(voicePushStamp(push)).not.toBe(voicePushStamp({ ...push, server: bytes("another server") }));
 });
 
 test("a build run apart is waited for to its exit, and a failed one refuses the node", async () => {

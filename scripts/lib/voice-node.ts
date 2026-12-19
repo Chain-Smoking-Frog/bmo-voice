@@ -52,9 +52,10 @@ export interface VoiceFile {
   mtimeMs: number;
 }
 
-// What a push brings the node.
+// What a push brings the node: the server's two files, the unit, the token and the voices.
 export interface VoicePush {
   server: Uint8Array;
+  turn: Uint8Array;
   unit: string;
   token: string;
   voices: readonly VoiceFile[];
@@ -128,6 +129,7 @@ export function voicePushStamp(push: VoicePush): string {
 
   return digest(JSON.stringify({
     server: digest(push.server),
+    turn: digest(push.turn),
     unit: push.unit,
     token: digest(push.token),
     voices: [...push.voices].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0)),
