@@ -3,7 +3,8 @@ Supertonic and Applio's converter stood in for by packages that write down what 
 arbiter stood in for by a ticket server of these tests' own: a call without the token is refused; only an installed
 voice and the server's own model are spoken; a line is answered as a chunked 48 kHz OGG/Opus stream whose first
 sound arrives while a later sentence is still being made, each piece shifted to the voice's pitch and the models
-read once; a folder put in the voices folder is a voice from then on; the card is held through the node's turn and
+read once; a piece is read on the card once the card reader stands there, and on the processor while it loads or
+where the card has no room, and a card let go keeps nothing of either model; a folder put in the voices folder is a voice from then on; the card is held through the node's turn and
 let go when the arbiter asks, the pieces going to the processor meanwhile; lines are made by turns; a caller that
 goes away stops its line; and the card may be banned and allowed again over `GET`·`POST /v1/card`.
 
@@ -69,6 +70,7 @@ class Processor:
 
 class Model:
     def __init__(self):
+        self.cfgs = {}
         self.text_processor = Processor()
 
 
@@ -78,6 +80,7 @@ class TTS:
     def __init__(self, intra_op_num_threads=None, **asked):
         said(supertonic=intra_op_num_threads)
         self.model = Model()
+        self.model_dir = "model"
 
     def get_voice_style(self, voice_name):
         return voice_name
@@ -86,7 +89,12 @@ class TTS:
         if "#" in text:
             raise ValueError("Found 1 unsupported character(s): ['#']")
 
-        said(read=text)
+        card = getattr(self.model, "card", False)
+
+        if card and os.path.exists("reader-full"):
+            raise RuntimeError("BFCArena: Failed to allocate memory for requested buffer of size 1")
+
+        said(read=text, card=card)
 
         if "wait" in text:
             while not os.path.exists(os.environ["STOOD_IN_RELEASE"]):
@@ -97,6 +105,65 @@ class TTS:
                 time.sleep(0.01)
 
         return np.full((1, 4410), 0.1, dtype=np.float32), np.array([0.1])
+"""
+
+SUPERTONIC_CONFIG = """
+DP_ONNX_REL_PATH = "dp.onnx"
+TEXT_ENC_ONNX_REL_PATH = "text.onnx"
+VECTOR_EST_ONNX_REL_PATH = "vector.onnx"
+VOCODER_ONNX_REL_PATH = "vocoder.onnx"
+"""
+
+CORE = """
+class Supertonic:
+    card = True
+
+    def __init__(self, cfgs, text_processor, *sessions):
+        self.text_processor = text_processor
+        self.sessions = sessions
+"""
+
+ONNXRUNTIME = """
+import json
+import os
+import time
+
+
+def said(**entry):
+    with open(os.environ["STOOD_IN_LOG"], "a") as log:
+        log.write(json.dumps(entry) + "\\n")
+
+
+class SessionOptions:
+    pass
+
+
+class InferenceSession:
+    def __init__(self, path, sess_options=None, providers=None):
+        while os.path.exists("reader-hold"):
+            said(held=path.name)
+            time.sleep(0.01)
+
+        self.name = path.name
+        self.providers = [one if isinstance(one, str) else one[0] for one in providers]
+
+        if os.path.exists("no-cuda"):
+            self.providers = ["CPUExecutionProvider"]
+
+        said(session=self.name, options=providers[0][1])
+
+    def get_providers(self):
+        return self.providers
+
+    def __del__(self):
+        said(gone=self.name)
+"""
+
+TORCH = """
+class cuda:
+    @staticmethod
+    def empty_cache():
+        pass
 """
 
 CONFIG = """
@@ -140,12 +207,22 @@ class OutOfMemoryError(RuntimeError):
     pass
 
 
+class Module:
+    def __init__(self, name, card):
+        self.name, self.card = name, card
+
+    def to(self, device):
+        if self.card:
+            said(moved=self.name, to=device)
+
+
 class VoiceConverter:
     def __init__(self, config=None):
         from rvc.configs.config import inference_config
 
         self.config = config if config is not None else inference_config()
         self.loaded = False
+        self.hubert_model = self.net_g = self.vc = None
 
     def convert_audio(self, audio_input_path, audio_output_path, model_path, index_path, **asked):
         card = getattr(self.config, "device", "cpu") != "cpu"
@@ -156,6 +233,11 @@ class VoiceConverter:
         if not self.loaded:
             said(load=model_path, card=card)
             self.loaded = True
+            self.hubert_model, self.net_g = Module("hubert", card), Module("net_g", card)
+            pitch = type("Pitch", (), {})()
+            pitch.model = type("Predictor", (), {})()
+            pitch.model.model, pitch.model.mel_extractor = Module("rmvpe", card), Module("mel", card)
+            self.vc = type("Pipeline", (), {"f0_models": {"rmvpe": pitch}})()
 
         if os.path.basename(audio_input_path) == "silence.wav":
             sf.write(audio_output_path, np.zeros(1, dtype=np.float32), 40000)
@@ -624,6 +706,10 @@ class SpeechServerTest(unittest.TestCase):
         self.release = self.room / "release"
         self.lock = self.room / ".gpu.lock"
         self.write("stand-in/supertonic/__init__.py", SUPERTONIC)
+        self.write("stand-in/supertonic/config.py", SUPERTONIC_CONFIG)
+        self.write("stand-in/supertonic/core.py", CORE)
+        self.write("stand-in/onnxruntime/__init__.py", ONNXRUNTIME)
+        self.write("stand-in/torch/__init__.py", TORCH)
         self.write("stand-in/rvc/__init__.py", "")
         self.write("stand-in/rvc/infer/__init__.py", "")
         self.write("stand-in/rvc/infer/infer.py", CONVERTER)
@@ -760,7 +846,23 @@ class SpeechServerTest(unittest.TestCase):
         return [one for one in self.asked() if "index" in one]
 
     def reads(self) -> list[str]:
-        return [one["read"] for one in self.asked() if "read" in one]
+        return [one["read"] for one in self.asked() if one.get("read", "Ready.") != "Ready."]
+
+    def read_on(self) -> list[tuple[str, bool]]:
+        """Every read but the card reader's own warming, with whether it was made on the card."""
+        return [(one["read"], one["card"]) for one in self.asked() if one.get("read", "Ready.") != "Ready."]
+
+    def logged(self, key: str) -> list:
+        return [one[key] for one in self.asked() if key in one]
+
+    def moved(self) -> list[tuple[str, str]]:
+        return [(one["moved"], one["to"]) for one in self.asked() if "moved" in one]
+
+    def journalled(self, said: str) -> bool:
+        return until(lambda: any(said in line for line in self.lines))
+
+    def wait_reader(self) -> None:
+        self.assertTrue(self.journalled("the card reader stands"), "the card reader never stood")
 
     def assert_refused(self, answered: tuple[int, str, bytes], status: int, code: str) -> None:
         self.assertEqual((answered[0], json.loads(answered[2])["error"]["code"]), (status, code))
@@ -965,6 +1067,88 @@ class SpeechServerTest(unittest.TestCase):
 
         self.assertTrue(until(lambda: any("line cut" in line for line in self.lines)))
         self.assertEqual(len(self.converts()), 2)
+
+    def test_a_line_is_read_on_the_card_once_the_reader_stands(self) -> None:
+        self.start()
+        self.wait_reader()
+
+        self.assertEqual(self.speak()[0], 200)
+
+        self.assertEqual(self.read_on(), [("One.", True), ("Two.", True)])
+        self.assertEqual(self.logged("session"), ["dp.onnx", "text.onnx", "vector.onnx", "vocoder.onnx"])
+        self.assertEqual(self.logged("options")[0],
+                         {"cudnn_conv_algo_search": "HEURISTIC", "arena_extend_strategy": "kSameAsRequested"})
+        self.assertTrue(self.journalled("read on card 2"))
+
+    def test_a_line_is_read_on_the_processor_while_the_reader_loads(self) -> None:
+        hold = self.applio / "reader-hold"
+        hold.touch()
+        self.start()
+        self.wait_card()
+        self.assertTrue(until(lambda: self.logged("held")))
+
+        self.assertEqual(self.speak(input="One.")[0], 200)
+        hold.unlink()
+        self.wait_reader()
+        self.assertEqual(self.speak(input="Two.")[0], 200)
+
+        self.assertEqual(self.read_on(), [("One.", False), ("Two.", True)])
+
+    def test_a_card_out_of_memory_reads_that_piece_on_the_processor(self) -> None:
+        self.start()
+        self.wait_reader()
+        (self.applio / "reader-full").touch()
+
+        self.assertEqual(self.speak(input="One.")[0], 200)
+
+        self.assertEqual(self.read_on(), [("One.", False)])
+        self.assertEqual([one["card"] for one in self.converts()], [True])
+
+    def test_a_reader_the_card_does_not_take_is_dropped_and_said(self) -> None:
+        (self.applio / "no-cuda").touch()
+        self.start()
+
+        self.assertTrue(self.journalled("the card reader did not stand up"))
+        self.assertEqual(self.speak(input="One.")[0], 200)
+        self.assertEqual(self.read_on(), [("One.", False)])
+
+    def test_a_banned_card_keeps_nothing_and_the_converter_comes_back_without_a_second_load(self) -> None:
+        self.start()
+        self.wait_reader()
+
+        self.assertEqual(self.call("/v1/card", {"use": False})[0], 200)
+
+        self.assertEqual(sorted(self.logged("gone")), sorted(self.logged("session")))
+        self.assertEqual(self.moved(), [(name, "cpu") for name in ("hubert", "net_g", "rmvpe", "mel")])
+        self.assertEqual(self.speak(input="One.")[0], 200)
+        self.assertEqual(self.read_on(), [("One.", False)])
+
+        self.assertEqual(self.call("/v1/card", {"use": True})[0], 200)
+        self.assertTrue(until(lambda: len(self.logged("session")) == 8))
+        self.assertTrue(until(lambda: sum("the card reader stands" in line for line in self.lines) == 2))
+        self.assertEqual(self.speak(input="Two.")[0], 200)
+
+        self.assertEqual(self.moved()[4:], [(name, "cuda") for name in ("hubert", "net_g", "rmvpe", "mel")])
+        self.assertEqual([one["card"] for one in self.loads()].count(True), 1)
+        self.assertEqual(self.read_on()[-1], ("Two.", True))
+        self.assertTrue(self.converts()[-1]["card"])
+
+    def test_a_card_let_go_while_the_reader_stands_up_keeps_nothing(self) -> None:
+        hold = self.applio / "reader-hold"
+        hold.touch()
+        self.start()
+        self.wait_card()
+        self.assertTrue(until(lambda: self.logged("held")))
+        ban = threading.Thread(target=self.call, args=("/v1/card", {"use": False}))
+        ban.start()
+        self.assertTrue(until(lambda: json.loads(self.call("/v1/card")[2]) == {"use": False}))
+
+        hold.unlink()
+        ban.join(5)
+
+        self.assertFalse(ban.is_alive())
+        said = [next(iter(one)) for one in self.asked() if {"session", "gone", "moved"} & set(one)]
+        self.assertEqual(said, ["session"] * 4 + ["gone"] * 4 + ["moved"] * 4)
 
     def test_the_card_may_be_banned_and_allowed_again(self) -> None:
         self.start()

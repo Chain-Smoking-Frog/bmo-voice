@@ -354,10 +354,11 @@ caller does with the sound is the caller's.
   has its silent start and end cut, at 40 dB below its own peak, is kept under a peak of 0.95 on its own, and the
   pieces are joined with a pause of a quarter of a second.
 - **The models stand up once, when the server starts,** and stay: Supertonic on the processor at four threads, and
-  the Applio converter's processor copy, both warmed onto the first installed voice. The card copy of the converter
-  stands only while the node's card turn is held: a piece is made on the card where it stands ready and on the
-  processor otherwise, never waiting for the card, and a piece the card runs out of memory over is made on the
-  processor alone. One piece is made at a time: the lines in hand are served in turn and a new line's first piece
+  the Applio converter's processor copy, both warmed onto the first installed voice. While the node's card turn is held
+  a card copy of the converter and Supertonic's card sessions stand on the card: a piece is read and converted there
+  where they stand ready and on the processor otherwise, never waiting for the card, and a step the card runs out of
+  memory over is done on the processor for that piece alone. A card let go keeps the converter's card copy in host
+  memory, so it comes back without being read again. One piece is made at a time: the lines in hand are served in turn and a new line's first piece
   first, so a line's first sound waits on its own first piece. The line's words are never logged; its whole time,
   piece count and devices go to the journal.
 - **The answer streams as it is made,** its OGG pages held 100 ms at most (libsndfile's OGG page latency). The
@@ -394,8 +395,8 @@ caller does with the sound is the caller's.
     standing — the voice yields its card by its process (the arbiter's docs/placement.md, 「Yielding by the
     process」) — while `health` answers `stopped` as long as the card stands banned; `placed` reads the list.
 - **The unit** declares the server to the node's card arbiter as `BMO_CARD_SERVICE=voice`.
-- **What it takes of a card:** the converter's copy on the card peaks at about 1,752 MiB and stands there only
-  while the turn is held. The card declaration (`weights/voice.card.toml`) asks 1 MiB and yields by its `process`:
+- **What it takes of a card:** the converter's copy and the card sessions take about 2.1 GB of the card together and
+  stand there only while the turn is held. The card declaration (`weights/voice.card.toml`) asks 1 MiB and yields by its `process`:
   the server speaks on the processor where no turn comes, so its demands are never queued behind the card's free
   memory, and the master stops and starts it through the adapter rather than unloading units it does not have.
 

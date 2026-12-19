@@ -13,9 +13,10 @@ Every request carries the server's bearer token:
   stands empty.
 
 The models stand up once when the server starts and stay: Supertonic on the processor, and the Applio converter's
-processor copy. The card copy of the converter stands only while the node's card turn is held (`synth/card_turn.py`):
-a piece is made on the card where it stands ready and on the processor otherwise, never waiting for the card, and a
-piece the card runs out of memory over is made on the processor alone. One piece is made at a time: the lines in
+processor copy. While the node's card turn is held (`synth/card_turn.py`) a card copy of the converter and Supertonic's
+card sessions stand on it: a piece is read and converted on the card where they stand ready and on the processor
+otherwise, never waiting for the card, and a step the card runs out of memory over is done on the processor for that
+piece alone. A card let go keeps the converter's card copy in host memory. One piece is made at a time: the lines in
 hand are served in turn and a new line's first piece first, so a line's first sound waits on its own first piece.
 
 The first bytes wait until the whole line has been read through, so an unsayable line is a `400 unsayable-input` and
@@ -30,6 +31,7 @@ usage: <applio>/.venv/bin/python voice-speech.py --voices <dir> --applio <dir> -
 """
 
 import argparse
+import copy
 import gc
 import hmac
 import json
@@ -74,6 +76,10 @@ FIELDS = {"model", "voice", "input", "response_format"}
 CARD_FIELDS = {"use"}
 # Supertonic reads on four threads on the node's processor, where it was measured as fast as any setting.
 SUPERTONIC_THREADS = 4
+# Supertonic's card sessions: cuDNN's default convolution search makes every read of a new length take ten times as long,
+# and the arena is kept to what is asked of it beside the converter.
+CARD_PROVIDER = ("CUDAExecutionProvider",
+                 {"cudnn_conv_algo_search": "HEURISTIC", "arena_extend_strategy": "kSameAsRequested"})
 # How long libsndfile may hold an OGG page back, in milliseconds (its SFC_SET_OGG_PAGE_LATENCY_MS, 0x1302); the
 # default holds about a second of sound before the first byte of the stream goes out.
 PAGE_LATENCY_MS = 100.0
@@ -187,6 +193,26 @@ def pieces_of(text: str) -> list[str]:
     return pieces
 
 
+def out_of_card_memory(failure: Exception) -> bool:
+    """Whether onnxruntime failed for want of card memory, which it names in its message alone."""
+    said = str(failure)
+
+    return "out of memory" in said.lower() or "Failed to allocate memory" in said
+
+
+def move_converter(converter, device: str) -> None:
+    """Every model the converter holds, moved in place."""
+    models = [converter.hubert_model, converter.net_g]
+    pitch = converter.vc.f0_models.get("rmvpe") if converter.vc is not None else None
+
+    if pitch is not None:
+        models += [pitch.model.model, pitch.model.mel_extractor]
+
+    for model in models:
+        if model is not None:
+            model.to(device)
+
+
 def trimmed(audio):
     """The piece with its silent start and end cut: whatever lies outside the first and the last sample above
     `TRIM_BELOW_PEAK_DB` under its peak."""
@@ -214,17 +240,19 @@ class Job:
         self.failure: Refused | None = None
         self.timing: dict = {}
         self.devices: list[str] = []
+        self.read_devices: list[str] = []
         self.held: list = []
         self.ready = threading.Condition(threading.Lock())
         self.woken = None
 
-    def deliver(self, audio, device: str, timing: dict | None) -> None:
+    def deliver(self, audio, read_device: str, device: str, timing: dict | None) -> None:
         with self.ready:
             self.held.append(audio)
             self.started = True
             self.made += 1
             self.made_at = time.monotonic()
             self.devices.append(device)
+            self.read_devices.append(read_device)
 
             if timing is not None:
                 self.timing = timing
@@ -338,7 +366,7 @@ class Producer(threading.Thread):
         began = time.monotonic()
 
         try:
-            audio, device, read_s, convert_s = self.service.make_piece(job.voice, piece, on_card)
+            audio, read_device, device, read_s, convert_s = self.service.make_piece(job.voice, piece, on_card)
         except Refused as refused:
             job.finish(refused)
 
@@ -359,7 +387,7 @@ class Producer(threading.Thread):
                 "device": device,
             }
 
-        job.deliver(audio, device, timing)
+        job.deliver(audio, read_device, device, timing)
 
         if job.made >= len(job.pieces):
             job.finish()
@@ -377,6 +405,11 @@ class Service:
         self._styles: dict[str, object] = {}
         self.card_allowed = True
         self.card_converter = None
+        # The card copy of the converter while the card is away, its models in host memory.
+        self.parked_converter = None
+        self.card_reader = None
+        # Held while the card reader stands up, reads or is dropped.
+        self.reader_lock = threading.Lock()
         self.tts = None
         self.processor = None
         self._kept = None
@@ -433,20 +466,83 @@ class Service:
         return path
 
     def card_ready(self) -> None:
-        """The turn's weights go on the card: the card copy of the converter stands up, warmed onto the first
-        installed voice so no line pays its reading while the card is held."""
-        self.card_converter = self._kept()
-        warm = self._warm_voice()
+        """The turn's weights go on the card: the parked converter moves back, or one stands up, warmed onto the
+        first installed voice so no line pays its reading while the card is held. The card reader then stands up on
+        a thread of its own, so no piece waits for it."""
+        converter, self.parked_converter = self.parked_converter, None
 
-        if warm is not None:
-            self._convert(self.card_converter, warm, self._silence(), self.work / "warm-card.wav")
+        if converter is None:
+            converter = self._kept()
+            warm = self._warm_voice()
+
+            if warm is not None:
+                self._convert(converter, warm, self._silence(), self.work / "warm-card.wav")
+        else:
+            move_converter(converter, converter.config.device)
+
+        self.card_converter = converter
+        threading.Thread(target=self._stand_reader, daemon=True, name="card-reader").start()
 
     def card_yield(self) -> None:
-        """Everything of the server comes off the card before its lock is let go."""
-        if self.card_converter is not None:
-            self._converter_class.cleanup_model(self.card_converter)
-            self.card_converter = None
+        """Everything of the server comes off the card before its lock is let go: a reader standing up or reading is
+        waited for and dropped, then the converter is parked."""
+        import torch
+
+        with self.reader_lock:
+            self.card_reader = None
+
+            if self.card_converter is not None:
+                move_converter(self.card_converter, "cpu")
+                self.parked_converter, self.card_converter = self.card_converter, None
+
             gc.collect()
+            torch.cuda.empty_cache()
+
+    def _stand_reader(self) -> None:
+        with self.reader_lock:
+            # A card let go since the thread was started has no converter on it.
+            if self.card_reader is not None or self.card_converter is None:
+                return
+
+            try:
+                reader = self._new_reader()
+                warm = self._warm_voice()
+
+                if warm is not None:
+                    reader.synthesize("Ready.", voice_style=self.style(warm), lang=warm.language)
+
+                self.card_reader = reader
+                journal("the card reader stands")
+            except Exception as failure:
+                journal(f"the card reader did not stand up, so lines are read on the processor: "
+                        f"{type(failure).__name__}: {failure}")
+
+    def _new_reader(self):
+        """Supertonic as `tts` is, its four models in sessions on the card."""
+        # torch loads the CUDA libraries the sessions stand on.
+        import torch  # noqa: F401
+        import onnxruntime
+        from supertonic import config
+        from supertonic.core import Supertonic
+
+        options = onnxruntime.SessionOptions()
+        options.intra_op_num_threads = SUPERTONIC_THREADS
+        sessions = []
+
+        for path in (config.DP_ONNX_REL_PATH, config.TEXT_ENC_ONNX_REL_PATH,
+                     config.VECTOR_EST_ONNX_REL_PATH, config.VOCODER_ONNX_REL_PATH):
+            session = onnxruntime.InferenceSession(Path(self.tts.model_dir) / path, sess_options=options,
+                                                   providers=[CARD_PROVIDER, "CPUExecutionProvider"])
+
+            if session.get_providers()[0] != CARD_PROVIDER[0]:
+                raise RuntimeError("onnxruntime opened no session on the card")
+
+            sessions.append(session)
+
+        reader = copy.copy(self.tts)
+        reader.model = Supertonic(self.tts.model.cfgs, self.tts.model.text_processor, *sessions)
+
+        return reader
 
     def style(self, voice: Voice):
         if voice.base_voice not in self._styles:
@@ -463,14 +559,19 @@ class Service:
             raise Refused(400, "unsayable-input", f"Found {len(chars)} unsupported character(s): {chars}")
 
     def make_piece(self, voice: Voice, piece: str, on_card: bool):
-        """One piece read by Supertonic and given the voice's timbre, on the card where the turn holds it ready
+        """One piece read by Supertonic and given the voice's timbre, each on the card where the turn holds it ready
         and on the processor otherwise, cut of its silent start and end and kept under `PEAK` on its own."""
         read_path, made_path = self.work / "read.wav", self.work / "made.wav"
 
         began = time.monotonic()
 
         try:
-            wav, _ = self.tts.synthesize(piece, voice_style=self.style(voice), lang=voice.language)
+            wav = self._read_on_card(voice, piece) if on_card else None
+            read_device = "card"
+
+            if wav is None:
+                wav, _ = self.tts.synthesize(piece, voice_style=self.style(voice), lang=voice.language)
+                read_device = "processor"
         except ValueError as why:
             raise Refused(400, "unsayable-input", str(why)) from None
 
@@ -493,7 +594,28 @@ class Service:
         if peak > PEAK:
             audio = audio / peak * PEAK
 
-        return audio, device, read_s, convert_s
+        return audio, read_device, device, read_s, convert_s
+
+    def _read_on_card(self, voice: Voice, piece: str):
+        """The piece's sound read on the card, or None where the reader does not stand ready or the card has no
+        room left for it."""
+        if not self.card.ready() or not self.reader_lock.acquire(blocking=False):
+            return None
+
+        try:
+            if self.card_reader is None or not self.card.ready():
+                return None
+
+            return self.card_reader.synthesize(piece, voice_style=self.style(voice), lang=voice.language)[0]
+        except Exception as failure:
+            if not out_of_card_memory(failure):
+                raise
+
+            journal("the card has no room; this piece is read on the processor")
+
+            return None
+        finally:
+            self.reader_lock.release()
 
     def _convert_on_card(self, voice: Voice, read_path: Path, made_path: Path) -> bool:
         """The piece given to the card where the turn holds it ready; the processor answers for this one piece
@@ -788,7 +910,8 @@ def handler(service: Service):
 
             devices = job.devices
             journal(f"line {'cut' if cut else 'spoken'} in {time.monotonic() - began:.2f}s"
-                    f" · pieces {len(devices)} · card {devices.count('card')} · processor {devices.count('processor')}")
+                    f" · pieces {len(devices)} · card {devices.count('card')} · processor {devices.count('processor')}"
+                    f" · read on card {job.read_devices.count('card')}")
 
         def caller_gone(self) -> bool:
             """Whether the caller closed its end: readable with nothing to peek at means it is gone."""
