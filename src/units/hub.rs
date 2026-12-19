@@ -184,3 +184,39 @@ where
 
   end.unwrap_or_else(|| ExecEnd::Error("the hub's stream closed without the command's end".into()))
 }
+
+/// A whole file written on the node at `path`, which is absolute, through the hub's upload route. The hub reports
+/// `completed` only once what the node holds matches the size and checksum it declared.
+pub async fn hub_upload(target: &HubTarget, path: &str, bytes: Vec<u8>) -> Result<(), String> {
+  let answer = reqwest::Client::new()
+    .post(format!("{}/upload", target.hub_url.trim_end_matches('/')))
+    .query(&[("path", path), ("agent", target.agent.as_str())])
+    .bearer_auth(hub_token(target)?)
+    .header(reqwest::header::CONTENT_TYPE, "application/octet-stream")
+    .body(bytes)
+    .send()
+    .await
+    .map_err(|why| format!("the hub did not answer: {why}"))?;
+
+  if !answer.status().is_success() {
+    return Err(format!("the hub refused the upload ({})", answer.status().as_u16()));
+  }
+
+  let mut events = SseStream::from_bytes_stream(answer.bytes_stream());
+
+  while let Some(event) = events.next().await {
+    let event = event.map_err(|_| "the hub's stream broke off".to_owned())?;
+
+    match event.event.as_deref() {
+      Some("completed") => return Ok(()),
+      Some("error" | "ended") => {
+        let said = event.data.unwrap_or_default();
+
+        return Err(format!("the upload to {} failed: {said}", target.agent));
+      }
+      _ => {}
+    }
+  }
+
+  Err("the hub's stream closed without the upload's end".to_owned())
+}

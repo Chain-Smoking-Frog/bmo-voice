@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use axum::body::{Body, Bytes};
-use axum::extract::{Query, State};
+use axum::extract::{DefaultBodyLimit, Query, RawQuery, State};
 use axum::http::{HeaderMap, Request, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
@@ -34,7 +34,7 @@ use tower::ServiceExt;
 use super::briefings::{TOKEN, call, served_with};
 use super::demands::{self, Answer};
 use super::scratch::Scratch;
-use super::speech_road::sound;
+use super::speech_road::{declaration, sound, voice};
 use super::synthesis_clocks::hub_nodes;
 
 const INPUT: &str = "3 backups finished.";
@@ -55,6 +55,35 @@ async fn serve(router: Router) -> SocketAddr {
 struct Server {
   asked: Mutex<Vec<(Option<String>, Value)>>,
   release: tokio::sync::Notify,
+  /// Each hearing's content type, query and sound.
+  heard: Mutex<Vec<(String, String, Vec<u8>)>>,
+}
+
+/// A stand-in hearing: the language `xx` is refused and `zz` is never answered.
+async fn hearing(
+  State(server): State<Arc<Server>>,
+  headers: HeaderMap,
+  RawQuery(query): RawQuery,
+  sound: Bytes,
+) -> Response {
+  let kind = headers
+    .get(header::CONTENT_TYPE)
+    .and_then(|value| value.to_str().ok())
+    .unwrap_or_default();
+  let query = query.unwrap_or_default();
+
+  server.heard.lock().unwrap().push((kind.to_owned(), query.clone(), sound.to_vec()));
+
+  if query == "language=zz" {
+    std::future::pending::<()>().await;
+  }
+
+  if query == "language=xx" {
+    return (StatusCode::BAD_REQUEST, "Unsupported language: xx").into_response();
+  }
+
+  Json(json!({ "text": "heard", "seconds": 1.5, "timings": { "hearMs": 5, "device": "card" } }))
+    .into_response()
 }
 
 const TIMING: &str = r#"{"firstMs":7,"devices":["card"]}"#;
@@ -146,6 +175,7 @@ async fn speech_server(server: Arc<Server>) -> SocketAddr {
   serve(
     Router::new()
       .route("/v1/audio/speech", post(speech))
+      .route("/v1/audio/transcriptions", post(hearing).layer(DefaultBodyLimit::disable()))
       .route("/v1/models", get(models))
       .route("/v1/voices", get(installed))
       .with_state(server),
@@ -255,6 +285,19 @@ struct ShellNode {
   home: PathBuf,
   commands: Mutex<Vec<(String, String)>>,
   inputs: Mutex<Vec<Vec<u8>>>,
+  /// The paths written through the hub's upload.
+  uploads: Mutex<Vec<String>>,
+}
+
+async fn hub_upload(
+  State(node): State<Arc<ShellNode>>,
+  Query(query): Query<HashMap<String, String>>,
+  bytes: Bytes,
+) -> Response {
+  std::fs::write(&query["path"], &bytes).expect("the node takes the file");
+  node.uploads.lock().unwrap().push(query["path"].clone());
+
+  ([(header::CONTENT_TYPE, "text/event-stream")], "event: completed\ndata: {}\n\n").into_response()
 }
 
 const NODE_KEY: &str = "the-nodes-copy";
@@ -343,8 +386,12 @@ async fn served_on_nodes(
     home,
     commands: Mutex::default(),
     inputs: Mutex::default(),
+    uploads: Mutex::default(),
   });
-  let hub = serve(Router::new().route("/exec", post(shell_exec)).with_state(Arc::clone(&node))).await;
+  let routes = Router::new()
+    .route("/exec", post(shell_exec))
+    .route("/upload", post(hub_upload).layer(DefaultBodyLimit::disable()));
+  let hub = serve(routes.with_state(Arc::clone(&node))).await;
   let token_file = scratch.root.join("hub.env");
 
   std::fs::write(&token_file, "JAKE_CONTROL_TOKEN=a-hub-token\n").expect("the hub's token is written");
@@ -748,4 +795,181 @@ async fn a_line_asked_of_a_node_as_pcm_comes_as_bare_samples_where_opus_must_be_
   assert_eq!(sound.first, [1, 0, 2, 0]);
   assert_eq!(server.asked.lock().unwrap()[0].1["response_format"], "pcm");
   assert!(asked(SoundFormat::Opus).await.is_err());
+}
+
+/// `POST` of `body` under the service's token: the answer as it starts.
+async fn posted(engine: &Router, path: &str, kind: &str, body: Vec<u8>) -> Response {
+  let request = Request::builder()
+    .method("POST")
+    .uri(path)
+    .header("content-type", kind)
+    .header("authorization", format!("Bearer {TOKEN}"))
+    .body(Body::from(body))
+    .expect("a request");
+
+  engine.clone().oneshot(request).await.expect("an answer")
+}
+
+async fn body_of(answer: Response) -> Vec<u8> {
+  axum::body::to_bytes(answer.into_body(), 1 << 20).await.expect("a body").to_vec()
+}
+
+#[tokio::test]
+async fn a_sound_is_heard_on_the_node_of_the_card_granted_however_large_it_is() {
+  let scratch = Scratch::new().await;
+  let server = Arc::new(Server::default());
+  let at = speech_server(Arc::clone(&server)).await;
+  let (stand, master) = demands::master(Answer::Granted, vec![]).await;
+  let (served, node) = served_on_nodes(&scratch, at, Some(master), &[]).await;
+  let engine = router(served);
+  // One that a command of the node carries, and one past it, which goes up as a file.
+  let sounds = [vec![7_u8; 1_000], (0..3_000_000_u32).map(|byte| byte as u8).collect()];
+
+  for sound in &sounds {
+    let answer = posted(&engine, "/hearings?language=ko", "audio/wav", sound.clone()).await;
+
+    let status = answer.status();
+    let body = body_of(answer).await;
+
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+
+    let heard: Value = serde_json::from_slice(&body).expect("it reads");
+
+    assert_eq!((&heard["text"], &heard["seconds"]), (&json!("heard"), &json!(1.5)), "{heard}");
+    assert_eq!((&heard["timings"]["hearMs"], &heard["timings"]["node"]), (&json!(5), &json!("node-a")));
+  }
+
+  {
+    let heard = server.heard.lock().unwrap();
+
+    for (at, sound) in sounds.iter().enumerate() {
+      assert_eq!((heard[at].0.as_str(), heard[at].1.as_str()), ("audio/wav", "language=ko"));
+      assert!(&heard[at].2 == sound, "sound {at} did not arrive whole");
+    }
+  }
+
+  assert_eq!(node.uploads.lock().unwrap().len(), 1, "the large sound alone goes up as a file");
+
+  for (query, status, said) in [
+    ("?language=xx", StatusCode::BAD_REQUEST, "Unsupported language"),
+    ("?language=Korean", StatusCode::BAD_REQUEST, "letter code"),
+    ("?prompt=a", StatusCode::BAD_REQUEST, "query"),
+  ] {
+    let answer = posted(&engine, &format!("/hearings{query}"), "audio/wav", vec![7]).await;
+
+    assert_eq!(answer.status(), status, "{query}");
+    assert!(String::from_utf8_lossy(&body_of(answer).await).contains(said), "{query}");
+  }
+
+  until("a hearing kept its card", async || stand.given.lock().unwrap().len() == 3).await;
+  until("a hearing left its files", async || left_on(&node).is_empty()).await;
+}
+
+#[tokio::test]
+async fn a_caller_that_goes_while_its_sound_is_heard_gives_the_card_back_and_ends_the_call_on_the_node() {
+  let scratch = Scratch::new().await;
+  let server = Arc::new(Server::default());
+  let at = speech_server(Arc::clone(&server)).await;
+  let (stand, master) = demands::master(Answer::Granted, vec![]).await;
+  let (served, node) = served_on_nodes(&scratch, at, Some(master), &[]).await;
+  let engine = router(served);
+  let waiting = tokio::spawn(async move {
+    posted(&engine, "/hearings?language=zz", "audio/wav", vec![7; 200_000]).await.status()
+  });
+
+  until("the server was never asked", async || !server.heard.lock().unwrap().is_empty()).await;
+  assert!(stand.given.lock().unwrap().is_empty(), "the card is held while the sound is heard");
+
+  waiting.abort();
+  assert!(waiting.await.is_err_and(|why| why.is_cancelled()));
+
+  until("the card outlived its caller", async || *stand.given.lock().unwrap() == [101]).await;
+  until("the call outlived its caller", async || left_on(&node).is_empty()).await;
+}
+
+#[tokio::test]
+async fn a_line_is_said_by_its_voices_name_as_spoken_words_from_its_first_sound_on() {
+  let scratch = Scratch::new().await;
+  let server = Arc::new(Server::default());
+  let at = speech_server(Arc::clone(&server)).await;
+  let served = served_with(&scratch, None, None, Clocks::default()).await;
+
+  for (name, theirs) in [("talker", "pieces"), ("plain", "tester")] {
+    let named = format!("model = \"model-a\"\nvoice = \"{theirs}\"\n");
+
+    voice(&served.context, name, &declaration(at, &named)).await;
+  }
+
+  let engine = router(served);
+  let asked = |voice: &str, text: &str| {
+    json!({ "voiceName": voice, "text": text, "language": "en" }).to_string().into_bytes()
+  };
+  let written = "## Done\n\n**Backups** finished, see [the notes](https://example.com/a).";
+  let answer = posted(&engine, "/speech-streams", "application/json", asked("talker", written)).await;
+
+  assert_eq!(answer.status(), StatusCode::OK);
+  assert_eq!(answer.headers()[header::CONTENT_TYPE], "audio/pcm");
+  assert_eq!(answer.headers()["speech-timing"], TIMING);
+
+  // The answer stands while the API still holds the second half.
+  let mut sound = answer.into_body().into_data_stream();
+  let mut heard = sound.next().await.expect("a first piece").expect("it reads").to_vec();
+
+  server.release.notify_one();
+
+  while let Some(piece) = sound.next().await {
+    heard.extend_from_slice(&piece.expect("it reads"));
+  }
+
+  assert_eq!(heard, self::sound());
+
+  {
+    let asked = server.asked.lock().unwrap();
+    let said = asked[0].1["input"].as_str().expect("words");
+
+    assert_eq!(asked[0].1["response_format"], "pcm");
+    assert!(said.contains("Backups finished, see the notes"), "{said}");
+    assert!(!said.contains(['*', '#', '[']) && !said.contains("http"), "{said}");
+  }
+
+  // A figure with no name beside it is said by the Korean rules the conversion holds.
+  let figure = json!({ "voiceName": "plain", "text": "**40%**", "language": "ko" })
+    .to_string()
+    .into_bytes();
+  let answer = posted(&engine, "/speech-streams", "application/json", figure).await;
+
+  assert_eq!(answer.status(), StatusCode::OK);
+
+  {
+    let asked = server.asked.lock().unwrap();
+    let said = asked[1].1["input"].as_str().expect("words");
+
+    assert!(!said.is_empty() && !said.contains(['*', '4', '%']), "{said}");
+  }
+
+  for (voice, text, status) in
+    [("nobody", "One.", StatusCode::NOT_FOUND), ("plain", "  ", StatusCode::BAD_REQUEST)]
+  {
+    let answer = posted(&engine, "/speech-streams", "application/json", asked(voice, text)).await;
+
+    assert_eq!(answer.status(), status, "{voice} {text:?}");
+  }
+}
+
+#[tokio::test]
+async fn the_speech_api_forwards_a_line_asked_as_pcm() {
+  let scratch = Scratch::new().await;
+  let server = Arc::new(Server::default());
+  let at = speech_server(Arc::clone(&server)).await;
+  let (_stand, master) = demands::master(Answer::Granted, vec![]).await;
+  let (served, _node) = served_on_nodes(&scratch, at, Some(master), &[]).await;
+  let engine = router(served);
+  let mut body = asked_for("model-b", "tester");
+
+  body["response_format"] = json!("pcm");
+
+  let (status, kind, bytes) = say(&engine, Some(TOKEN), body).await;
+
+  assert_eq!((status, kind.as_str(), bytes), (StatusCode::OK, "audio/pcm", vec![1, 0, 2, 0]));
+  assert_eq!(server.asked.lock().unwrap()[0].1["response_format"], "pcm");
 }

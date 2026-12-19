@@ -21,7 +21,7 @@ use super::shell_word;
 use crate::context::Clocks;
 use crate::now_ms;
 use crate::units::Units;
-use crate::units::hub::{ExecEnd, HubTarget, hub_exec};
+use crate::units::hub::{ExecEnd, HubTarget, hub_exec, hub_upload};
 use crate::units::node::Reach;
 
 /// The voice's own name: the service the arbiter's master grants its cards of, and the one a node's row may reserve
@@ -50,6 +50,9 @@ const FOLLOW_SECONDS: i64 = 10;
 // The most sound one command carries, well inside the 8 MiB a hub node's hub lets one command say (base64 writes four
 // bytes for every three), and the most of it in one line.
 const SLICE_BYTES: u64 = 4 * 1024 * 1024;
+// The most bytes a hub node's command carries on its standing input: they go in one environment variable as base64,
+// which Linux holds to 128 KiB. A larger body goes up as a file.
+const HUB_INPUT_MOST: usize = 72 * 1024;
 const LINE_BYTES: u64 = 256 * 1024;
 
 // ssh reports its own failure to connect, log in or keep the channel as this; every other code is the command's.
@@ -102,6 +105,35 @@ impl NodeShell {
     }
 
     Ok(())
+  }
+
+  // Whether a command's standing input holds these bytes.
+  fn carries(&self, bytes: &[u8]) -> bool {
+    !matches!(self.reached, Reached::Hub(_)) || bytes.len() <= HUB_INPUT_MOST
+  }
+
+  // A call's body written into its folder on a hub node ahead of the call, through the hub's upload, which takes an
+  // absolute path; the folder is asked for its own.
+  async fn stage(&self, id: &str, bytes: &[u8]) -> Result<(), String> {
+    let Reached::Hub(target) = &self.reached else {
+      return Ok(());
+    };
+    let mut folder = String::new();
+    let command =
+      format!("{}\n{}", call_folder(), r#"mkdir -p "$d" && chmod 700 "$d" && printf '%s\n' "$d""#);
+    let ran = self.run_lines(&command, None, &mut |line| folder = line.to_owned()).await?;
+
+    if ran.code != Some(0) || folder.is_empty() {
+      return Err(format!("the call folder was not made: {}", tail(ran.stderr.trim(), 300)));
+    }
+
+    let within = self.clocks.node_answer;
+
+    self
+      .clocks
+      .within(within, hub_upload(target, &format!("{folder}/{id}.in"), bytes.to_vec()))
+      .await
+      .unwrap_or_else(|| Err(format!("it took no upload within {}", span(within))))
   }
 
   // A failure to reach the node at all, or a command it did not answer within the clock, as the call's error; a
@@ -293,17 +325,25 @@ fn call_folder() -> String {
 // is the moment its answer is there. The node's own token is handed to curl on its standard input, the call's `.in`
 // sent where the call has a `body`, the answer's headers into `.head` and its body into `.out`, which grows as the
 // speech server speaks.
-fn start_command(id: &str, method: &str, url: &str, body: bool, within: Duration) -> String {
-  let send = if body {
-    r#" -H "Content-Type: application/json" --data-binary @"$1/$2.in""#
-  } else {
-    ""
-  };
+fn start_command(
+  id: &str,
+  method: &str,
+  url: &str,
+  body: Option<&str>,
+  staged: bool,
+  within: Duration,
+) -> String {
+  let send = body
+    .map(|kind| format!(r#" -H "Content-Type: {kind}" --data-binary @"$1/$2.in""#))
+    .unwrap_or_default();
   let asker = format!(
     r#"{{ t=$(cat "$HOME/{SPEECH_TOKEN}") && printf "header = \"Authorization: Bearer %s\"\n" "$t" | curl -sSN -K - -X {method}{send} --max-time {} -D "$1/$2.head" -o "$1/$2.out" "$3"; }} 2> "$1/$2.err""#,
     within.as_secs_f64()
   );
   let words = format!(" {} {}", shell_word(id), shell_word(url));
+
+  // A body that went up as a file stands there already, and nothing is read over it.
+  let take = if staged { ":".to_owned() } else { format!(r#"cat > "$d/{id}.in" || exit 3"#) };
 
   [
     call_folder(),
@@ -311,7 +351,7 @@ fn start_command(id: &str, method: &str, url: &str, body: bool, within: Duration
     SWEEP.to_owned(),
     "umask 077".to_owned(),
     format!(r#"exec 9> "$d/{id}.lock" && flock -n 9 || exit 3"#),
-    format!(r#"cat > "$d/{id}.in" || exit 3"#),
+    take,
     format!(
       r#"setsid sh -c '{asker}; echo $? > "$1/$2.code"' sh "$d"{words} < /dev/null > /dev/null 2>&1 &"#
     ),
@@ -474,10 +514,25 @@ fn said(line: &str) -> Option<Said> {
   }
 }
 
+/// The body of a call of the speech server: its content type and its bytes.
+pub struct Sent {
+  pub kind: &'static str,
+  pub bytes: Vec<u8>,
+}
+
+impl Sent {
+  pub fn json(body: &serde_json::Value) -> Self {
+    Self {
+      kind: "application/json",
+      bytes: body.to_string().into_bytes(),
+    }
+  }
+}
+
 /// One call of the speech server on its node, made there by curl under the node's own copy of the token, and its
 /// answer read as the server writes it, within the speech answer's clock. The call is ended on the node as its
 /// pieces are let go of, however far it had come.
-pub fn speech_stream(shell: &NodeShell, method: &str, url: &str, body: Option<Vec<u8>>) -> Pieces {
+pub fn speech_stream(shell: &NodeShell, method: &str, url: &str, body: Option<Sent>) -> Pieces {
   let (sender, pieces) = mpsc::unbounded_channel();
   let shell = shell.clone();
   let method = method.to_owned();
@@ -485,10 +540,7 @@ pub fn speech_stream(shell: &NodeShell, method: &str, url: &str, body: Option<Ve
 
   tokio::spawn(async move {
     let within = shell.clocks.speech_answer;
-    let ended = shell
-      .clocks
-      .within(within, relay(&shell, &method, &url, body.as_deref(), &sender))
-      .await;
+    let ended = shell.clocks.within(within, relay(&shell, &method, &url, body.as_ref(), &sender)).await;
     let failure = match ended {
       Some(Ok(())) => return,
       Some(Err(why)) => why,
@@ -506,12 +558,22 @@ async fn relay(
   shell: &NodeShell,
   method: &str,
   url: &str,
-  body: Option<&[u8]>,
+  body: Option<&Sent>,
   sender: &mpsc::UnboundedSender<Result<Piece, String>>,
 ) -> Result<(), String> {
   let call = Call::new(shell);
-  let mut command = start_command(&call.id, method, url, body.is_some(), shell.clocks.speech_answer);
-  let mut input = body;
+  let large = body.filter(|body| !shell.carries(&body.bytes));
+
+  if let Some(body) = large {
+    tokio::select! {
+      () = sender.closed() => return Ok(()),
+      staged = shell.stage(&call.id, &body.bytes) => staged?,
+    }
+  }
+
+  let kind = body.map(|body| body.kind);
+  let mut command = start_command(&call.id, method, url, kind, large.is_some(), shell.clocks.speech_answer);
+  let mut input = body.filter(|_| large.is_none()).map(|body| body.bytes.as_slice());
   let mut offset = 0_u64;
   let mut timed = false;
 
@@ -572,9 +634,9 @@ pub async fn speech_on_node(
   shell: &NodeShell,
   method: &str,
   url: &str,
-  body: Option<&[u8]>,
+  body: Option<Sent>,
 ) -> Result<(u16, Vec<u8>), String> {
-  let mut pieces = speech_stream(shell, method, url, body.map(<[u8]>::to_vec));
+  let mut pieces = speech_stream(shell, method, url, body);
   let mut sound = Vec::new();
 
   while let Some(piece) = pieces.recv().await {

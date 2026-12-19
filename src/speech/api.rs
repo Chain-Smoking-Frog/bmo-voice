@@ -89,7 +89,7 @@ fn unanswered(why: String) -> Unspoken {
 }
 
 /// A line asked of the speech API at `address`, answered as soon as its first sound is there: where the API refuses
-/// it, answers no Ogg/Opus sound, or does not answer within the speech answer's clock, that is the failure, and
+/// it, answers Opus asked of it with no Ogg sound, or does not answer within the speech answer's clock, that is the failure, and
 /// otherwise the sound comes on as it is made.
 pub async fn speak(
   clocks: &Clocks,
@@ -98,8 +98,9 @@ pub async fn speak(
   model: &str,
   voice: &str,
   input: &str,
+  format: SoundFormat,
 ) -> Result<Answering, Unspoken> {
-  let body = json!({ "model": model, "voice": voice, "input": input, "response_format": "opus" });
+  let body = json!({ "model": model, "voice": voice, "input": input, "response_format": format.asked() });
   let url = format!("{}/v1/audio/speech", address.trim_end_matches('/'));
   let opened = async {
     let client = road_client(address).map_err(|why| unanswered(why.to_string()))?;
@@ -139,7 +140,7 @@ pub async fn speak(
       }
     };
 
-    if !first.starts_with(b"OggS") {
+    if format == SoundFormat::Opus && !first.starts_with(b"OggS") {
       return Err(unanswered(format!(
         "the speech API at {address} answered {status} with no Ogg/Opus sound"
       )));
@@ -162,7 +163,7 @@ pub async fn speak(
 }
 
 /// A speech API's answer whose first sound is there: the server's own timing header where it sent one, the first bytes,
-/// which are checked to be Ogg, and the rest as it comes.
+/// which are checked to be Ogg where Opus was asked, and the rest as it comes.
 pub struct Answering {
   pub timing: Option<String>,
   pub first: Vec<u8>,
@@ -228,7 +229,7 @@ pub async fn speak_stream(
 ) -> Result<Sound, Unspoken> {
   let body = json!({ "model": model, "voice": voice, "input": input, "response_format": format.asked() });
   let url = format!("{}/v1/audio/speech", address.trim_end_matches('/'));
-  let mut rest = node::speech_stream(node, "POST", &url, Some(body.to_string().into_bytes()));
+  let mut rest = node::speech_stream(node, "POST", &url, Some(node::Sent::json(&body)));
   let mut timing = None;
 
   let first = loop {
@@ -268,6 +269,52 @@ struct Listed {
 #[derive(Deserialize)]
 struct Installed {
   voices: Vec<String>,
+}
+
+/// What the speech server at `address` on a node hears in a WAV, its JSON answer as it wrote it, within the speech
+/// answer's clock.
+pub async fn hear(
+  clocks: &Clocks,
+  address: &str,
+  node: &NodeShell,
+  sound: Vec<u8>,
+  language: Option<&str>,
+) -> Result<Vec<u8>, Unspoken> {
+  let query = language.map(|language| format!("?language={language}")).unwrap_or_default();
+  let url = format!("{}/v1/audio/transcriptions{query}", address.trim_end_matches('/'));
+  let body = node::Sent {
+    kind: "audio/wav",
+    bytes: sound,
+  };
+  let asked = async {
+    let (status, body) = node::speech_on_node(node, "POST", &url, Some(body))
+      .await
+      .map_err(|why| silent(address, why))?;
+    let status = StatusCode::from_u16(status).map_err(|why| silent(address, why))?;
+
+    said_well(address, status, body)
+  };
+
+  clocks.within(clocks.speech_answer, asked).await.unwrap_or_else(|| {
+    Err(unanswered(format!(
+      "the speech API at {address} did not answer within {}",
+      node::span(clocks.speech_answer)
+    )))
+  })
+}
+
+// A 2xx answer's body, any other status being the refusal it is.
+fn said_well(address: &str, status: StatusCode, body: Vec<u8>) -> Result<Vec<u8>, Unspoken> {
+  if status.is_success() {
+    return Ok(body);
+  }
+
+  let said: String = String::from_utf8_lossy(&body).trim().chars().take(MOST_SAID).collect();
+
+  Err(Unspoken {
+    status: Some(status),
+    why: format!("the speech API at {address} answered {status}: {said}"),
+  })
 }
 
 /// The models the speech server at `address` on a node names, as its `GET /v1/models` lists them.
@@ -315,16 +362,7 @@ async fn answered(
       None => over_http(address, &url, key, method, body).await?,
     };
 
-    if !status.is_success() {
-      let said: String = String::from_utf8_lossy(&body).trim().chars().take(MOST_SAID).collect();
-
-      return Err(Unspoken {
-        status: Some(status),
-        why: format!("the speech API at {address} answered {status}: {said}"),
-      });
-    }
-
-    Ok((status, body))
+    Ok((status, said_well(address, status, body)?))
   };
 
   clocks.within(clocks.speech_answer, asked).await.unwrap_or_else(|| {
@@ -376,11 +414,10 @@ async fn through_node(
   method: Method,
   body: Option<Value>,
 ) -> Result<(StatusCode, Vec<u8>), Unspoken> {
-  let body = body.map(|body| body.to_string());
-  let (status, body) =
-    node::speech_on_node(shell, method.as_str(), url, body.as_deref().map(str::as_bytes))
-      .await
-      .map_err(|why| silent(address, why))?;
+  let body = body.map(|body| node::Sent::json(&body));
+  let (status, body) = node::speech_on_node(shell, method.as_str(), url, body)
+    .await
+    .map_err(|why| silent(address, why))?;
   let status = StatusCode::from_u16(status).map_err(|why| silent(address, why))?;
 
   Ok((status, body))

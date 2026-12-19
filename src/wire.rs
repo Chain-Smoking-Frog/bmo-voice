@@ -261,9 +261,32 @@ pub struct NewSpeech {
   pub voice: String,
   /// The words to say, spoken as given, at most 10,000 characters.
   pub input: String,
-  /// `opus`, which an absent one means.
+  /// `opus`, which an absent one means, or `pcm`.
   #[serde(default)]
   pub response_format: Option<String>,
+}
+
+/// What was heard in a sound (`POST /hearings`).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Hearing {
+  /// The words heard, empty where the sound holds nothing to hear.
+  pub text: String,
+  /// The sound's length.
+  pub seconds: f64,
+  /// What the hearing took, stage by stage.
+  pub timings: Value,
+}
+
+/// A line to be said as it is made (`POST /speech-streams`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct NewSpeechStream {
+  pub voice_name: String,
+  /// The written words, at most 10,000 characters.
+  pub text: String,
+  /// The language they are said in; the one they are written in where absent.
+  #[serde(default)]
+  pub language: Option<String>,
 }
 
 /// One model of the speech API, in the shape of OpenAI's.

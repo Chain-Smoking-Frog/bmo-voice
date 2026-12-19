@@ -47,6 +47,20 @@ relation = "editor"
 object = "voice/route:spoken-conversions"
 why = "The receiver checks the spoken words a speaking caller wrote before it takes the line in."
 
+# The receiver has what a person says in a talk heard.
+[[relation]]
+subject = "service:receiver"
+relation = "editor"
+object = "voice/route:hearings"
+why = "The receiver has a spoken turn of a talk heard."
+
+# The console has a talk's answer said.
+[[relation]]
+subject = "service:web"
+relation = "editor"
+object = "voice/route:speech-streams"
+why = "The console has a talk's answer said sentence by sentence."
+
 # The console and the face play the briefings.
 [[relation]]
 subject = "service:web"

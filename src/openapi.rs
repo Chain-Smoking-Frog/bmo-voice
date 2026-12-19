@@ -11,10 +11,10 @@ use serde_json::{Map, Value, json};
 use crate::events::KINDS;
 use crate::mcp::{ENTRY, MCP, PLUGIN, generator, tools};
 use crate::wire::{
-  Briefing, BriefingLine, BriefingQuery, BriefingStop, Encoding, Event, EventQuery, Health, ModelList,
-  NewBriefing, NewEncoding, NewScriptReading, NewSpeech, NewSpokenConversion, NewSynthesis,
-  NewTranscription, NewVoiceName, Page, ScriptReading, SpokenConversion, Synthesis, Transcription, Voice,
-  VoiceName, VoiceServer, WireError,
+  Briefing, BriefingLine, BriefingQuery, BriefingStop, Encoding, Event, EventQuery, Health, Hearing,
+  ModelList, NewBriefing, NewEncoding, NewScriptReading, NewSpeech, NewSpeechStream, NewSpokenConversion,
+  NewSynthesis, NewTranscription, NewVoiceName, Page, ScriptReading, SpokenConversion, Synthesis,
+  Transcription, Voice, VoiceName, VoiceServer, WireError,
 };
 
 /// Where the schemas the routes refer to stand in the document.
@@ -560,13 +560,57 @@ pub fn openapi() -> Value {
     ),
   );
 
+  let mut hearing = operation(
+    "createHearing",
+    "speech",
+    "What is heard in a spoken utterance.",
+    Asked {
+      parameters: vec![json!({
+        "name": "language",
+        "in": "query",
+        "required": false,
+        "description": "The spoken language's code; detected where absent.",
+        "schema": { "type": "string" },
+      })],
+      body: None,
+    },
+    200,
+    json_answer::<Hearing>(&mut generator),
+    &["unauthorized", "bad-request", "failed"],
+  );
+
+  hearing["requestBody"] = json!({
+    "required": true,
+    "content": { "audio/wav": { "schema": { "type": "string", "contentEncoding": "binary" } } },
+  });
+  path("/hearings", "post", hearing);
+  path(
+    "/speech-streams",
+    "post",
+    operation(
+      "createSpeechStream",
+      "speech",
+      "A written line said in a voice as 24 kHz mono 16-bit samples, from its first sound on.",
+      Asked {
+        parameters: Vec::new(),
+        body: Some(generator.subschema_for::<NewSpeechStream>().to_value()),
+      },
+      200,
+      json!({
+        "audio/pcm": {
+          "schema": { "type": "string", "contentEncoding": "binary" },
+        },
+      }),
+      &["unauthorized", "bad-request", "not-found", "retired-voice", "failed"],
+    ),
+  );
   path(
     "/v1/audio/speech",
     "post",
     operation(
       "createSpeech",
       "speech",
-      "A line's whole sound in the shape of OpenAI's speech API, OGG/Opus, answered once it is spoken.",
+      "A line's sound in the shape of OpenAI's speech API, OGG/Opus or PCM, from its first sound on.",
       Asked {
         parameters: Vec::new(),
         body: Some(generator.subschema_for::<NewSpeech>().to_value()),
@@ -574,6 +618,9 @@ pub fn openapi() -> Value {
       200,
       json!({
         "audio/ogg": {
+          "schema": { "type": "string", "contentEncoding": "binary" },
+        },
+        "audio/pcm": {
           "schema": { "type": "string", "contentEncoding": "binary" },
         },
       }),

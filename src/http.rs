@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use axum::extract::rejection::{JsonRejection, QueryRejection};
-use axum::extract::{Path, Query, Request, State};
+use axum::extract::{DefaultBodyLimit, Path, Query, Request, State};
 use axum::http::{StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::sse::{Event as Sent, KeepAlive, Sse};
@@ -42,7 +42,11 @@ use crate::wire::{
   Transcription, Voice, VoiceName, VoiceServer, WireError,
 };
 
+mod live_speech;
 mod speech_api;
+
+/// The most a WAV to be heard holds, the speech server's own bound.
+const MOST_SOUND: usize = 10 * 1024 * 1024;
 
 /// How often an idle event stream says it is still there.
 const KEEP_ALIVE: Duration = Duration::from_secs(15);
@@ -169,6 +173,8 @@ pub fn router(served: Served) -> Router {
     .route("/voice-names", get(list_voice_names))
     .route("/voice-names/{written}", put(set_voice_name).delete(remove_voice_name))
     .route("/voice-servers", get(list_voice_servers))
+    .route("/hearings", post(live_speech::hearings).layer(DefaultBodyLimit::max(MOST_SOUND)))
+    .route("/speech-streams", post(live_speech::speech_streams))
     .route("/v1/audio/speech", post(speech_api::speech))
     .route("/v1/models", get(speech_api::models))
     .fallback(no_route)
@@ -944,10 +950,17 @@ async fn speak_by_api(
   let _ = store::syntheses::set_state(&context.db, id, SynthesisState::Speaking, None).await;
   let key = speech.key(&context.settings).map_err(|why| why.to_string())?;
   let asked = std::time::Instant::now();
-  let mut answering =
-    api::speak(&context.clocks, &speech.address, key.as_deref(), &speech.model, &speech.voice, text)
-      .await
-      .map_err(|why| why.to_string())?;
+  let mut answering = api::speak(
+    &context.clocks,
+    &speech.address,
+    key.as_deref(),
+    &speech.model,
+    &speech.voice,
+    text,
+    api::SoundFormat::Opus,
+  )
+  .await
+  .map_err(|why| why.to_string())?;
   let unwritten = |why: std::io::Error| format!("the speech API's sound could not be written: {why}");
   let mut sound = context.sounds.begin(id, out).await.map_err(unwritten)?;
 

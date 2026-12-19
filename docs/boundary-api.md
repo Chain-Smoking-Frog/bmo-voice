@@ -433,7 +433,7 @@ API's own, and its failures are this engine's (`code` and `error`).
 
 | Route | Body | Answer |
 |---|---|---|
-| `POST /v1/audio/speech` | `model`, `voice`, `input`, `response_format?` | 200, the line's sound as one stream, `audio/ogg` (OGG/Opus), from its first sound on; the stages up to that sound in the `Speech-Timing` header |
+| `POST /v1/audio/speech` | `model`, `voice`, `input`, `response_format?` | 200, the line's sound as one stream, `audio/ogg` (OGG/Opus), or `audio/pcm` (24 kHz mono 16-bit little-endian) where `pcm` is asked, from its first sound on; the stages up to that sound in the `Speech-Timing` header |
 | `GET /v1/models` | | `{"object": "list", "data": [...]}`, each model its `id`, `object` and `owned_by` |
 
 - **Every model is forwarded** to the speech server `[speech_server]` names, with the same `model`, `voice` and
@@ -459,11 +459,31 @@ API's own, and its failures are this engine's (`code` and `error`).
   command answers within the node's answer clock, the call as a whole within the speech answer's clock, and a call let go of
   is ended on the node. A node out of reach is 500 `failed`, naming it.
 - **`input`** holds something to say in at most 10,000 characters, else 400 `bad-request`.
-- **`response_format`** is `opus`, which an absent one means; any other is 400 `unsupported-format`. A field the
+- **`response_format`** is `opus`, which an absent one means, or `pcm`; any other is 400 `unsupported-format`. A field the
   table does not name is 400 `bad-request`.
 - **The models** are those the speech server names on its own `GET /v1/models`, asked with no card on the first
   node of the voice node list whose shell answers. Where no speech server is named, the list is empty; where one is
   named and no node answers, or that node's server does not, the list fails with 500 `failed`.
+
+## Spoken talk
+
+A talk said aloud stands on two routes: one hears what a person said, one says a written line as it is made.
+
+| Route | Body | Answer |
+|---|---|---|
+| `POST /hearings?language=<code>` | a WAV of at most 10 MiB | 200, `{text, seconds, timings}`: what was heard, the sound's length, and the stages of the hearing |
+| `POST /speech-streams` | `voiceName`, `text`, `language?` | 200, `audio/pcm` (24 kHz mono 16-bit little-endian) from the line's first sound on, the stages up to it in the `Speech-Timing` header |
+
+- **A hearing** is heard by the speech server on the node of a card the master grants it, as a forwarded line holds
+  one (「The speech API」), and the card is given back as the hearing ends or its caller goes. `language` is a two or
+  three letter code, detected where absent. `text` is empty where the sound holds nothing to hear. `timings` carries
+  the server's `hearMs` and `device` with `cardWaitMs`, `nodeMs` and `node`. A sound the node's command cannot
+  carry goes up to a hub node as a file. A refusal of the server's is 400 `bad-request`.
+- **A speech stream** says `text` in the voice of the table `voiceName` names, by the speech API its `voice.toml`
+  names, asked for `pcm`. The written words are made a script for the ear and converted as a synthesis's words are
+  (「How the engine derives the spoken words」), in `language`, else the one they are written in, else the voice's.
+  Nothing of it is kept. An unknown voice is 404 `not-found`; a text with nothing to say is 400 `bad-request`. A
+  caller that goes away closes the call of the speech API.
 
 ## Transcriptions
 
@@ -550,7 +570,7 @@ its `GET /v1/voices` through its node's shell with no card.
 | `refused-reading` | 422 | a reading set for a name holds a letter or a script its language does not, or none at all |
 | `spoken-too-long` | 422 | the converted words run past 30,000 characters |
 | `unknown-model` | 400 | the speech API was asked for a model and no speech server is named to speak it |
-| `unsupported-format` | 400 | the speech API was asked for a `response_format` other than `opus` |
+| `unsupported-format` | 400 | the speech API was asked for a `response_format` other than `opus` or `pcm` |
 | `failed` | 500 | the engine failed; the sentence is the failure |
 
 ## The voice servers and the card
@@ -595,7 +615,7 @@ its `GET /v1/voices` through its node's shell with no card.
 
 | Call | Route | Used for |
 |---|---|---|
-| a line's sound | `POST <address>/v1/audio/speech` with `model`, `voice`, `input` and `response_format` `opus`, or `pcm` of a speech server | the sound of a line, written as it comes, in an `openai-speech` voice, OGG/Opus, `input` being its spoken words, and of a speech the speech server is forwarded (「The speech API」) |
+| a line's sound | `POST <address>/v1/audio/speech` with `model`, `voice`, `input` and `response_format` `opus`, or `pcm` for a speech stream and of a speech server | the sound of a line, written as it comes, in an `openai-speech` voice, `input` being its spoken words, and of a speech the speech server is forwarded (「The speech API」) |
 | the models | `GET <address>/v1/models` | the speech server's models, listed as the speech API's |
 | the voices | `GET <address>/v1/voices` | the voices installed on a node's speech server, for `GET /voice-servers` |
 
@@ -621,7 +641,7 @@ The arbiter's master (its `docs/api.md`, 「Demands」).
 
 | Call | Route | Used for |
 |---|---|---|
-| a demand | `POST /demands` with `serviceName` `voice`, `count` 1, `workKey` and `ref` | a card of `voice` for one forwarded speech line: `201` granted, `202` waiting, `422` `no-place` where `voice` is placed on no node |
+| a demand | `POST /demands` with `serviceName` `voice`, `count` 1, `workKey` and `ref` | a card of `voice` for one forwarded speech line or one hearing: `201` granted, `202` waiting, `422` `no-place` where `voice` is placed on no node |
 | the demands read | `GET /demands` | every demand the master holds: read once a second while any line waits, each waiting line's demand as it stands; read for a line's work key where its ask was not answered; and read once as the service starts, for the demands of `voice:speech:` work keys an earlier process left |
 | a demand read | `GET /demands/{demandId}` | a line's demand as it stands where a read of every demand did not hold it; `404` alone is the master holding it no more |
 | the demand given back | `DELETE /demands/{demandId}` | `204`, or `404` where it is given back already |

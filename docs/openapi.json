@@ -1120,18 +1120,121 @@
         ]
       }
     },
+    "/hearings": {
+      "post": {
+        "operationId": "createHearing",
+        "tags": [
+          "speech"
+        ],
+        "summary": "What is heard in a spoken utterance.",
+        "responses": {
+          "200": {
+            "description": "What is heard in a spoken utterance.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Hearing"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "x-codes": [
+          "unauthorized",
+          "bad-request",
+          "failed",
+          "forbidden",
+          "access-unchecked"
+        ],
+        "parameters": [
+          {
+            "name": "language",
+            "in": "query",
+            "required": false,
+            "description": "The spoken language's code; detected where absent.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "audio/wav": {
+              "schema": {
+                "type": "string",
+                "contentEncoding": "binary"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/speech-streams": {
+      "post": {
+        "operationId": "createSpeechStream",
+        "tags": [
+          "speech"
+        ],
+        "summary": "A written line said in a voice as 24 kHz mono 16-bit samples, from its first sound on.",
+        "responses": {
+          "200": {
+            "description": "A written line said in a voice as 24 kHz mono 16-bit samples, from its first sound on.",
+            "content": {
+              "audio/pcm": {
+                "schema": {
+                  "type": "string",
+                  "contentEncoding": "binary"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "x-codes": [
+          "unauthorized",
+          "bad-request",
+          "not-found",
+          "retired-voice",
+          "failed",
+          "forbidden",
+          "access-unchecked"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewSpeechStream"
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/audio/speech": {
       "post": {
         "operationId": "createSpeech",
         "tags": [
           "speech"
         ],
-        "summary": "A line's whole sound in the shape of OpenAI's speech API, OGG/Opus, answered once it is spoken.",
+        "summary": "A line's sound in the shape of OpenAI's speech API, OGG/Opus or PCM, from its first sound on.",
         "responses": {
           "200": {
-            "description": "A line's whole sound in the shape of OpenAI's speech API, OGG/Opus, answered once it is spoken.",
+            "description": "A line's sound in the shape of OpenAI's speech API, OGG/Opus or PCM, from its first sound on.",
             "content": {
               "audio/ogg": {
+                "schema": {
+                  "type": "string",
+                  "contentEncoding": "binary"
+                }
+              },
+              "audio/pcm": {
                 "schema": {
                   "type": "string",
                   "contentEncoding": "binary"
@@ -2663,6 +2766,55 @@
         ],
         "description": "The speech server on one voice node."
       },
+      "Hearing": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string",
+            "description": "The words heard, empty where the sound holds nothing to hear."
+          },
+          "seconds": {
+            "type": "number",
+            "format": "double",
+            "description": "The sound's length."
+          },
+          "timings": {
+            "description": "What the hearing took, stage by stage."
+          }
+        },
+        "required": [
+          "text",
+          "seconds",
+          "timings"
+        ],
+        "description": "What was heard in a sound (`POST /hearings`)."
+      },
+      "NewSpeechStream": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "voiceName": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string",
+            "description": "The written words, at most 10,000 characters."
+          },
+          "language": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The language they are said in; the one they are written in where absent.",
+            "default": null
+          }
+        },
+        "required": [
+          "voiceName",
+          "text"
+        ],
+        "description": "A line to be said as it is made (`POST /speech-streams`)."
+      },
       "NewSpeech": {
         "type": "object",
         "additionalProperties": false,
@@ -2684,7 +2836,7 @@
               "string",
               "null"
             ],
-            "description": "`opus`, which an absent one means.",
+            "description": "`opus`, which an absent one means, or `pcm`.",
             "default": null
           }
         },

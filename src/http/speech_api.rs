@@ -21,7 +21,7 @@ use crate::store::voices;
 use crate::units::arbiter::Ask;
 use crate::wire::{ModelList, NewSpeech};
 
-/// `POST /v1/audio/speech`: a line's sound, OGG/Opus, answered as one stream from its first sound on, the stages up to
+/// `POST /v1/audio/speech`: a line's sound, OGG/Opus or bare samples, answered as one stream from its first sound on, the stages up to
 /// that sound in the `Speech-Timing` header.
 pub(super) async fn speech(
   State(served): State<Served>,
@@ -29,13 +29,17 @@ pub(super) async fn speech(
 ) -> Result<Response, Refused> {
   let asked = body_of(read)?;
 
-  if let Some(format) = asked.response_format.as_deref().filter(|format| *format != "opus") {
-    return Err(Refused::new(
-      StatusCode::BAD_REQUEST,
-      "unsupported-format",
-      format!("the speech API answers opus alone, not {format}"),
-    ));
-  }
+  let (format, kind) = match asked.response_format.as_deref() {
+    None | Some("opus") => (api::SoundFormat::Opus, "audio/ogg"),
+    Some("pcm") => (api::SoundFormat::Pcm, "audio/pcm"),
+    Some(format) => {
+      return Err(Refused::new(
+        StatusCode::BAD_REQUEST,
+        "unsupported-format",
+        format!("the speech API answers opus or pcm, not {format}"),
+      ));
+    }
+  };
 
   if asked.input.trim().is_empty() {
     return Err(Refused::bad_request("a speech speaks an input; this one is empty"));
@@ -43,10 +47,10 @@ pub(super) async fn speech(
 
   within_bounds(&asked.input, Some(&asked.input))?;
 
-  let spoken = forwarded(&served.context, &asked).await?;
+  let spoken = forwarded(&served.context, &asked, format).await?;
   let mut answer = Response::new(Body::from_stream(handed_on(spoken.sound, spoken.demanded)));
 
-  answer.headers_mut().insert(header::CONTENT_TYPE, HeaderValue::from_static("audio/ogg"));
+  answer.headers_mut().insert(header::CONTENT_TYPE, HeaderValue::from_static(kind));
 
   if let Ok(timing) = HeaderValue::from_str(&spoken.timing.to_string()) {
     answer.headers_mut().insert(TIMING, timing);
@@ -55,7 +59,7 @@ pub(super) async fn speech(
   Ok(answer)
 }
 
-const TIMING: &str = "speech-timing";
+pub(super) const TIMING: &str = "speech-timing";
 
 // A line's sound handed on piece by piece. The line's card is given back as the stream ends, as it is let go of
 // because its caller went, and as it fails; a sound that breaks off after its first byte fails the stream, which
@@ -93,7 +97,7 @@ fn cut(why: &str) -> std::io::Error {
 
 // The demand of one forwarded line, given back as this is dropped: as the line ends, and as the request's future is
 // dropped because its caller went, while the card is waited for too.
-struct Demanded {
+pub(super) struct Demanded {
   context: Arc<Context>,
   work_key: String,
   demand: Option<i64>,
@@ -135,7 +139,11 @@ struct Forwarded {
 // How long the master may hold its answer to a demand for a grant, so a card free now is granted in the answer.
 const GRANT_WAIT_MS: u64 = 1_000;
 
-async fn forwarded(context: &Arc<Context>, asked: &NewSpeech) -> Result<Forwarded, Refused> {
+async fn forwarded(
+  context: &Arc<Context>,
+  asked: &NewSpeech,
+  format: api::SoundFormat,
+) -> Result<Forwarded, Refused> {
   let Some(server) = &context.settings.speech_server else {
     return Err(Refused::new(
       StatusCode::BAD_REQUEST,
@@ -143,54 +151,17 @@ async fn forwarded(context: &Arc<Context>, asked: &NewSpeech) -> Result<Forwarde
       format!("there is no model {}; no speech server is named", asked.model),
     ));
   };
-  let work_key = format!("{}{:016x}", node::WORK, rand::random::<u64>());
-  let ask = Ask {
-    service_name: node::SERVICE.to_owned(),
-    count: 1,
-    work_key: Some(work_key.clone()),
-    reference: Some(format!("voice speech in {}", asked.voice)),
-    wait_ms: Some(GRANT_WAIT_MS),
-  };
-  let mut demanded = Demanded {
-    context: Arc::clone(context),
-    work_key,
-    demand: None,
-  };
-  let ledger = context.settings.demands_folder();
-  let waited = Instant::now();
-  let held = card::hold_shared(&context.units.arbiter, &ledger, &context.cards, &ask, &mut |why| {
-    eprintln!("voice: the speech in {} waits for its card: {why}", asked.voice);
-  })
-  .await
-  .map_err(Refused::failed)?;
-  let card_wait_ms = waited.elapsed().as_millis() as u64;
-
-  demanded.demand = Some(held.demand);
-
-  let node = held.node;
-  let shell = node::node_shell(&context.units, node.clone(), &context.clocks)
-    .await
-    .map_err(|why| Refused::failed(format!("on {node}: {why}")))?;
+  let Granted {
+    demanded,
+    node,
+    shell,
+    card_wait_ms,
+  } = granted(context, format!("voice speech in {}", asked.voice)).await?;
 
   let called = Instant::now();
-  let sound = api::speak_stream(
-    &server.address,
-    &shell,
-    &asked.model,
-    &asked.voice,
-    &asked.input,
-    api::SoundFormat::Opus,
-  )
-  .await
-  .map_err(|refused| {
-    let why = format!("on {node}: {}", refused.why);
-
-    match refused.status {
-      Some(StatusCode::BAD_REQUEST) => Refused::bad_request(why),
-      Some(StatusCode::NOT_FOUND) => Refused::not_found(why),
-      _ => Refused::failed(why),
-    }
-  })?;
+  let sound = api::speak_stream(&server.address, &shell, &asked.model, &asked.voice, &asked.input, format)
+    .await
+    .map_err(|why| refused(&node, why))?;
   let mut timing = sound
     .timing
     .as_deref()
@@ -207,6 +178,66 @@ async fn forwarded(context: &Arc<Context>, asked: &NewSpeech) -> Result<Forwarde
     demanded,
     timing,
   })
+}
+
+/// A card of the voice's held for one call of the speech server, given back as `demanded` is dropped, with the shell
+/// of its node.
+pub(super) struct Granted {
+  pub demanded: Demanded,
+  pub node: String,
+  pub shell: NodeShell,
+  pub card_wait_ms: u64,
+}
+
+pub(super) async fn granted(context: &Arc<Context>, reference: String) -> Result<Granted, Refused> {
+  let work_key = format!("{}{:016x}", node::WORK, rand::random::<u64>());
+  let ask = Ask {
+    service_name: node::SERVICE.to_owned(),
+    count: 1,
+    work_key: Some(work_key.clone()),
+    reference: Some(reference),
+    wait_ms: Some(GRANT_WAIT_MS),
+  };
+  let mut demanded = Demanded {
+    context: Arc::clone(context),
+    work_key,
+    demand: None,
+  };
+  let ledger = context.settings.demands_folder();
+  let waited = Instant::now();
+  let held = card::hold_shared(&context.units.arbiter, &ledger, &context.cards, &ask, &mut |why| {
+    eprintln!("voice: the {} waits for its card: {why}", ask.reference.as_deref().unwrap_or_default());
+  })
+  .await
+  .map_err(Refused::failed)?;
+  let card_wait_ms = waited.elapsed().as_millis() as u64;
+
+  demanded.demand = Some(held.demand);
+
+  let node = held.node;
+  let shell = node::node_shell(&context.units, node.clone(), &context.clocks)
+    .await
+    .map_err(|why| Refused::failed(format!("on {node}: {why}")))?;
+
+  Ok(Granted {
+    demanded,
+    node,
+    shell,
+    card_wait_ms,
+  })
+}
+
+/// A call of the speech server on `node` that came to nothing, the server's refusal of the request keeping its status.
+pub(super) fn refused(node: &str, why: api::Unspoken) -> Refused {
+  refused_by(why.status, format!("on {node}: {}", why.why))
+}
+
+pub(super) fn refused_by(status: Option<StatusCode>, why: String) -> Refused {
+  match status {
+    Some(StatusCode::BAD_REQUEST) => Refused::bad_request(why),
+    Some(StatusCode::NOT_FOUND) => Refused::not_found(why),
+    _ => Refused::failed(why),
+  }
 }
 
 // The first voice node, in the node list's order, whose own shell answers, with that shell.
