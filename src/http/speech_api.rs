@@ -1,23 +1,28 @@
 //! The speech API, in the shape of OpenAI's (`docs/boundary-api.md`, 「The speech API」): every model forwarded to
-//! the speech server on the voice node of a card the arbiter's master grants the line.
+//! the speech server on the voice node of a card the arbiter's master grants the line, its sound handed on as the
+//! server makes it.
 
 use std::sync::Arc;
+use std::time::Instant;
 
 use axum::Json;
+use axum::body::Body;
 use axum::extract::State;
 use axum::extract::rejection::JsonRejection;
-use axum::http::{StatusCode, header};
-use axum::response::{IntoResponse, Response};
+use axum::http::{HeaderValue, StatusCode, header};
+use axum::response::Response;
+use serde_json::{Value, json};
 
 use super::{Refused, Served, body_of, within_bounds};
 use crate::context::Context;
-use crate::speech::node::{self, NodeShell};
+use crate::speech::node::{self, NodeShell, Piece};
 use crate::speech::{api, card};
 use crate::store::voices;
 use crate::units::arbiter::Ask;
 use crate::wire::{ModelList, NewSpeech};
 
-/// `POST /v1/audio/speech`: a line's whole sound, OGG/Opus, answered once it is spoken.
+/// `POST /v1/audio/speech`: a line's sound, OGG/Opus, answered as one stream from its first sound on, the stages up to
+/// that sound in the `Speech-Timing` header.
 pub(super) async fn speech(
   State(served): State<Served>,
   read: Result<Json<NewSpeech>, JsonRejection>,
@@ -38,9 +43,52 @@ pub(super) async fn speech(
 
   within_bounds(&asked.input, Some(&asked.input))?;
 
-  let sound = forwarded(&served.context, &asked).await?;
+  let spoken = forwarded(&served.context, &asked).await?;
+  let mut answer = Response::new(Body::from_stream(handed_on(spoken.sound, spoken.demanded)));
 
-  Ok(([(header::CONTENT_TYPE, "audio/ogg")], sound).into_response())
+  answer.headers_mut().insert(header::CONTENT_TYPE, HeaderValue::from_static("audio/ogg"));
+
+  if let Ok(timing) = HeaderValue::from_str(&spoken.timing.to_string()) {
+    answer.headers_mut().insert(TIMING, timing);
+  }
+
+  Ok(answer)
+}
+
+const TIMING: &str = "speech-timing";
+
+// A line's sound handed on piece by piece. The line's card is given back as the stream ends, as it is let go of
+// because its caller went, and as it fails; a sound that breaks off after its first byte fails the stream, which
+// ends the caller's connection without ending its body, so no half a sound reads as a whole one.
+fn handed_on(
+  sound: api::Sound,
+  demanded: Demanded,
+) -> impl futures_util::Stream<Item = Result<Vec<u8>, std::io::Error>> {
+  futures_util::stream::unfold(Some((sound.first, sound.rest, demanded)), |state| async move {
+    let (first, mut rest, demanded) = state?;
+
+    if !first.is_empty() {
+      return Some((Ok(first), Some((Vec::new(), rest, demanded))));
+    }
+
+    loop {
+      match rest.recv().await {
+        Some(Ok(Piece::Data(bytes))) => return Some((Ok(bytes), Some((Vec::new(), rest, demanded)))),
+        Some(Ok(Piece::Timing(_))) => {}
+        Some(Ok(Piece::Refused { status, said })) => {
+          return Some((Err(cut(&format!("the speech server answered {status}: {said}"))), None));
+        }
+        Some(Err(why)) => return Some((Err(cut(&why)), None)),
+        None => return None,
+      }
+    }
+  })
+}
+
+fn cut(why: &str) -> std::io::Error {
+  eprintln!("voice: a speech was cut after its first sound: {why}");
+
+  std::io::Error::other(why.to_owned())
 }
 
 // The demand of one forwarded line, given back as this is dropped: as the line ends, and as the request's future is
@@ -60,6 +108,10 @@ impl Drop for Demanded {
     let work_key = std::mem::take(&mut self.work_key);
     let demand = self.demand;
 
+    if demand.is_some_and(|demand| !context.cards.leave(demand)) {
+      return;
+    }
+
     runtime.spawn(async move {
       let arbiter = &context.units.arbiter;
       let ledger = context.settings.demands_folder();
@@ -72,9 +124,18 @@ impl Drop for Demanded {
   }
 }
 
-// A line handed on as it stands to the speech server on the node of the card the master grants it; the server's
-// refusal of the request keeps its status.
-async fn forwarded(context: &Arc<Context>, asked: &NewSpeech) -> Result<Vec<u8>, Refused> {
+// A line handed on as it stands to the speech server on the node of the card the master grants it, up to its first
+// sound; the server's refusal of the request keeps its status.
+struct Forwarded {
+  sound: api::Sound,
+  demanded: Demanded,
+  timing: Value,
+}
+
+// How long the master may hold its answer to a demand for a grant, so a card free now is granted in the answer.
+const GRANT_WAIT_MS: u64 = 1_000;
+
+async fn forwarded(context: &Arc<Context>, asked: &NewSpeech) -> Result<Forwarded, Refused> {
   let Some(server) = &context.settings.speech_server else {
     return Err(Refused::new(
       StatusCode::BAD_REQUEST,
@@ -88,6 +149,7 @@ async fn forwarded(context: &Arc<Context>, asked: &NewSpeech) -> Result<Vec<u8>,
     count: 1,
     work_key: Some(work_key.clone()),
     reference: Some(format!("voice speech in {}", asked.voice)),
+    wait_ms: Some(GRANT_WAIT_MS),
   };
   let mut demanded = Demanded {
     context: Arc::clone(context),
@@ -95,11 +157,13 @@ async fn forwarded(context: &Arc<Context>, asked: &NewSpeech) -> Result<Vec<u8>,
     demand: None,
   };
   let ledger = context.settings.demands_folder();
-  let held = card::hold(&context.units.arbiter, &ledger, &ask, &mut |why| {
+  let waited = Instant::now();
+  let held = card::hold_shared(&context.units.arbiter, &ledger, &context.cards, &ask, &mut |why| {
     eprintln!("voice: the speech in {} waits for its card: {why}", asked.voice);
   })
   .await
   .map_err(Refused::failed)?;
+  let card_wait_ms = waited.elapsed().as_millis() as u64;
 
   demanded.demand = Some(held.demand);
 
@@ -108,24 +172,33 @@ async fn forwarded(context: &Arc<Context>, asked: &NewSpeech) -> Result<Vec<u8>,
     .await
     .map_err(|why| Refused::failed(format!("on {node}: {why}")))?;
 
-  api::speak(
-    &context.clocks,
-    &server.address,
-    Some(&shell),
-    None,
-    &asked.model,
-    &asked.voice,
-    &asked.input,
-  )
-  .await
-  .map_err(|refused| {
-    let why = format!("on {node}: {}", refused.why);
+  let called = Instant::now();
+  let sound = api::speak_stream(&server.address, &shell, &asked.model, &asked.voice, &asked.input)
+    .await
+    .map_err(|refused| {
+      let why = format!("on {node}: {}", refused.why);
 
-    match refused.status {
-      Some(StatusCode::BAD_REQUEST) => Refused::bad_request(why),
-      Some(StatusCode::NOT_FOUND) => Refused::not_found(why),
-      _ => Refused::failed(why),
-    }
+      match refused.status {
+        Some(StatusCode::BAD_REQUEST) => Refused::bad_request(why),
+        Some(StatusCode::NOT_FOUND) => Refused::not_found(why),
+        _ => Refused::failed(why),
+      }
+    })?;
+  let mut timing = sound
+    .timing
+    .as_deref()
+    .and_then(|said| serde_json::from_str::<Value>(said).ok())
+    .filter(Value::is_object)
+    .unwrap_or_else(|| json!({}));
+
+  timing["cardWaitMs"] = json!(card_wait_ms);
+  timing["nodeMs"] = json!(called.elapsed().as_millis() as u64);
+  timing["node"] = json!(node);
+
+  Ok(Forwarded {
+    sound,
+    demanded,
+    timing,
   })
 }
 

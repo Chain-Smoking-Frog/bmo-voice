@@ -7,6 +7,7 @@
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use crate::units::UnitError;
@@ -26,6 +27,70 @@ pub const IN_LINE: &str = "The demand waits in the arbiter's line for a card.";
 pub struct Held {
   pub demand: i64,
   pub node: String,
+}
+
+/// The card this process's lines share: the first line to be granted one registers it, a later line whose own demand
+/// is not granted at once uses it too instead of waiting behind the line that holds it, and it is given back as the
+/// last of them ends, so a long reading never stands between a line of conversation and the card it already holds.
+#[derive(Clone, Debug, Default)]
+pub struct Shared(Arc<Mutex<Option<Lent>>>);
+
+#[derive(Debug)]
+struct Lent {
+  demand: i64,
+  node: String,
+  users: usize,
+}
+
+impl Shared {
+  fn lent(&self) -> std::sync::MutexGuard<'_, Option<Lent>> {
+    self.0.lock().unwrap_or_else(PoisonError::into_inner)
+  }
+
+  // The shared card taken up by one more line, none where no line holds one.
+  fn join(&self) -> Option<Held> {
+    self.lent().as_mut().map(|lent| {
+      lent.users += 1;
+
+      Held {
+        demand: lent.demand,
+        node: lent.node.clone(),
+      }
+    })
+  }
+
+  // A card just granted, shared from now on where no line shares one.
+  fn register(&self, held: &Held) {
+    let mut lent = self.lent();
+
+    if lent.is_none() {
+      *lent = Some(Lent {
+        demand: held.demand,
+        node: held.node.clone(),
+        users: 1,
+      });
+    }
+  }
+
+  /// A line's end of its card: whether the demand is now to be given back. A card other lines still use is not.
+  pub fn leave(&self, demand: i64) -> bool {
+    let mut lent = self.lent();
+
+    match lent.as_mut() {
+      Some(shared) if shared.demand == demand => {
+        shared.users -= 1;
+
+        if shared.users == 0 {
+          *lent = None;
+
+          return true;
+        }
+
+        false
+      }
+      _ => true,
+    }
+  }
 }
 
 // Whether a call's failure is the master not reached, which is asked again, rather than its refusal.
@@ -136,6 +201,7 @@ async fn taken_in(arbiter: &Arbiter, ledger: &Path, ask: &Ask) -> Result<Option<
 async fn granted(
   arbiter: &Arbiter,
   ledger: &Path,
+  shared: &Shared,
   mut demand: Demand,
   ask: &Ask,
   said: &mut Option<String>,
@@ -143,10 +209,20 @@ async fn granted(
 ) -> Result<Held, String> {
   loop {
     if let Some(card) = demand.card() {
-      return Ok(Held {
+      let held = Held {
         demand: demand.id,
         node: card.node_name.clone(),
-      });
+      };
+
+      shared.register(&held);
+
+      return Ok(held);
+    }
+
+    if let Some(joined) = shared.join() {
+      give_back(arbiter, ledger, demand.id).await;
+
+      return Ok(joined);
     }
 
     tell(said, demand.waiting_on().unwrap_or_else(|| IN_LINE.to_owned()), waiting);
@@ -178,10 +254,22 @@ pub async fn hold(
   ask: &Ask,
   waiting: &mut (dyn FnMut(&str) + Send),
 ) -> Result<Held, String> {
+  hold_shared(arbiter, ledger, &Shared::default(), ask, waiting).await
+}
+
+/// A card held for a line as `hold` does, or the card another line of `shared` holds where this line's demand is not
+/// granted at once; that demand is then given back. Whichever it is, the line ends it with `Shared::leave`.
+pub async fn hold_shared(
+  arbiter: &Arbiter,
+  ledger: &Path,
+  shared: &Shared,
+  ask: &Ask,
+  waiting: &mut (dyn FnMut(&str) + Send),
+) -> Result<Held, String> {
   let mut said = None;
   let demand = asked(arbiter, ledger, ask, &mut said, waiting).await?;
 
-  granted(arbiter, ledger, demand, ask, &mut said, waiting).await
+  granted(arbiter, ledger, shared, demand, ask, &mut said, waiting).await
 }
 
 /// A demand given back and taken out of the ledger, given back again while the master is not reached; one the

@@ -416,21 +416,30 @@ API's own, and its failures are this engine's (`code` and `error`).
 
 | Route | Body | Answer |
 |---|---|---|
-| `POST /v1/audio/speech` | `model`, `voice`, `input`, `response_format?` | 200, the line's whole sound, `audio/ogg` (OGG/Opus), once it is spoken |
+| `POST /v1/audio/speech` | `model`, `voice`, `input`, `response_format?` | 200, the line's sound as one stream, `audio/ogg` (OGG/Opus), from its first sound on; the stages up to that sound in the `Speech-Timing` header |
 | `GET /v1/models` | | `{"object": "list", "data": [...]}`, each model its `id`, `object` and `owned_by` |
 
 - **Every model is forwarded** to the speech server `[speech_server]` names, with the same `model`, `voice` and
-  `input`, and its sound is answered as it came. Where no speech server is named, a model is answered 400
+  `input`, and its sound is answered as it comes, piece by piece. Where no speech server is named, a model is answered 400
   `unknown-model`. The speech server's 400 is answered 400 `bad-request` and its 404 is answered 404 `not-found`;
   any other failure of it is 500 `failed`, the sentence naming the node and the address.
 - **A forwarded line holds a card of `voice`** (「The voice servers and the card」): the engine asks the master a
-  demand with the work key `voice:speech:<random>` and a reference naming the voice, waits for its grant, and speaks
-  the line on the speech server of the granted node. The demand is given back once the line ends, and as the caller
-  goes, while the card is waited for too. A refusal of the master's is 500 `failed`.
+  demand with the work key `voice:speech:<random>` and a reference naming the voice, asked with a `waitMs` of one
+  second so a card free now is granted in the answer, waits for its grant, and speaks the line on the speech server
+  of the granted node. Where another line of the same process holds a card and this line's demand is not granted at
+  once, the demand is given back and the line uses that card too; the card is given back as the last line using it
+  ends. The demand is given back once the sound has been handed on to its end, and as the caller goes, while the
+  card is waited for too. A refusal of the master's is 500 `failed`.
+- **The sound is handed on as it is made.** The answer starts with the first sound; its `Speech-Timing` header is
+  the speech server's own JSON of the stages up to that sound, with `cardWaitMs` (the wait for the card), `nodeMs`
+  (the node call up to the first sound) and `node` added. A failure before the first sound is the failure's own
+  status; a sound that breaks off after it ends the connection without ending the body, so no part of a line reads
+  as a whole one.
 - **The speech server stands on every voice node** and listens on the node's loopback, `address` being the address
   as the node sees it, so every call goes through the node's own shell: `curl` there sends the body under the node's
-  own copy of the token, `~/.config/bmo-voice/speech.token`, and the answer is carried back in slices. Each command
-  answers within the node's answer clock, the call as a whole within the speech answer's clock, and a call let go of
+  own copy of the token, `~/.config/bmo-voice/speech.token`, and the answer is read as the server writes it, by
+  commands that each follow it for ten seconds and are followed by one that takes up where the last stopped. Each
+  command answers within the node's answer clock, the call as a whole within the speech answer's clock, and a call let go of
   is ended on the node. A node out of reach is 500 `failed`, naming it.
 - **`input`** holds something to say in at most 10,000 characters, else 400 `bad-request`.
 - **`response_format`** is `opus`, which an absent one means; any other is 400 `unsupported-format`. A field the

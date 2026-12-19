@@ -91,6 +91,7 @@ async fn engine(scratch: &Scratch) -> (Router, Arc<Stand>) {
     reads: Default::default(),
     clocks: Clocks::default(),
     stops: Default::default(),
+    cards: Default::default(),
   };
   let served = Served {
     context: Arc::new(context),

@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 
 use crate::context::Clocks;
 use crate::settings::{Settings, Unread};
-use crate::speech::node::{self, NodeShell};
+use crate::speech::node::{self, NodeShell, Piece, Pieces};
 use crate::speech::synth;
 use crate::store::voices::VoiceRow;
 use crate::units::road_client;
@@ -111,6 +111,58 @@ pub async fn speak(
   }
 
   Ok(sound)
+}
+
+/// A line's sound as the speech server on a node makes it: the server's own timing of the stages up to its first sound,
+/// the first bytes of the stream, which are checked to be Ogg, and the rest of it as it comes.
+pub struct Sound {
+  pub timing: Option<String>,
+  pub first: Vec<u8>,
+  pub rest: Pieces,
+}
+
+/// A line asked of the speech server on a node, answered as soon as its first sound is there: where the server
+/// refuses it, answers no Ogg sound, or does not answer within the speech answer's clock, that is the failure, and
+/// otherwise the sound comes on as it is made. The node call is ended as `rest` is let go of.
+pub async fn speak_stream(
+  address: &str,
+  node: &NodeShell,
+  model: &str,
+  voice: &str,
+  input: &str,
+) -> Result<Sound, Unspoken> {
+  let body = json!({ "model": model, "voice": voice, "input": input, "response_format": "opus" });
+  let url = format!("{}/v1/audio/speech", address.trim_end_matches('/'));
+  let mut rest = node::speech_stream(node, "POST", &url, Some(body.to_string().into_bytes()));
+  let mut timing = None;
+
+  let first = loop {
+    match rest.recv().await {
+      Some(Ok(Piece::Timing(said))) => timing = Some(said),
+      Some(Ok(Piece::Data(bytes))) => break bytes,
+      Some(Ok(Piece::Refused { status, said })) => {
+        let status = StatusCode::from_u16(status).map_err(|why| silent(address, why))?;
+        let said: String = said.trim().chars().take(MOST_SAID).collect();
+
+        return Err(Unspoken {
+          status: Some(status),
+          why: format!("the speech API at {address} answered {status}: {said}"),
+        });
+      }
+      Some(Err(why)) => return Err(silent(address, why)),
+      None => return Err(unanswered(format!("the speech API at {address} answered with no sound"))),
+    }
+  };
+
+  if !first.starts_with(b"OggS") {
+    return Err(unanswered(format!("the speech API at {address} answered with no Ogg/Opus sound")));
+  }
+
+  Ok(Sound {
+    timing,
+    first,
+    rest,
+  })
 }
 
 #[derive(Deserialize)]

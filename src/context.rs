@@ -29,6 +29,7 @@ pub struct Context {
   pub reads: Reads,
   pub clocks: Clocks,
   pub stops: Stops,
+  pub cards: crate::speech::card::Shared,
 }
 
 /// What a synthesis waits on as its speaking tells it: its kind and an English sentence saying it.
@@ -289,6 +290,7 @@ impl Context {
       reads: Reads::default(),
       clocks: Clocks::default(),
       stops: Stops::default(),
+      cards: crate::speech::card::Shared::default(),
     })
   }
 }

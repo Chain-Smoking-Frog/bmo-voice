@@ -46,8 +46,8 @@ struct Page {
   items: Vec<Demand>,
 }
 
-/// What a demand asks: the service, how many cards, the key of the work it continues and a reference the master
-/// only shows.
+/// What a demand asks: the service, how many cards, the key of the work it continues, a reference the master only
+/// shows, and how long the master may hold its answer for a grant, so a card free now is answered granted.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Ask {
@@ -57,6 +57,8 @@ pub struct Ask {
   pub work_key: Option<String>,
   #[serde(rename = "ref", skip_serializing_if = "Option::is_none")]
   pub reference: Option<String>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub wait_ms: Option<u64>,
 }
 
 /// One card a demand was granted: its node, and where the instance there answers where its adapter says.

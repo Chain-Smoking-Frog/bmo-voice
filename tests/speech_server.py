@@ -837,7 +837,7 @@ class SpeechServerTest(unittest.TestCase):
         self.assertTrue(until(lambda: self.arbiter.saw("POST", "/tickets", rest=True) is not None))
 
         self.assertEqual(json.loads(self.call("/v1/card", {"use": False})[2]), {"use": False})
-        self.assertIsNotNone(self.arbiter.saw("DELETE", "/tickets"))
+        self.assertTrue(until(lambda: self.arbiter.saw("DELETE", "/tickets") is not None))
         self.assertEqual(self.speak(input="One.")[0], 200)
         self.assertEqual([one["card"] for one in self.converts()], [False])
 

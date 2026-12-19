@@ -1,8 +1,10 @@
 //! A voice node's own shell (`docs/boundary-api.md`, 「The speech API」): how a node is reached, as the node service
 //! answers for it, and a call of the speech server made there, curl its asker. The server listens on the node's
 //! loopback alone, so every call goes through that shell: the request handed in on standing input, the asker started
-//! apart on the node, its answer asked after until it is there and carried back, and every file of the call removed,
-//! the asker ended first where the call is let go of before it. Every command answers within the node's answer clock.
+//! apart on the node by the same command that follows its answer, which is read as it is written and handed on a
+//! piece at a time, each command lasting a few seconds and the next taking up where the last stopped, and every file
+//! of the call removed, the asker ended first where the call is let go of before it. Every command answers within
+//! the node's answer clock.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -12,7 +14,8 @@ use std::time::Duration;
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
-use tokio::io::AsyncWriteExt;
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt};
+use tokio::sync::mpsc;
 
 use super::shell_word;
 use crate::context::Clocks;
@@ -33,14 +36,6 @@ pub const WORK: &str = "voice:speech:";
 const PLACE: &str = "bmo-voice";
 const SPEECH_TOKEN: &str = ".config/bmo-voice/speech.token";
 
-// What the wait on a call of the speech server says once curl has ended: `done`, curl's exit, the answer's status and
-// the size of its body, then curl's complaint where it failed, or the start of a body that is not a 2xx.
-const SPEECH_DONE: &str = r#"e=$(cat "$c.code"); s=$(cat "$c.status"); echo "done $e ${s:-000} $(stat -c %s "$c.out" 2>/dev/null || echo 0)"; if [ "$e" != 0 ]; then tail -c 300 "$c.err" | tr '\n' ' '; else case $s in 2??) ;; *) head -c 300 "$c.out" | tr '\n' ' ';; esac; fi"#;
-
-// The longest one wait on the node lasts, a piece well inside what a hub node lets one command run; the wait is
-// asked again until the asker lets go.
-const ASK_WAIT_SECONDS: i64 = 10;
-
 // What every call sweeps from the node's call folder first: the files of a call whose asker has let go of its lock
 // and of which nothing has been written for an hour, and any file an hour old with no lock of its own beside it. A
 // call whose asker still holds its lock is never swept, however long it runs; a fresh call is passed over before its
@@ -48,12 +43,17 @@ const ASK_WAIT_SECONDS: i64 = 10;
 const SWEEP: &str = r#"for l in "$d"/*.lock; do [ -e "$l" ] || continue; c="${l%.lock}"; [ -z "$(find "$d" -maxdepth 1 -name "${c##*/}.*" -mmin -60 -print -quit)" ] && flock -n "$l" true 2>/dev/null && rm -f "$c".*; done
 find "$d" -maxdepth 1 -type f ! -name "*.lock" -mmin +60 | while IFS= read -r f; do [ -e "${f%.*}.lock" ] || rm -f "$f"; done"#;
 
+// The longest one command follows a call on the node, a piece well inside the five minutes a hub node lets one
+// command run; the next command takes up at the byte the last one stopped at.
+const FOLLOW_SECONDS: i64 = 10;
+
+// The most sound one command carries, well inside the 8 MiB a hub node's hub lets one command say (base64 writes four
+// bytes for every three), and the most of it in one line.
+const SLICE_BYTES: u64 = 4 * 1024 * 1024;
+const LINE_BYTES: u64 = 256 * 1024;
+
 // ssh reports its own failure to connect, log in or keep the channel as this; every other code is the command's.
 const SSH_FAILED: i32 = 255;
-
-// How much of a file one command carries back from the node. A hub node's hub ends a command whose output passes
-// 8 MiB, and base64 writes four bytes for every three, so a minute and a half of wav is past it in one piece.
-const SLICE_BYTES: u64 = 4 * 1024 * 1024;
 
 /// Why a voice node was not reached: the English reason, never the line, so a run's log may carry it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -69,10 +69,9 @@ fn unreachable(reason: impl Into<String>) -> NodeError {
   NodeError(reason.into())
 }
 
-/// What a command run in a node's shell came to.
-struct ShellRun {
+// How a command on a node ended: its exit, and what it said on its error stream.
+struct Ended {
   code: Option<i32>,
-  stdout: Vec<u8>,
   stderr: String,
 }
 
@@ -107,48 +106,35 @@ impl NodeShell {
 
   // A failure to reach the node at all, or a command it did not answer within the clock, as the call's error; a
   // command that ran and failed is a run.
-  async fn run(&self, command: &str, input: Option<&[u8]>) -> Result<ShellRun, String> {
+  async fn run(&self, command: &str, input: Option<&[u8]>) -> Result<Ended, String> {
+    self.run_lines(command, input, &mut |_| {}).await
+  }
+
+  // A command whose standard output is handed on a line at a time as the node says it, within the node's answer
+  // clock.
+  async fn run_lines(
+    &self,
+    command: &str,
+    input: Option<&[u8]>,
+    on_line: &mut (dyn FnMut(&str) + Send),
+  ) -> Result<Ended, String> {
     let within = self.clocks.node_answer;
 
     self
       .clocks
-      .within(within, self.reached.run(command, input))
+      .within(within, self.reached.stream(command, input, on_line))
       .await
       .unwrap_or_else(|| Err(format!("it did not answer within {}", span(within))))
-  }
-
-  // The `size` bytes of a file on the node, carried back a slice to a command.
-  async fn carry(&self, path: &str, size: u64) -> Result<Vec<u8>, String> {
-    let word = shell_word(path);
-    let mut bytes = Vec::with_capacity(usize::try_from(size).unwrap_or_default());
-
-    while (bytes.len() as u64) < size {
-      let from = bytes.len() as u64 + 1;
-      let ran = self
-        .run(&format!("tail -c +{from} {word} | head -c {SLICE_BYTES} | base64 -w0"), None)
-        .await?;
-
-      if ran.code != Some(0) {
-        return Err(unread(path, &ran));
-      }
-
-      let slice = STANDARD
-        .decode(String::from_utf8_lossy(&ran.stdout).split_whitespace().collect::<String>())
-        .map_err(|why| format!("{path} came back unreadable: {why}"))?;
-
-      if slice.is_empty() {
-        return Err(format!("{path} ended short of its {size} bytes on the node"));
-      }
-
-      bytes.extend_from_slice(&slice);
-    }
-
-    Ok(bytes)
   }
 }
 
 impl Reached {
-  async fn run(&self, command: &str, input: Option<&[u8]>) -> Result<ShellRun, String> {
+  async fn stream(
+    &self,
+    command: &str,
+    input: Option<&[u8]>,
+    on_line: &mut (dyn FnMut(&str) + Send),
+  ) -> Result<Ended, String> {
     match self {
       Self::Ssh { args, host } => {
         let mut child = tokio::process::Command::new("ssh")
@@ -168,16 +154,38 @@ impl Reached {
             .map_err(|why| format!("ssh to {host} took no input: {why}"))?;
         }
 
-        let done = child.wait_with_output().await.map_err(|why| format!("ssh to {host} failed: {why}"))?;
-        let stderr = String::from_utf8_lossy(&done.stderr).into_owned();
+        let mut said_on_stderr = child.stderr.take();
+        let complaint = tokio::spawn(async move {
+          let mut bytes = Vec::new();
 
-        if done.status.code() == Some(SSH_FAILED) {
+          if let Some(stream) = said_on_stderr.as_mut() {
+            let _ = stream.read_to_end(&mut bytes).await;
+          }
+
+          String::from_utf8_lossy(&bytes).into_owned()
+        });
+
+        if let Some(stdout) = child.stdout.take() {
+          let mut lines = tokio::io::BufReader::new(stdout).lines();
+
+          while let Some(line) =
+            lines.next_line().await.map_err(|why| format!("ssh to {host} failed: {why}"))?
+          {
+            if !line.trim().is_empty() {
+              on_line(&line);
+            }
+          }
+        }
+
+        let status = child.wait().await.map_err(|why| format!("ssh to {host} failed: {why}"))?;
+        let stderr = complaint.await.unwrap_or_default();
+
+        if status.code() == Some(SSH_FAILED) {
           return Err(format!("ssh to {host} failed: {}", tail(stderr.trim(), 300)));
         }
 
-        Ok(ShellRun {
-          code: done.status.code(),
-          stdout: done.stdout,
+        Ok(Ended {
+          code: status.code(),
           stderr,
         })
       }
@@ -190,19 +198,12 @@ impl Reached {
           text = format!("printf '%s' \"$BMO_NODE_INPUT\" | base64 -d | {{\n{command}\n}}");
         }
 
-        let lines = std::sync::Arc::new(Mutex::new(Vec::<String>::new()));
         let started = std::sync::Arc::new(Mutex::new(None));
-        let gathered = std::sync::Arc::clone(&lines);
-        let end = hub_exec(target, &text, &env, started, move |line: &str| {
-          gathered.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(line.to_owned());
-        })
-        .await;
-        let stdout = lines.lock().unwrap_or_else(std::sync::PoisonError::into_inner).join("\n");
+        let end = hub_exec(target, &text, &env, started, |line: &str| on_line(line)).await;
 
         match end {
-          ExecEnd::Exit { code, stderr } => Ok(ShellRun {
+          ExecEnd::Exit { code, stderr } => Ok(Ended {
             code: code.and_then(|code| i32::try_from(code).ok()),
-            stdout: stdout.into_bytes(),
             stderr,
           }),
           ExecEnd::Error(why) => Err(why),
@@ -213,10 +214,6 @@ impl Reached {
       }
     }
   }
-}
-
-fn unread(path: &str, ran: &ShellRun) -> String {
-  format!("{path} could not be read on the node: {}", tail(ran.stderr.trim(), 300))
 }
 
 fn tail(text: &str, most: usize) -> String {
@@ -291,10 +288,11 @@ fn call_folder() -> String {
 }
 
 // Starts curl as the asker of the speech server at `url`, apart from the call, in a process group of its own whose id
-// stands beside the call's files, and says where those files stand. The call's lock is taken before any of its files
-// is written, and the asker holds it from before this returns until it has written its exit, so the moment it lets go
+// stands beside the call's files, then follows its answer. The call's lock is taken before any of its files is
+// written, and the asker holds it from before this returns until it has written its exit, so the moment it lets go
 // is the moment its answer is there. The node's own token is handed to curl on its standard input, the call's `.in`
-// sent where the call has a `body`, the answer's body into `.out` and its status into `.status`.
+// sent where the call has a `body`, the answer's headers into `.head` and its body into `.out`, which grows as the
+// speech server speaks.
 fn start_command(id: &str, method: &str, url: &str, body: bool, within: Duration) -> String {
   let send = if body {
     r#" -H "Content-Type: application/json" --data-binary @"$1/$2.in""#
@@ -302,7 +300,7 @@ fn start_command(id: &str, method: &str, url: &str, body: bool, within: Duration
     ""
   };
   let asker = format!(
-    r#"{{ t=$(cat "$HOME/{SPEECH_TOKEN}") && printf "header = \"Authorization: Bearer %s\"\n" "$t" | curl -sS -K - -X {method}{send} --max-time {} -o "$1/$2.out" -w "%{{http_code}}" "$3"; }} > "$1/$2.status" 2> "$1/$2.err""#,
+    r#"{{ t=$(cat "$HOME/{SPEECH_TOKEN}") && printf "header = \"Authorization: Bearer %s\"\n" "$t" | curl -sSN -K - -X {method}{send} --max-time {} -D "$1/$2.head" -o "$1/$2.out" "$3"; }} 2> "$1/$2.err""#,
     within.as_secs_f64()
   );
   let words = format!(" {} {}", shell_word(id), shell_word(url));
@@ -319,26 +317,56 @@ fn start_command(id: &str, method: &str, url: &str, body: bool, within: Duration
     ),
     format!(r#"echo $! > "$d/{id}.pid""#),
     "exec 9>&-".to_owned(),
-    r#"printf '%s\n' "$d""#.to_owned(),
+    follow_lines(id, 0),
   ]
   .join("\n")
 }
 
-// The folder a start command named, or why the node did not start asking.
-fn started_in(begun: &ShellRun) -> Result<String, String> {
-  let named = String::from_utf8_lossy(&begun.stdout)
-    .trim()
-    .lines()
-    .last()
-    .unwrap_or_default()
-    .trim()
-    .to_owned();
+// Follows a started call from the byte `from` of its body for a few seconds, a line for each thing the node learns,
+// and ends with the one line that says why it stopped. A line is `T`, the speech server's own `Speech-Timing`; `B`,
+// the next bytes of a 2xx answer's body in base64, no more than `SLICE_BYTES` in one command; and then `E`, the
+// asker's exit, the answer's status (`000` where there is none) and curl's complaint or the start of a body that is
+// not a 2xx; `W`, the time is up with the call going on; or `G`, the asker ended without writing its exit.
+fn follow_lines(id: &str, from: u64) -> String {
+  [
+    format!(r#"c="$d/"{}"#, shell_word(id)),
+    format!("off={from}; sent=0; end=$(( $(date +%s) + {FOLLOW_SECONDS} ))"),
+    "while :; do".to_owned(),
+    r#"  [ -e "$c.lock" ] || { echo G; exit 0; }"#.to_owned(),
+    r#"  fin=0; [ -f "$c.code" ] && fin=1"#.to_owned(),
+    r#"  s=$(awk '/^HTTP/ && $2 != 100 {s=$2} END {print s}' "$c.head" 2>/dev/null)"#.to_owned(),
+    r#"  case $s in [0-9][0-9][0-9]) ;; *) s= ;; esac"#.to_owned(),
+    r#"  if [ -n "$s" ]; then"#.to_owned(),
+    r#"    t=$(grep -i -m1 '^speech-timing:' "$c.head" | cut -d: -f2- | tr -d '\r'); [ -n "$t" ] && echo "T $t""#
+      .to_owned(),
+    r#"    case $s in 2??)"#.to_owned(),
+    r#"      size=$(stat -c %s "$c.out" 2>/dev/null || echo 0)"#.to_owned(),
+    r#"      while [ "$off" -lt "$size" ]; do"#.to_owned(),
+    format!(r#"        [ "$sent" -ge {SLICE_BYTES} ] && {{ echo W; exit 0; }}"#),
+    format!(r#"        n=$((size - off)); [ "$n" -gt {LINE_BYTES} ] && n={LINE_BYTES}"#),
+    r#"        printf 'B '; tail -c +$((off + 1)) "$c.out" | head -c "$n" | base64 -w0; echo"#.to_owned(),
+    r#"        off=$((off + n)); sent=$((sent + n))"#.to_owned(),
+    "      done ;;".to_owned(),
+    "    esac".to_owned(),
+    "  fi".to_owned(),
+    r#"  if [ $fin = 1 ]; then"#.to_owned(),
+    r#"    e=$(cat "$c.code")"#.to_owned(),
+    r#"    if [ "$e" != 0 ]; then echo "E $e ${s:-000} $(tail -c 300 "$c.err" | tr '\n' ' ')""#.to_owned(),
+    r#"    else case $s in 2??) echo "E 0 $s" ;; *) echo "E 0 ${s:-000} $(head -c 300 "$c.out" | tr '\n' ' ')" ;; esac; fi"#
+      .to_owned(),
+    "    exit 0".to_owned(),
+    "  fi".to_owned(),
+    r#"  if [ ! -f "$c.code" ] && flock -n -s "$c.lock" true 2>/dev/null; then echo G; exit 0; fi"#.to_owned(),
+    r#"  [ "$(date +%s)" -ge "$end" ] && { echo W; exit 0; }"#.to_owned(),
+    "  sleep 0.05".to_owned(),
+    "done".to_owned(),
+  ]
+  .join("\n")
+}
 
-  if begun.code != Some(0) || !named.starts_with('/') {
-    return Err(format!("the node did not start asking: {}", tail(begun.stderr.trim(), 300)));
-  }
-
-  Ok(named)
+// The command that takes a started call up again at the byte `from` of its body.
+fn follow_command(id: &str, from: u64) -> String {
+  [call_folder(), follow_lines(id, from)].join("\n")
 }
 
 // Ends a call on the node: where `asker` holds, the asker's process group is ended first, so the server sees its line
@@ -353,18 +381,6 @@ fn end_command(id: &str, asker: bool) -> String {
 
   lines.push(format!(r#"rm -f "$d/"{id}.*"#));
   lines.join("\n")
-}
-
-// Waits on the node, a piece at a time, for the asker to let go of the call's lock, then says what it wrote where it
-// has written its exit, `gone` where it ended without writing it, or `waiting`.
-fn wait_command(dir: &str, id: &str) -> String {
-  [
-    format!("c={}/{}", shell_word(dir), shell_word(id)),
-    format!(r#"[ -f "$c.code" ] || flock -w {ASK_WAIT_SECONDS} -s "$c.lock" true 2>/dev/null"#),
-    r#"if flock -n -s "$c.lock" true 2>/dev/null; then free=1; else free=0; fi"#.to_owned(),
-    format!(r#"if [ -f "$c.code" ]; then {SPEECH_DONE}; elif [ $free = 1 ]; then echo gone; else echo waiting; fi"#),
-  ]
-  .join("\n")
 }
 
 // One call on a node, ended there however its speaking ends: where it is let go of before its asker ended, dropped by
@@ -411,59 +427,163 @@ impl Drop for Call {
   }
 }
 
-/// One call of the speech server on its node, made there by curl under the node's own copy of the token: the answer's
-/// status, with its whole body where it is a 2xx and the start of it where it is not. How long the call as a whole
-/// may take is the caller's to bound; a call let go of is ended on the node.
+/// One thing a call of the speech server on its node came to say.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Piece {
+  /// The speech server's own `Speech-Timing` header, as it wrote it.
+  Timing(String),
+  /// The next bytes of a 2xx answer's body.
+  Data(Vec<u8>),
+  /// An answer that is not a 2xx: its status and the start of its body. It ends the call.
+  Refused { status: u16, said: String },
+}
+
+/// The pieces of a call as the node says them; an `Err` ends the call, and a closed stream with no `Err` is its end.
+pub type Pieces = mpsc::UnboundedReceiver<Result<Piece, String>>;
+
+// What one line a following command wrote says.
+enum Said {
+  Piece(Piece),
+  Ended {
+    code: String,
+    status: String,
+    text: String,
+  },
+  Waiting,
+  Gone,
+}
+
+fn said(line: &str) -> Option<Said> {
+  let (tag, rest) = line.split_once(' ').unwrap_or((line, ""));
+
+  match tag {
+    "T" => Some(Said::Piece(Piece::Timing(rest.trim().to_owned()))),
+    "B" => STANDARD.decode(rest.trim()).ok().map(|bytes| Said::Piece(Piece::Data(bytes))),
+    "E" => {
+      let mut words = rest.splitn(3, ' ');
+
+      Some(Said::Ended {
+        code: words.next()?.to_owned(),
+        status: words.next()?.to_owned(),
+        text: words.next().unwrap_or_default().trim().to_owned(),
+      })
+    }
+    "W" => Some(Said::Waiting),
+    "G" => Some(Said::Gone),
+    _ => None,
+  }
+}
+
+/// One call of the speech server on its node, made there by curl under the node's own copy of the token, and its
+/// answer read as the server writes it, within the speech answer's clock. The call is ended on the node as its
+/// pieces are let go of, however far it had come.
+pub fn speech_stream(shell: &NodeShell, method: &str, url: &str, body: Option<Vec<u8>>) -> Pieces {
+  let (sender, pieces) = mpsc::unbounded_channel();
+  let shell = shell.clone();
+  let method = method.to_owned();
+  let url = url.to_owned();
+
+  tokio::spawn(async move {
+    let within = shell.clocks.speech_answer;
+    let ended = shell
+      .clocks
+      .within(within, relay(&shell, &method, &url, body.as_deref(), &sender))
+      .await;
+    let failure = match ended {
+      Some(Ok(())) => return,
+      Some(Err(why)) => why,
+      None => format!("it did not answer within {}", span(within)),
+    };
+
+    let _ = sender.send(Err(failure));
+  });
+
+  pieces
+}
+
+// A call started and followed, a command at a time, until the asker's end is told or the pieces are let go of.
+async fn relay(
+  shell: &NodeShell,
+  method: &str,
+  url: &str,
+  body: Option<&[u8]>,
+  sender: &mpsc::UnboundedSender<Result<Piece, String>>,
+) -> Result<(), String> {
+  let call = Call::new(shell);
+  let mut command = start_command(&call.id, method, url, body.is_some(), shell.clocks.speech_answer);
+  let mut input = body;
+  let mut offset = 0_u64;
+  let mut timed = false;
+
+  loop {
+    let mut stopped: Option<Said> = None;
+    let mut on_line = |line: &str| match said(line) {
+      Some(Said::Piece(Piece::Timing(_))) if timed => {}
+      Some(Said::Piece(piece)) => {
+        match &piece {
+          Piece::Timing(_) => timed = true,
+          Piece::Data(bytes) => offset += bytes.len() as u64,
+          Piece::Refused { .. } => {}
+        }
+
+        let _ = sender.send(Ok(piece));
+      }
+      Some(stop) => stopped = Some(stop),
+      None => {}
+    };
+    let slice = shell.run_lines(&command, input, &mut on_line);
+    let ran = tokio::select! {
+      () = sender.closed() => return Ok(()),
+      ran = slice => ran?,
+    };
+
+    match stopped {
+      Some(Said::Ended { code, status, text }) => {
+        if code != "0" {
+          return Err(format!("curl on the node ended {code}: {text}"));
+        }
+
+        let status: u16 = status.parse().map_err(|_| format!("the node said the status {status:?}"))?;
+
+        if !(200..300).contains(&status) {
+          let _ = sender.send(Ok(Piece::Refused { status, said: text }));
+        }
+
+        call.end().await;
+
+        return Ok(());
+      }
+      Some(Said::Gone) => return Err("curl on the node ended without writing its end".to_owned()),
+      Some(_) => {}
+      None => {
+        return Err(format!("the command on the node said no more: {}", tail(ran.stderr.trim(), 300)));
+      }
+    }
+
+    command = follow_command(&call.id, offset);
+    input = None;
+  }
+}
+
+/// One call of the speech server on its node, its whole answer carried back: the status, with the whole body where
+/// it is a 2xx and the start of it where it is not. How long the call as a whole may take is the speech answer's
+/// clock; a call let go of is ended on the node.
 pub async fn speech_on_node(
   shell: &NodeShell,
   method: &str,
   url: &str,
   body: Option<&[u8]>,
 ) -> Result<(u16, Vec<u8>), String> {
-  let call = Call::new(shell);
-  let start = start_command(&call.id, method, url, body.is_some(), shell.clocks.speech_answer);
-  let dir = started_in(&shell.run(&start, body).await?)?;
-  let wait = wait_command(&dir, &call.id);
+  let mut pieces = speech_stream(shell, method, url, body.map(<[u8]>::to_vec));
+  let mut sound = Vec::new();
 
-  let done = loop {
-    let polled = shell.run(&wait, None).await?;
-    let said = String::from_utf8_lossy(&polled.stdout).into_owned();
-
-    match said.split_whitespace().next() {
-      Some("waiting") => {}
-      Some("done") => break said,
-      Some("gone") => return Err("curl on the node ended without writing its end".to_owned()),
-      _ => return Err(format!("the wait on the node failed: {}", tail(polled.stderr.trim(), 300))),
+  while let Some(piece) = pieces.recv().await {
+    match piece? {
+      Piece::Data(bytes) => sound.extend_from_slice(&bytes),
+      Piece::Refused { status, said } => return Ok((status, said.into_bytes())),
+      Piece::Timing(_) => {}
     }
-  };
-
-  // curl has ended: the call's files leave the node however what it wrote reads.
-  let answer = speech_answered(shell, &format!("{dir}/{}.out", call.id), &done).await;
-
-  call.end().await;
-
-  answer
-}
-
-// The answer a finished wait names, its body at `out`.
-async fn speech_answered(shell: &NodeShell, out: &str, done: &str) -> Result<(u16, Vec<u8>), String> {
-  let (first, rest) = done.split_once('\n').unwrap_or((done, ""));
-  let unreadable = || format!("the wait on the node answered {first:?}");
-  let &[_, code, status, size] = first.split_whitespace().collect::<Vec<_>>().as_slice() else {
-    return Err(unreadable());
-  };
-
-  if code != "0" {
-    return Err(format!("curl on the node ended {code}: {}", rest.trim()));
   }
 
-  let status: u16 = status.parse().map_err(|_| unreadable())?;
-  let size: u64 = size.parse().map_err(|_| unreadable())?;
-  let body = if (200..300).contains(&status) {
-    shell.carry(out, size).await?
-  } else {
-    rest.trim().as_bytes().to_vec()
-  };
-
-  Ok((status, body))
+  Ok((200, sound))
 }

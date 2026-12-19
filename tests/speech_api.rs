@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use axum::body::Body;
+use axum::body::{Body, Bytes};
 use axum::extract::{Query, State};
 use axum::http::{HeaderMap, Request, StatusCode, header};
 use axum::response::{IntoResponse, Response};
@@ -23,15 +23,18 @@ use bmo_voice::http::{Served, router};
 use bmo_voice::settings::Settings;
 use bmo_voice::speech::node::WORK;
 use bmo_voice::store;
+use futures_util::StreamExt;
 use sea_orm::ConnectionTrait;
 use serde_json::{Value, json};
+use tokio::io::{AsyncBufReadExt, BufReader};
+use tokio::sync::mpsc;
 use tower::ServiceExt;
 
 use super::briefings::{TOKEN, call, served_with};
 use super::demands::{self, Answer};
 use super::scratch::Scratch;
 use super::speech_road::sound;
-use super::synthesis_clocks::{hub_nodes, ran};
+use super::synthesis_clocks::hub_nodes;
 
 const INPUT: &str = "3 backups finished.";
 
@@ -45,10 +48,50 @@ async fn serve(router: Router) -> SocketAddr {
 }
 
 /// A stand-in speech server: each call's bearer and body. It refuses the voice `nobody` and the model `nothing`, and
-/// never answers the voice `slow`.
+/// never answers the voice `slow`. The voice `pieces` sends the first half of the sound and the rest once the test
+/// lets it; `cut` sends the first half and breaks off.
 #[derive(Default)]
 struct Server {
   asked: Mutex<Vec<(Option<String>, Value)>>,
+  release: tokio::sync::Notify,
+}
+
+const TIMING: &str = r#"{"firstMs":7,"devices":["card"]}"#;
+
+fn in_halves(server: &Arc<Server>, whole: bool) -> Response {
+  let sound = sound();
+  let half = sound.len() / 2;
+  let server = Arc::clone(server);
+  let pieces = futures_util::stream::unfold(0, move |step| {
+    let sound = sound.clone();
+    let server = Arc::clone(&server);
+
+    async move {
+      match step {
+        0 => Some((Ok(Bytes::from(sound[..half].to_vec())), 1)),
+        1 if whole => {
+          server.release.notified().await;
+
+          Some((Ok(Bytes::from(sound[half..].to_vec())), 2))
+        }
+        1 => {
+          server.release.notified().await;
+
+          Some((Err(std::io::Error::other("the sound broke off")), 2))
+        }
+        _ => None,
+      }
+    }
+  });
+
+  (
+    [
+      (header::CONTENT_TYPE, "audio/ogg"),
+      (header::HeaderName::from_static("speech-timing"), TIMING),
+    ],
+    Body::from_stream(pieces),
+  )
+    .into_response()
 }
 
 fn bearer(headers: &HeaderMap) -> Option<String> {
@@ -64,6 +107,10 @@ async fn speech(
   Json(body): Json<Value>,
 ) -> Response {
   server.asked.lock().unwrap().push((bearer(&headers), body.clone()));
+
+  if body["voice"] == "pieces" || body["voice"] == "cut" {
+    return in_halves(&server, body["voice"] == "pieces");
+  }
 
   if body["voice"] == "slow" {
     std::future::pending::<()>().await;
@@ -221,7 +268,14 @@ async fn shell_exec(
   let command = asked["command"].as_str().expect("a command").to_owned();
   let mut shell = tokio::process::Command::new("bash");
 
-  shell.arg("-c").arg(&command).env("HOME", &node.home).kill_on_drop(true);
+  shell
+    .arg("-c")
+    .arg(&command)
+    .env("HOME", &node.home)
+    .stdin(std::process::Stdio::null())
+    .stdout(std::process::Stdio::piped())
+    .stderr(std::process::Stdio::null())
+    .kill_on_drop(true);
 
   if let Some(input) = asked["env"]["BMO_NODE_INPUT"].as_str() {
     node.inputs.lock().unwrap().push(STANDARD.decode(input).expect("it decodes"));
@@ -230,11 +284,30 @@ async fn shell_exec(
 
   node.commands.lock().unwrap().push((agent, command));
 
-  let done = shell.output().await.expect("the shell runs");
+  let mut child = shell.spawn().expect("the shell runs");
+  let stdout = child.stdout.take().expect("its output");
+  let (said, hears) = mpsc::unbounded_channel::<String>();
+
+  // Each line the command writes goes out as it is written, as a hub streams it.
+  tokio::spawn(async move {
+    let mut lines = BufReader::new(stdout).lines();
+
+    while let Ok(Some(line)) = lines.next_line().await {
+      let chunk = STANDARD.encode(format!("{line}\n"));
+
+      let _ = said.send(format!("event: stdout\ndata: {}\n\n", json!({ "chunk": { "base64": chunk } })));
+    }
+
+    let code = child.wait().await.ok().and_then(|status| status.code()).unwrap_or(1);
+
+    let _ = said.send(format!("event: exit\ndata: {}\n\n", json!({ "code": code })));
+  });
 
   (
     [(header::CONTENT_TYPE, "text/event-stream")],
-    ran(&String::from_utf8_lossy(&done.stdout)),
+    Body::from_stream(futures_util::stream::unfold(hears, |mut hears| async move {
+      hears.recv().await.map(|event| (Ok::<_, std::convert::Infallible>(event), hears))
+    })),
   )
     .into_response()
 }
@@ -343,6 +416,10 @@ async fn every_other_model_is_forwarded_to_the_speech_server_on_the_node_of_the_
   assert_eq!(
     (&asked[0]["serviceName"], &asked[0]["count"], &asked[0]["ref"]),
     (&json!("voice"), &json!(1), &json!("voice speech in tester"))
+  );
+  assert!(
+    asked.iter().all(|ask| ask["waitMs"] == json!(1000)),
+    "a grant is answered as it is made: {asked:?}"
   );
 
   let heard = server.asked.lock().unwrap();
@@ -526,4 +603,125 @@ async fn a_speech_server_that_is_down_fails_the_list_of_models_and_is_listed_abs
   let (_, listed) = call(&engine, "GET", "/voice-servers", None).await;
 
   assert_eq!(listed["items"], json!([{ "nodeName": "node-a", "state": "absent", "voiceNames": [] }]));
+}
+
+async fn say_streaming(engine: &Router, voice: &str) -> Response {
+  let request = Request::builder()
+    .method("POST")
+    .uri("/v1/audio/speech")
+    .header("content-type", "application/json")
+    .header("authorization", format!("Bearer {TOKEN}"))
+    .body(Body::from(asked_for("model-b", voice).to_string()))
+    .expect("a request");
+
+  tokio::time::timeout(Duration::from_secs(20), engine.clone().oneshot(request))
+    .await
+    .expect("the first sound never came")
+    .expect("an answer")
+}
+
+#[tokio::test]
+async fn the_first_sound_reaches_the_caller_before_the_line_is_spoken_to_its_end() {
+  let scratch = Scratch::new().await;
+  let server = Arc::new(Server::default());
+  let at = speech_server(Arc::clone(&server)).await;
+  let (stand, master) = demands::master(Answer::Granted, vec![]).await;
+  let (served, node) = served_on_nodes(&scratch, at, Some(master), &[]).await;
+  let engine = router(served);
+  let answer = say_streaming(&engine, "pieces").await;
+
+  assert_eq!(answer.status(), StatusCode::OK);
+
+  let timing: Value = serde_json::from_str(
+    answer
+      .headers()
+      .get("speech-timing")
+      .and_then(|value| value.to_str().ok())
+      .expect("a timing"),
+  )
+  .expect("it reads");
+
+  assert_eq!(
+    (&timing["firstMs"], &timing["devices"], &timing["node"]),
+    (&json!(7), &json!(["card"]), &json!("node-a"))
+  );
+  assert!(timing["cardWaitMs"].is_u64() && timing["nodeMs"].is_u64(), "{timing}");
+
+  let mut body = answer.into_body().into_data_stream();
+  let first = tokio::time::timeout(Duration::from_secs(20), body.next())
+    .await
+    .expect("no sound came while the server held the rest back")
+    .expect("a first piece")
+    .expect("it reads");
+
+  assert!(!first.is_empty() && first.len() < sound().len() && sound().starts_with(&first));
+  assert!(stand.given.lock().unwrap().is_empty(), "the card is held while the line is spoken");
+
+  server.release.notify_one();
+
+  let mut heard = first.to_vec();
+
+  while let Some(piece) =
+    tokio::time::timeout(Duration::from_secs(20), body.next()).await.expect("the rest came")
+  {
+    heard.extend_from_slice(&piece.expect("it reads"));
+  }
+
+  assert_eq!(heard, sound());
+  assert!(
+    node.commands.lock().unwrap().len() >= 2,
+    "the answer was followed a command after the first"
+  );
+  until("the card was not given back", async || *stand.given.lock().unwrap() == [101]).await;
+  until("the call outlived its sound", async || left_on(&node).is_empty()).await;
+}
+
+#[tokio::test]
+async fn a_sound_that_breaks_off_after_its_first_byte_is_a_failure_and_gives_the_card_back() {
+  let scratch = Scratch::new().await;
+  let server = Arc::new(Server::default());
+  let at = speech_server(Arc::clone(&server)).await;
+  let (stand, master) = demands::master(Answer::Granted, vec![]).await;
+  let (served, node) = served_on_nodes(&scratch, at, Some(master), &[]).await;
+  let engine = router(served);
+  let answer = say_streaming(&engine, "cut").await;
+
+  assert_eq!(answer.status(), StatusCode::OK);
+
+  let mut body = answer.into_body().into_data_stream();
+
+  assert!(body.next().await.expect("a first piece").is_ok());
+  server.release.notify_one();
+
+  let mut failed = false;
+
+  while let Some(piece) =
+    tokio::time::timeout(Duration::from_secs(20), body.next()).await.expect("it ended")
+  {
+    failed |= piece.is_err();
+  }
+
+  assert!(failed, "a broken sound ended as a whole one");
+  until("the card was not given back", async || *stand.given.lock().unwrap() == [101]).await;
+  until("the call outlived its sound", async || left_on(&node).is_empty()).await;
+}
+
+#[tokio::test]
+async fn a_caller_that_goes_after_the_first_sound_ends_the_call_and_gives_the_card_back() {
+  let scratch = Scratch::new().await;
+  let server = Arc::new(Server::default());
+  let at = speech_server(Arc::clone(&server)).await;
+  let (stand, master) = demands::master(Answer::Granted, vec![]).await;
+  let (served, node) = served_on_nodes(&scratch, at, Some(master), &[]).await;
+  let engine = router(served);
+  let answer = say_streaming(&engine, "pieces").await;
+  let mut body = answer.into_body().into_data_stream();
+
+  assert!(body.next().await.expect("a first piece").is_ok());
+  assert!(stand.given.lock().unwrap().is_empty());
+
+  drop(body);
+
+  until("the card outlived its caller", async || *stand.given.lock().unwrap() == [101]).await;
+  until("the call outlived its caller", async || left_on(&node).is_empty()).await;
 }

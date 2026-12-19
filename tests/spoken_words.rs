@@ -110,6 +110,7 @@ address = "http://[::1]:9"
       ..Clocks::default()
     },
     stops: Default::default(),
+    cards: Default::default(),
   };
 
   Served {

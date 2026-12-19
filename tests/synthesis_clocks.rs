@@ -82,19 +82,6 @@ pub(crate) fn long_on(hand: &Arc<HandClock>) -> Clocks {
   }
 }
 
-// One command's run as the hub streams it: its standard output, then its exit.
-pub(crate) fn ran(stdout: &str) -> String {
-  use base64::Engine;
-
-  let chunk = base64::engine::general_purpose::STANDARD.encode(stdout);
-
-  format!(
-    "event: stdout\ndata: {}\n\nevent: exit\ndata: {}\n\n",
-    json!({ "chunk": { "base64": chunk } }),
-    json!({ "code": 0 })
-  )
-}
-
 /// A stand-in node service: every node is a hub node, reached through the hub at `hub` with the token in `token_file`.
 pub(crate) async fn hub_nodes(hub: SocketAddr, token_file: std::path::PathBuf) -> SocketAddr {
   use axum::extract::{Path, State};

@@ -52,6 +52,8 @@ pub(crate) struct Stand {
   reads: Mutex<VecDeque<Answer>>,
   pub(crate) given: Mutex<Vec<i64>>,
   first: Mutex<Option<Answer>>,
+  // The answers the first asks take, one each, before every ask takes `first`.
+  then: Mutex<VecDeque<Answer>>,
   next_id: Mutex<i64>,
   live: Mutex<Vec<(i64, Option<String>)>>,
   // Each read of every demand leaves out those asked of it, as a read taken before they were asked does.
@@ -136,7 +138,8 @@ async fn ask(State(stand): State<Arc<Stand>>, Json(body): Json<Value>) -> Respon
     }
   }
 
-  let first = stand.first.lock().unwrap().clone().unwrap_or(Answer::Granted);
+  let then = stand.then.lock().unwrap().pop_front();
+  let first = then.unwrap_or_else(|| stand.first.lock().unwrap().clone().unwrap_or(Answer::Granted));
   let status = match first {
     Answer::Granted => StatusCode::CREATED,
     _ => StatusCode::ACCEPTED,
@@ -235,6 +238,16 @@ async fn serve(stand: Stand, first: Answer, reads: Vec<Answer>) -> (Arc<Stand>, 
   (stand, at)
 }
 
+/// The stand-in master answering the asks one after another with `firsts`, then as `master(Granted, reads)` does.
+pub(crate) async fn master_then(firsts: Vec<Answer>, reads: Vec<Answer>) -> (Arc<Stand>, SocketAddr) {
+  let stand = Stand {
+    then: Mutex::new(firsts.into()),
+    ..Stand::default()
+  };
+
+  serve(stand, Answer::Granted, reads).await
+}
+
 pub(crate) async fn master(first: Answer, reads: Vec<Answer>) -> (Arc<Stand>, SocketAddr) {
   serve(Stand::default(), first, reads).await
 }
@@ -300,6 +313,7 @@ fn asking() -> Ask {
     count: 1,
     work_key: Some("voice:speech:07".to_owned()),
     reference: Some("voice speech in tester".to_owned()),
+    wait_ms: None,
   }
 }
 
@@ -527,4 +541,46 @@ async fn the_demands_a_process_left_are_given_back_at_the_next_start_from_the_le
     "the ledger's and the master's demands of the voice's work, and no other"
   );
   assert!(ledger(&settings).is_empty());
+}
+
+#[tokio::test]
+async fn a_line_not_granted_at_once_uses_the_card_another_line_holds_and_the_last_to_end_gives_it_back() {
+  let (stand, at) = master_then(vec![Answer::Granted, Answer::Waiting], vec![Answer::Waiting]).await;
+  let (_root, settings) = settings(at);
+  let units = Units::new(&settings).expect("the units are named");
+  let ledger_folder = settings.demands_folder();
+  let shared = card::Shared::default();
+  let first = card::hold_shared(&units.arbiter, &ledger_folder, &shared, &asking(), &mut |_| {})
+    .await
+    .expect("the first line is granted");
+  let second = card::hold_shared(&units.arbiter, &ledger_folder, &shared, &asking(), &mut |_| {})
+    .await
+    .expect("the second line uses the card of the first");
+
+  assert_eq!(second, first);
+  assert_eq!(*stand.given.lock().unwrap(), [102], "the second line's own demand is given back");
+  assert_eq!(ledger(&settings), ["101"]);
+
+  assert!(!shared.leave(first.demand), "the card is still used by the other line");
+  assert!(shared.leave(second.demand), "the last line to end gives the card back");
+}
+
+#[tokio::test]
+async fn a_line_granted_at_once_keeps_its_own_card_beside_one_a_line_shares() {
+  let (_stand, at) = master_then(vec![Answer::Granted, Answer::Granted], vec![]).await;
+  let (_root, settings) = settings(at);
+  let units = Units::new(&settings).expect("the units are named");
+  let shared = card::Shared::default();
+  let first =
+    card::hold_shared(&units.arbiter, &settings.demands_folder(), &shared, &asking(), &mut |_| {})
+      .await
+      .expect("the first line is granted");
+  let second =
+    card::hold_shared(&units.arbiter, &settings.demands_folder(), &shared, &asking(), &mut |_| {})
+      .await
+      .expect("the second line is granted");
+
+  assert_ne!(second.demand, first.demand);
+  assert!(shared.leave(second.demand), "a card of its own is given back as its line ends");
+  assert!(shared.leave(first.demand));
 }

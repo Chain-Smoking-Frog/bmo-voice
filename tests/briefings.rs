@@ -155,6 +155,7 @@ address = "http://[::1]:9"
     reads: Default::default(),
     clocks,
     stops: Default::default(),
+    cards: Default::default(),
   };
 
   Served {
