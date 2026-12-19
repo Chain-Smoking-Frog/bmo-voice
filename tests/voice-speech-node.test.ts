@@ -8,6 +8,8 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
+import { environment, environmentDigest } from "../scripts/lib/speech-environment";
+
 const script = join(import.meta.dir, "../scripts/voice-speech.ts");
 // Nothing on this machine listens here.
 const address = "127.0.0.1:1";
@@ -83,11 +85,12 @@ function makeNode(node: string, built: boolean): void {
   write(join(at, "bin/curl"), `#!/bin/bash\nexec ${Bun.which("curl")} "\${@/${address}/127.0.0.1:${hub.port}/at/${node}}"\n`, 0o755);
   write(join(at, "bin/systemctl"), `#!/bin/sh\necho "$*" >> "$HOME/systemctl.log"\n`, 0o755);
   write(join(at, "bin/git"), `#!/bin/sh\n[ "$1" = clone ] && mkdir -p applio/.git\nexit 0\n`, 0o755);
-  write(join(at, ".local/bin/uv"), `#!/bin/sh\n[ "$1" = pip ] && echo "$UV_HTTP_TIMEOUT $UV_HTTP_RETRIES" > "$HOME/uv-pip.env"\n[ "$1" = venv ] && mkdir -p .venv/bin && printf '#!/bin/sh\\n' > .venv/bin/python && chmod 755 .venv/bin/python\nexit 0\n`, 0o755);
+  write(join(at, ".local/bin/uv"), `#!/bin/sh\necho "$*" >> "$HOME/uv.log"\n[ "$1" = pip ] && echo "$UV_HTTP_TIMEOUT $UV_HTTP_RETRIES" > "$HOME/uv-pip.env"\n[ "$1" = venv ] && mkdir -p .venv/bin && printf '#!/bin/sh\\n' > .venv/bin/python && chmod 755 .venv/bin/python\nexit 0\n`, 0o755);
 
   if (built) {
     write(join(at, "bmo-voice/applio/.venv/bin/python"), "#!/bin/sh\n", 0o755);
     write(join(at, "bmo-voice/speech-setup.code"), "0\n");
+    write(join(at, "bmo-voice/speech-environment"), `${environmentDigest()}\n`);
   }
 }
 
@@ -199,6 +202,38 @@ test("a sync builds a node whose setup never ended well, lays the data root's vo
   const again = await run("sync", "--node", "n1");
 
   expect(again.stdout).toContain("n1: the node already holds what a push would bring");
+});
+
+test("a sync builds again a node whose environment has no digest or another one, and then leaves it alone", async () => {
+  makeNode("n1", true);
+  makeNode("n2", true);
+  await run("push");
+  rmSync(join(home("n1"), "bmo-voice/speech-environment"));
+  write(join(home("n2"), "bmo-voice/speech-environment"), "another\n");
+
+  const synced = await run("sync");
+
+  expect(synced.stderr).toBe("");
+
+  for (const node of nodes) {
+    expect(synced.stdout).toContain(`${node}: building`);
+    expect(synced.stdout).toContain(`${node}: pushed and restarted`);
+
+    const installs = read(join(home(node), "uv.log")).split("\n").filter((line) => line.startsWith("pip "));
+
+    expect(installs).toHaveLength(3);
+    expect(installs[0]).toContain(" -r ");
+    expect(installs[1]).toBe("pip uninstall --python .venv/bin/python onnxruntime");
+    expect(installs[2]).toBe(`pip install --python .venv/bin/python --reinstall-package onnxruntime-gpu onnxruntime-gpu==${environment.supertonic.onnxruntime_gpu}`);
+  }
+
+  const again = await run("sync");
+
+  expect(again.stdout).not.toContain("building");
+
+  for (const node of nodes) {
+    expect(again.stdout).toContain(`${node}: the node already holds what a push would bring`);
+  }
 });
 
 test("a sync stops the retired server on a node whose build fails, and still brings the others up to date", async () => {

@@ -6,8 +6,8 @@
 //       the voice's adapter, which the card arbiter runs for every placement of the voice
 //   bun scripts/voice-speech.ts setup  [--node <name>]   the node's Applio environment and the models
 //   bun scripts/voice-speech.ts push   [--node <name>]   the server, the voices, the token and the unit; restarts it
-//   bun scripts/voice-speech.ts sync   [--node <name>]   setup where the node has no environment, then push where the
-//                                                        stamp the last one left differs
+//   bun scripts/voice-speech.ts sync   [--node <name>]   setup where the node has no environment or another one, then
+//                                                        push where the stamp the last one left differs
 //   bun scripts/voice-speech.ts health [--node <name>]   the server's models and voices
 //   bun scripts/voice-speech.ts voices [--node <name>]   the installed voices
 //   bun scripts/voice-speech.ts install <name> --from <folder> [--node <name>]
@@ -22,6 +22,7 @@ import { basename, join } from "node:path";
 
 import { awaitBuild, mustRun, nodeHome, shellWord, startBuild, untilAnswers } from "./lib/node-shell";
 import { nodeSpeechVoices, releaseRoot, settings, speechTokenPath, speechVoicesFolder } from "./lib/settings";
+import { applioPlace, environment, environmentDigest, setupSteps, supertonicPlace } from "./lib/speech-environment";
 import { nowSeconds, store } from "./lib/store";
 import { anyNodeShell, keptNodeToken, VOICE_PLACE, VOICE_SERVICE, voiceNodeNames, voiceNodeShell, voicePushStamp, voicesLaying, voicesManifest, voicesPack } from "./lib/voice-node";
 
@@ -46,27 +47,16 @@ const retiredUnit = "bmo-voice-server.service";
 const engine = "supertonic-rvc";
 const voiceFiles = ["voice.toml", "model.pth", "model.index"];
 // Where things stand under the account's home on the node.
-const applioPlace = `${VOICE_PLACE}/applio`;
-const supertonicPlace = `${VOICE_PLACE}/supertonic`;
 const voicesPlace = `${VOICE_PLACE}/${nodeSpeechVoices}`;
 const tokenPlace = `.config/${VOICE_PLACE}/speech.token`;
 const stampPlace = `${VOICE_PLACE}/speech-pushed`;
+const environmentPlace = `${VOICE_PLACE}/speech-environment`;
 const setupBuild = "speech-setup";
-// The machine's own certificate store. A node may stand behind a proxy that signs what it passes with a certificate
-// only that store trusts, so the downloads are made to trust it rather than the bundles uv and Python carry.
-const systemCerts = "/etc/ssl/certs/ca-certificates.crt";
 // How long one question of the running server waits for its answer before it counts as unanswered.
 const askMs = 10_000;
 // How long the card policy call waits: a ban is answered only once the card stands empty, and the piece in
 // hand on it can run a few seconds.
 const cardAskMs = 30_000;
-
-interface Environment {
-  applio: { repository: string; commit: string; requirements: string; torch_index: string; python: string };
-  supertonic: { version: string; revision: string };
-}
-
-const environment = Bun.TOML.parse(readFileSync(join(releaseRoot, "synth/speech.toml"), "utf8")) as Environment;
 
 function fail(why: string): never {
   console.error(`voice-speech: ${why}`);
@@ -196,41 +186,26 @@ function unitText(): string {
 
 async function setup(node: Node): Promise<void> {
   const { applio, supertonic } = environment;
-  const steps = [
-    // uv into the account where it is missing, nothing written to the account's shell profile.
-    "{ test -x ~/.local/bin/uv || curl -LsSf https://astral.sh/uv/install.sh | env UV_NO_MODIFY_PATH=1 sh; }",
-    `{ test -d applio/.git || git clone --quiet ${applio.repository} applio; }`,
-    `{ git -C applio -c advice.detachedHead=false checkout --quiet ${applio.commit} 2>/dev/null || { git -C applio fetch --quiet origin && git -C applio -c advice.detachedHead=false checkout --quiet ${applio.commit}; }; }`,
-    // In a subshell of its own, so the exit code is written beside the log rather than in the checkout.
-    `(${[
-      "cd applio",
-      `export UV_SYSTEM_CERTS=1 SSL_CERT_FILE=${systemCerts} REQUESTS_CA_BUNDLE=${systemCerts}`,
-      // The largest wheels take minutes on a slow link, past uv's 30 s and 3 retries.
-      "export UV_HTTP_TIMEOUT=600 UV_HTTP_RETRIES=8",
-      `~/.local/bin/uv venv --quiet --allow-existing --python ${applio.python} .venv`,
-      `~/.local/bin/uv pip install --python .venv/bin/python -r ${applio.requirements} supertonic==${supertonic.version} --extra-index-url ${applio.torch_index} --index-strategy unsafe-best-match`,
-      // Applio's embedder and pitch models, then Supertonic's, so no line waits on a download.
-      ".venv/bin/python -m rvc.lib.tools.prerequisites_download --models",
-      `SUPERTONIC_CACHE_DIR="$HOME/${supertonicPlace}" SUPERTONIC_MODEL_REVISION=${supertonic.revision} .venv/bin/python -c "from supertonic import TTS; TTS()"`,
-    ].join(" && ")})`,
-  ].join(" && ");
 
-  await startBuild(node.shell, VOICE_PLACE, setupBuild, steps);
+  await startBuild(node.shell, VOICE_PLACE, setupBuild, setupSteps());
   say(node, `building on the node; its output is ~/${VOICE_PLACE}/${setupBuild}.log there`);
   await awaitBuild(node.shell, VOICE_PLACE, setupBuild);
+  // The stamp is emptied, so the next sync restarts a server still running on the environment as it was.
+  await mustRun(node.shell, `: > ~/${stampPlace} && cat > ~/${environmentPlace}`, `${environmentDigest()}\n`);
   say(node, `the environment of Applio@${applio.commit.slice(0, 8)} and supertonic ${supertonic.version} is on the node`);
 }
 
-// Whether the node's environment stands built: a setup that ended early leaves the interpreter and no exit of 0.
+// Whether the node's environment stands built as a setup would build it now: a setup that ended early leaves the
+// interpreter and no exit of 0, and one of other steps leaves another digest.
 async function built(node: Node): Promise<boolean> {
-  const said = await mustRun(node.shell, `test -x ~/${applioPlace}/.venv/bin/python && [ "$(cat ~/${VOICE_PLACE}/${setupBuild}.code 2>/dev/null)" = 0 ] && echo built || true`);
+  const said = await mustRun(node.shell, `test -x ~/${applioPlace}/.venv/bin/python && [ "$(cat ~/${VOICE_PLACE}/${setupBuild}.code 2>/dev/null)" = 0 ] && cat ~/${environmentPlace} 2>/dev/null || true`);
 
-  return said.trim() === "built";
+  return said.trim() === environmentDigest();
 }
 
 // What a push would bring a node now, as the stamp it leaves there.
 function stampNow(): string {
-  return voicePushStamp({ server: readFileSync(serverFile), turn: readFileSync(turnFile), unit: unitText(), token: token(), voices: voicesManifest(speechVoicesFolder()) });
+  return voicePushStamp({ server: readFileSync(serverFile), turn: readFileSync(turnFile), unit: unitText(), environment: environmentDigest(), token: token(), voices: voicesManifest(speechVoicesFolder()) });
 }
 
 // The data root's speech voices, packed once for every node a verb pushes to.

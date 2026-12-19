@@ -369,20 +369,23 @@ caller does with the sound is the caller's.
   card and one ask kept open, lets go when told, and comes back to the seat with a `rest: true` ticket. A ticket is
   asked without a `need`. Where no arbiter answers, the lock is taken as it comes.
 - **Its environment** is `bmo-voice/applio/`, Applio checked out at the commit `synth/speech.toml` pins with its
-  virtual environment inside, which also holds the Supertonic package that file pins; Supertonic's model stands in
+  virtual environment inside, which also holds the Supertonic package that file pins and, in place of the runtime
+  that package asks for, the `onnxruntime-gpu` it pins; Supertonic's model stands in
   `bmo-voice/supertonic/`.
 - **`scripts/voice-speech.ts` builds, feeds and places it,** each verb on every node of the voice node list side by
   side, or on the one `--node` names, each output line naming its node; a node that fails is said and the others
   finish.
   - `setup` builds the environment and fetches the models, apart on the node, its output in
     `bmo-voice/speech-setup.log`; the build is waited for until it writes its exit, or until its process has gone
-    without one, which fails the setup.
+    without one, which fails the setup. A setup that ended well leaves the digest of its steps in
+    `bmo-voice/speech-environment` and empties the push stamp.
   - `push` copies the server's two files (`voice-speech.py` and the `card_turn.py` it imports), the voices and the
     token, writes the unit, restarts it, waits until it answers on
     its node and leaves the stamp `bmo-voice/speech-pushed`.
   - `sync` first stops and disables a Fish S2-Pro server's unit `bmo-voice-server.service` where the node still
-    carries one, its files left, then runs `setup` where no setup ended well on the node, and pushes only where the
-    stamp differs. Every deployment runs it once the service answers (`docs/deploy.md`).
+    carries one, its files left, then runs `setup` where no setup ended well on the node or its environment's digest
+    differs, and pushes only where the stamp, which counts that digest, differs. Every deployment runs it once the
+    service answers (`docs/deploy.md`).
   - `install <name> --from <folder>` keeps a voice's three files in the data root's folder, pushes and asks each
     server to list the name; `voices` and `health` ask the running servers; `nodes` shows the list.
   - `adapter` answers the card arbiter: `install` puts the node last on the list, runs `sync` on it, enables its unit

@@ -11,7 +11,9 @@ requirements = "requirements-engine.txt"
 torch_index = "https://download.pytorch.org/whl/cu128"
 python = "3.12"
 
-# Supertonic 3 (model under the OpenRAIL-M licence): the package and the model revision it reads with.
+# Supertonic 3 (model under the OpenRAIL-M licence): the package and the model revision it reads with, and the build of
+# its runtime that reads on the card.
 [supertonic]
 version = "1.3.1"
+onnxruntime_gpu = "1.26.0"
 revision = "724fb5abbf5502583fb520898d45929e62f02c0b"

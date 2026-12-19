@@ -42,13 +42,14 @@ afterEach(() => {
   rmSync(scratch, { recursive: true, force: true });
 });
 
-test("the push stamp counts both of the server's files", () => {
+test("the push stamp counts both of the server's files and the environment", () => {
   const bytes = (text: string): Uint8Array => new TextEncoder().encode(text);
-  const push = { server: bytes("server"), turn: bytes("turn"), unit: "unit", token: "token", voices: [] };
+  const push = { server: bytes("server"), turn: bytes("turn"), unit: "unit", environment: "environment", token: "token", voices: [] };
 
   expect(voicePushStamp(push)).toBe(voicePushStamp({ ...push }));
   expect(voicePushStamp(push)).not.toBe(voicePushStamp({ ...push, turn: bytes("another turn") }));
   expect(voicePushStamp(push)).not.toBe(voicePushStamp({ ...push, server: bytes("another server") }));
+  expect(voicePushStamp(push)).not.toBe(voicePushStamp({ ...push, environment: "another environment" }));
 });
 
 test("a build run apart is waited for to its exit, and a failed one refuses the node", async () => {
