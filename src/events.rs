@@ -14,6 +14,8 @@ use crate::wire::Event;
 
 /// The kind an event of a synthesis taken in.
 pub const SYNTHESIS_CREATED: &str = "synthesis.created";
+/// The kind an event of a synthesis whose first sound stands.
+pub const SYNTHESIS_SOUNDING: &str = "synthesis.sounding";
 /// The kind an event of a synthesis that ended, done, failed or stopped.
 pub const SYNTHESIS_ENDED: &str = "synthesis.ended";
 /// The kind an event of a transcription that ended.
@@ -23,6 +25,8 @@ pub const VOICE_CHANGED: &str = "voice.changed";
 
 /// The kind an event of a briefing taken in.
 pub const BRIEFING_CREATED: &str = "briefing.created";
+/// The kind an event of a briefing whose first sound stands.
+pub const BRIEFING_SOUNDING: &str = "briefing.sounding";
 /// The kind an event of a briefing that ended, done, failed or stopped.
 pub const BRIEFING_ENDED: &str = "briefing.ended";
 /// The kind an event of a briefing whose line was named or let go.
@@ -31,12 +35,14 @@ pub const BRIEFING_CHANGED: &str = "briefing.changed";
 pub const BRIEFINGS_STOPPED: &str = "briefings.stopped";
 
 /// Every kind the service publishes, in the order the document lists them.
-pub const KINDS: [&str; 8] = [
+pub const KINDS: [&str; 10] = [
   SYNTHESIS_CREATED,
+  SYNTHESIS_SOUNDING,
   SYNTHESIS_ENDED,
   TRANSCRIPTION_ENDED,
   VOICE_CHANGED,
   BRIEFING_CREATED,
+  BRIEFING_SOUNDING,
   BRIEFING_ENDED,
   BRIEFING_CHANGED,
   BRIEFINGS_STOPPED,

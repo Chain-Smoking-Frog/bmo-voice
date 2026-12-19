@@ -81,6 +81,15 @@ enum Word {
     #[arg(long, default_value_t = NARRATION_WAIT.as_secs() / 60, value_parser = clap::value_parser!(u64).range(1..))]
     within: u64,
   },
+  /// Has a voice speak a short, a middle and a long line, and shows each stage's time beside its target; ends 1 where
+  /// a line is past a target or does not end done.
+  SpeechCheck {
+    /// The trained voice that speaks the lines.
+    #[arg(long)]
+    voice: String,
+    #[arg(long)]
+    json: bool,
+  },
   /// Whether the service the settings name answers ready; ends 0 where it does.
   Health,
   /// Runs the harness plugin's MCP server on standard input and output, calling the service at its address.
@@ -306,6 +315,43 @@ fn minutes(within: Duration) -> String {
   }
 }
 
+// `bmo-voice speech-check`: the lines spoken in the voice and measured; fails where one is past a target.
+async fn speech_check(settings: &Settings, voice: &str, json: bool) -> Result<(), String> {
+  let client = connect(settings)?;
+  let report = bmo_voice::speech_check::run(&client, voice, &bmo_voice::speech_check::lines()).await?;
+
+  if json {
+    let lines: Vec<_> = report
+      .lines
+      .iter()
+      .map(|line| {
+        serde_json::json!({
+          "size": line.size,
+          "synthesis": line.synthesis,
+          "state": line.state.as_str(),
+          "firstSoundMs": line.first_sound_ms,
+          "totalMs": line.total_ms,
+          "soundMs": line.sound_ms,
+          "timings": line.timings,
+          "over": line.over,
+        })
+      })
+      .collect();
+
+    println!(
+      "{}",
+      serde_json::json!({ "voice": report.voice, "within": report.within(), "lines": lines })
+    );
+  } else {
+    report
+      .render(&bmo_voice::policy::POLICY.speech_check)
+      .iter()
+      .for_each(|line| println!("{line}"));
+  }
+
+  if report.within() { Ok(()) } else { Err("a line is past its target".to_owned()) }
+}
+
 // The service's `GET /health`, at its own address and with its token as the settings name them.
 async fn health(settings: &Settings) -> Result<(), String> {
   let token = settings.token(&settings.token_file).map_err(|why| why.to_string())?;
@@ -397,6 +443,7 @@ async fn main() -> ExitCode {
 
       brief_attach(&settings, Narrated { document, file }, voice, within).await
     }
+    Word::SpeechCheck { voice, json } => speech_check(&settings, &voice, json).await,
     Word::Health => health(&settings).await,
     Word::Mcp { address, token } => {
       let address = address.unwrap_or_else(|| settings.address.clone());

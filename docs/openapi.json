@@ -1198,10 +1198,12 @@
   },
   "x-events": [
     "synthesis.created",
+    "synthesis.sounding",
     "synthesis.ended",
     "transcription.ended",
     "voice.changed",
     "briefing.created",
+    "briefing.sounding",
     "briefing.ended",
     "briefing.changed",
     "briefings.stopped"
@@ -1738,6 +1740,27 @@
             "format": "int64",
             "description": "How long its sound runs; null until it is done."
           },
+          "soundAt": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Epoch milliseconds its first sound stood and `GET /syntheses/{synthesisId}/sound` began to play it; null until\nthen.",
+            "default": null
+          },
+          "timings": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SoundTimings"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What each stage took up to its first sound; null until then.",
+            "default": null
+          },
           "createdAt": {
             "type": "integer",
             "format": "int64",
@@ -1840,6 +1863,91 @@
           }
         ],
         "description": "What kind of thing a synthesis waits on."
+      },
+      "SoundTimings": {
+        "type": "object",
+        "properties": {
+          "queueMs": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The wait for the speech server to take the line up, in milliseconds.",
+            "default": null
+          },
+          "readMs": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "How long the first piece took to read, in milliseconds.",
+            "default": null
+          },
+          "convertMs": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "How long the first piece took to convert, in milliseconds.",
+            "default": null
+          },
+          "firstMs": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "How long the speech server took from taking the line in to its first sound, in milliseconds.",
+            "default": null
+          },
+          "cardWaitMs": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "How long the engine waited for the card, in milliseconds.",
+            "default": null
+          },
+          "nodeMs": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "How long the node call took to its first sound, in milliseconds.",
+            "default": null
+          },
+          "askedMs": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "How long the engine took, from asking its speech API to the first sound, in milliseconds.",
+            "default": null
+          },
+          "device": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The device the first piece was converted on, `cuda` or `cpu`.",
+            "default": null
+          },
+          "node": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The node that spoke it.",
+            "default": null
+          }
+        },
+        "description": "What each stage took before a line's first sound, as the speech server and the engine measured them\n(`docs/boundary-api.md`, 「Syntheses」). A stage the road did not measure is null."
       },
       "NewBriefing": {
         "type": "object",
@@ -2020,6 +2128,15 @@
             ],
             "format": "int64",
             "description": "How long its sound runs; null until it is done."
+          },
+          "soundAt": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Epoch milliseconds its first sound stood, as its synthesis's; null until then.",
+            "default": null
           },
           "failure": {
             "type": [

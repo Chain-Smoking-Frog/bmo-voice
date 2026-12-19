@@ -166,8 +166,49 @@ pub struct Synthesis {
   pub failure: Option<String>,
   /// How long its sound runs; null until it is done.
   pub duration_ms: Option<i64>,
+  /// Epoch milliseconds its first sound stood and `GET /syntheses/{synthesisId}/sound` began to play it; null until
+  /// then.
+  #[serde(default)]
+  pub sound_at: Option<i64>,
+  /// What each stage took up to its first sound; null until then.
+  #[serde(default)]
+  pub timings: Option<SoundTimings>,
   /// Epoch milliseconds.
   pub created_at: i64,
+}
+
+/// What each stage took before a line's first sound, as the speech server and the engine measured them
+/// (`docs/boundary-api.md`, 「Syntheses」). A stage the road did not measure is null.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SoundTimings {
+  /// The wait for the speech server to take the line up, in milliseconds.
+  #[serde(default)]
+  pub queue_ms: Option<i64>,
+  /// How long the first piece took to read, in milliseconds.
+  #[serde(default)]
+  pub read_ms: Option<i64>,
+  /// How long the first piece took to convert, in milliseconds.
+  #[serde(default)]
+  pub convert_ms: Option<i64>,
+  /// How long the speech server took from taking the line in to its first sound, in milliseconds.
+  #[serde(default)]
+  pub first_ms: Option<i64>,
+  /// How long the engine waited for the card, in milliseconds.
+  #[serde(default)]
+  pub card_wait_ms: Option<i64>,
+  /// How long the node call took to its first sound, in milliseconds.
+  #[serde(default)]
+  pub node_ms: Option<i64>,
+  /// How long the engine took, from asking its speech API to the first sound, in milliseconds.
+  #[serde(default)]
+  pub asked_ms: Option<i64>,
+  /// The device the first piece was converted on, `cuda` or `cpu`.
+  #[serde(default)]
+  pub device: Option<String>,
+  /// The node that spoke it.
+  #[serde(default)]
+  pub node: Option<String>,
 }
 
 /// What a synthesis that has not ended waits on (`docs/boundary-api.md`, 「What it waits on」).
@@ -459,6 +500,9 @@ pub struct Briefing {
   pub state: SynthesisState,
   /// How long its sound runs; null until it is done.
   pub duration_ms: Option<i64>,
+  /// Epoch milliseconds its first sound stood, as its synthesis's; null until then.
+  #[serde(default)]
+  pub sound_at: Option<i64>,
   /// Why it ended without a sound, its synthesis's own sentence naming where it ended; null on every other.
   pub failure: Option<String>,
   /// Whether a listener plays it by itself.

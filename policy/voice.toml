@@ -20,10 +20,24 @@ caller_gone_seconds = 120
 # Each call made to reach a voice node, the node service's target and each command on the node's shell, answers
 # within this, or the call fails: its node did not answer.
 node_answer_seconds = 60
-# A speech API asked for a line answers its whole sound within this, or the line fails: it did not answer.
+# A speech API asked for a line answers its first sound within this, and each piece after it, or the line fails: it did not
+# answer.
 speech_answer_seconds = 600
 # A line whose voice name table did not answer waits this long after its first try that failed, twice as long after
 # each one after it up to the longest wait, and fails once this many tries have failed: its words were not converted.
 names_first_wait_seconds = 5
 names_longest_wait_seconds = 300
 names_tries = 10
+
+# What `bmo-voice speech-check` holds a voice's speech to (docs/boundary-api.md, 「The speech check」). A line's first
+# sound stands within the milliseconds its size names, counted from the synthesis being taken in; its whole sound is made
+# within `total_ratio` of the length of the sound. A line whose first piece was converted on the processor is held to
+# `processor_first_sound_ms` for its first sound and to no total.
+[speech_check]
+total_ratio = 0.4
+processor_first_sound_ms = 3000
+
+[speech_check.first_sound_ms]
+short = 1000
+medium = 1500
+long = 1500

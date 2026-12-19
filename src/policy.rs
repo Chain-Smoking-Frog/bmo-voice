@@ -17,6 +17,20 @@ pub struct VoicePolicy {
   pub token_prefix: String,
   /// The spans of the clocks that end a synthesis.
   pub clocks: ClockSpans,
+  /// What `bmo-voice speech-check` holds a voice's speech to.
+  pub speech_check: SpeechTargets,
+}
+
+/// The targets of the speech check (`docs/boundary-api.md`, 「The speech check」).
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct SpeechTargets {
+  /// How long a whole line may take to make, as a share of the length of its sound.
+  pub total_ratio: f64,
+  /// The first sound's target, in milliseconds, of a line whose first piece was converted on the processor.
+  pub processor_first_sound_ms: u64,
+  /// The first sound's target, in milliseconds, of each size of line.
+  pub first_sound_ms: std::collections::BTreeMap<String, u64>,
 }
 
 /// The spans of the clocks that end a synthesis nothing else would end (`docs/boundary-api.md`, 「The clocks」),
@@ -29,7 +43,7 @@ pub struct ClockSpans {
   /// How long one call to reach a line's node may take.
   pub node_answer_seconds: u64,
   /// How long a line on its node may stand still.
-  /// How long a speech API may take to answer a line's whole sound.
+  /// How long a speech API may take to answer a line's first sound, and each piece after it.
   pub speech_answer_seconds: u64,
   /// How long a line whose name table did not answer waits after its first try that failed, doubled after each one
   /// after it.

@@ -16,6 +16,7 @@ pub mod script;
 pub mod service;
 pub mod settings;
 pub mod speech;
+pub mod speech_check;
 pub mod store;
 pub mod studio;
 pub mod units;

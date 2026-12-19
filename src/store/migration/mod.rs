@@ -5,6 +5,7 @@
 mod m20261124_000001_baseline;
 mod m20261203_000001_stages;
 mod m20261218_000001_name_seeds;
+mod m20261219_000001_sounding;
 
 use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, Statement, TransactionTrait};
 use sea_orm_migration::prelude::*;
@@ -34,6 +35,9 @@ pub const STAGES: &str = m20261203_000001_stages::NAME;
 /// The migration that keeps which seed names a table was given.
 pub const NAME_SEEDS: &str = m20261218_000001_name_seeds::NAME;
 
+/// The migration that keeps when a synthesis's first sound stood and what its stages took.
+pub const SOUNDING: &str = m20261219_000001_sounding::NAME;
+
 /// The record an install from before 1.0.0 holds once every migration of its last release ran. Its schema
 /// is the baseline's.
 pub const BEFORE: [&str; 9] = [
@@ -57,6 +61,7 @@ impl MigratorTrait for Migrator {
       Box::new(m20261124_000001_baseline::Migration),
       Box::new(m20261203_000001_stages::Migration),
       Box::new(m20261218_000001_name_seeds::Migration),
+      Box::new(m20261219_000001_sounding::Migration),
     ]
   }
 

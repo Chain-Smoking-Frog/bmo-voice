@@ -4,6 +4,7 @@
 
 pub mod api;
 pub mod card;
+pub mod growing;
 pub mod node;
 pub mod spoken;
 pub mod synth;

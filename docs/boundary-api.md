@@ -73,10 +73,12 @@ asking `Accept: application/json`.
 | Event | Data |
 |---|---|
 | `synthesis.created` | the synthesis as `GET /syntheses/{synthesisId}` answers it, state `waiting` |
+| `synthesis.sounding` | the synthesis, state `speaking`, with `soundAt` and `timings`: its first sound stands |
 | `synthesis.ended` | the synthesis, state `done`, `failed` or `stopped` |
 | `transcription.ended` | the transcription, state `done` or `failed` |
 | `voice.changed` | a voice as `GET /voices/{voiceName}` answers it |
 | `briefing.created` | the briefing as `GET /briefings/{briefingId}` answers it, state `waiting` |
+| `briefing.sounding` | the briefing, state `speaking`, with `soundAt`: its synthesis's first sound stands |
 | `briefing.ended` | the briefing, state `done`, `failed` or `stopped` |
 | `briefing.changed` | the briefing, after its line was named or let go |
 | `briefings.stopped` | `chatId`, the room whose briefings were stopped or null for every room, `kind`, the kind stopped or null for every kind, and `briefingIds`, those it stopped |
@@ -119,16 +121,30 @@ asking `Accept: application/json`.
 |---|---|---|
 | `POST /syntheses` | `voiceName`, `text`, `spoken?`, `language?`, `emotion?`, `style?`, `seed?`, `key?`, `askedBy?` | 201, the synthesis; 200, the one its `key` already names |
 | `GET /syntheses/{synthesisId}` | | one synthesis |
-| `GET /syntheses/{synthesisId}/sound` | | the sound, OGG/Opus, with `Range` |
+| `GET /syntheses/{synthesisId}/sound` | | the sound, OGG/Opus, with `Range` once the synthesis is done; while it is being made, the whole sound from its start, on as it grows (「Hearing a line while it is made」) |
 
 - **A synthesis:** `id`, `voiceName`, `text` (the written words), `spoken` (the words the voice says, null until
   they stand; 「The spoken words」), `emotion`, `key` (the caller's key, null where none was given), `askedBy`
   (who the caller said asks the line, null where it named none), `state`, `wait`, `waitingOn`, `failure`,
-  `durationMs` (null until done) and `createdAt`.
+  `durationMs` (null until done), `soundAt` (epoch milliseconds its first sound stood, null until then), `timings`
+  (what each stage took up to its first sound, null until then) and `createdAt`.
+- **`timings` names each stage the road measured:** `queueMs`, `readMs`, `convertMs` and `firstMs` of the speech
+  server, `cardWaitMs` and `nodeMs` of the engine's call to the node, `askedMs` from asking the speech API to its first
+  sound, and `device` and `node` that made it; a stage the road did not measure is null.
 - **A synthesis is answered at once;** the speaking runs apart, by the speech API its voice names
   (「A speech API」), and
   the caller reads the member again until its state is `done` or `failed`. `done` carries `durationMs`, the sound's length read from its Ogg pages; a sound whose length cannot be read fails
   the synthesis, naming its file.
+
+### Hearing a line while it is made
+
+- **The sound is written to its file as it comes,** and the synthesis is told `synthesis.sounding` at its first
+  sound, its briefing `briefing.sounding` right after it, each carrying `soundAt`. A line is told sounding once.
+- **While the line is made, either `sound` route answers 200 with the whole sound from its start,** ignoring
+  `Range` and carrying no length, and goes on as the file grows until the sound is whole. A sound broken off, by a
+  failure of the speech API or by a stop, cuts the read without ending its body, so no half a sound reads as a
+  whole one; the engine ends such a synthesis `failed` and removes its file. Once it is done the routes answer as
+  they always have.
 
 ### Its states
 
@@ -176,7 +192,7 @@ it, and each command on the node's shell (「The speech API」, 「Voice servers
 | Clock | Span | What it bounds | `failure` |
 |---|---|---|---|
 | the caller's | `caller_gone_seconds`, 120 | a synthesis taken in through `POST /syntheses` that its caller has not read for the span | its caller has gone, not having read it for the span |
-| the speech answer's | `speech_answer_seconds`, 600 | the whole of one call of a speech API, its sound read to the end | the API's address, and that it did not answer within the span |
+| the speech answer's | `speech_answer_seconds`, 600 | a call of a speech API to its first sound, and each piece of the sound after it | the API's address, and that it did not answer within the span |
 | the name table's tries | `names_first_wait_seconds`, 5, doubled up to `names_longest_wait_seconds`, 300, over `names_tries`, 10 | a line whose voice name table did not answer when it was converted: the wait after each try that failed and how many tries fail before the line does (「How the engine derives the spoken words」) | that its spoken words could not be converted after so many tries, and why the last one failed |
 
 - **A caller reads its synthesis** by `GET /syntheses/{synthesisId}`, by its sound, or by a `POST` naming its key;
@@ -349,7 +365,7 @@ any other way.
 | `GET /briefings` | `chatId?`, `messageId?`, `kind?`, `awaitsLine?`, `after`, `limit` | a page of briefings, newest first |
 | `GET /briefings/{briefingId}` | | one briefing |
 | `POST /briefings/{briefingId}/line` | `messageId`, a number or null | the briefing |
-| `GET /briefings/{briefingId}/sound` | | the sound, OGG/Opus, with `Range` |
+| `GET /briefings/{briefingId}/sound` | | the sound, OGG/Opus, with `Range` once the briefing is done; while it is being made, as its synthesis's |
 | `POST /briefings/stop` | `chatId?`, `kind?` | the briefings it stopped, a page whose `more` is false |
 
 - **A briefing is a line spoken for a room in a voice,** kept with the room and the line it speaks: `id`,
@@ -578,7 +594,7 @@ its `GET /v1/voices` through its node's shell with no card.
 
 | Call | Route | Used for |
 |---|---|---|
-| a line's sound | `POST <address>/v1/audio/speech` with `model`, `voice`, `input` and `response_format` `opus` | the whole sound of a line in an `openai-speech` voice, OGG/Opus, `input` being its spoken words, and of a speech the speech server is forwarded (「The speech API」) |
+| a line's sound | `POST <address>/v1/audio/speech` with `model`, `voice`, `input` and `response_format` `opus` | the sound of a line, written as it comes, in an `openai-speech` voice, OGG/Opus, `input` being its spoken words, and of a speech the speech server is forwarded (「The speech API」) |
 | the models | `GET <address>/v1/models` | the speech server's models, listed as the speech API's |
 | the voices | `GET <address>/v1/voices` | the voices installed on a node's speech server, for `GET /voice-servers` |
 
@@ -746,7 +762,18 @@ declares the nouns `listen`, `brief` and `brief-attach` when asked `nouns`, so t
 | `brief-attach <document> <file> [voice]` | speaks the text the file holds as a document's narration and attaches its sound to that document of the archive for the account or unit the calling program acts for, waiting at most `--within` minutes for the synthesis (「Narrating a document」) |
 | `health` | asks the service the settings name for `GET /health`, with its token, and exits 0 where it answers ready, 1 where it answers otherwise or nothing listens; it waits for the answer however long it takes |
 | `mcp` | runs the harness plugin's MCP server; `--address` and `--token` name the engine |
+| `speech-check --voice <voice>` | has the voice speak a short, a middle and a long line through `POST /syntheses` and prints each line's first sound, whole time and stages beside the targets of `policy/voice.toml` (「The speech check」); ends 1 where a line is past a target or does not end `done`; `--json` prints the same as JSON |
 | `openapi` | prints `docs/openapi.json` as the repository keeps it |
+
+### The speech check
+
+- **The lines are `data/ko/speech-check.toml`'s,** a short, a middle and a long one, spoken one after the other.
+- **A line's first sound** is held to the target of its size in `[speech_check.first_sound_ms]`, counted from the
+  synthesis being taken in to its `soundAt`; its whole time, from the check's call to the synthesis being done, to
+  `total_ratio` of the length of its sound.
+- **A line whose first piece was converted on the processor** (`timings.device` `cpu`) is held to
+  `processor_first_sound_ms` for its first sound and to no whole time: the processor makes no promise to keep up
+  with the speech.
 
 ### Narrating a document
 

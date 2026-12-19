@@ -117,6 +117,8 @@ One row per text handed to the engine.
 | `found` | what the check found in the conversion's own words, the English sentence naming the word it failed on and what that word holds, the line spoken all the same; null where it found nothing |
 | `spoken_from` | where the spoken words came from: `code` where the conversion's own words were spoken, `caller` where the caller wrote them; null until they stand, and on rows made before the review was retired that a model mended |
 | `duration_ms` | the sound's length once it is done; null before |
+| `sound_at` | when the first sound stood, in epoch milliseconds; null before |
+| `timings` | what each stage took up to the first sound, as JSON; null before |
 | `created_at` | when it was taken in, in epoch milliseconds |
 
 - **The row keeps what each stage of a line gave,** so a word the room heard said wrongly is traced to the stage

@@ -104,7 +104,7 @@ async fn speech_api(answers: Answers) -> (Arc<Api>, SocketAddr) {
 }
 
 /// A voice `name` of the table whose folder holds `declaration` as its `voice.toml`.
-async fn voice(context: &Context, name: &str, declaration: &str) {
+pub(crate) async fn voice(context: &Context, name: &str, declaration: &str) {
   let folder: PathBuf = context.settings.voices_folder().join(name);
 
   std::fs::create_dir_all(&folder).expect("the voice folder is made");
@@ -120,14 +120,19 @@ async fn voice(context: &Context, name: &str, declaration: &str) {
     .expect("the voice is written");
 }
 
-fn declaration(at: SocketAddr, rest: &str) -> String {
+pub(crate) fn declaration(at: SocketAddr, rest: &str) -> String {
   format!("engine = \"openai-speech\"\n\n[speech]\naddress = \"http://{at}/\"\n{rest}")
 }
 
-const NAMED: &str = "model = \"model-a\"\nvoice = \"tester\"\n";
+pub(crate) const NAMED: &str = "model = \"model-a\"\nvoice = \"tester\"\n";
 
 /// The engine's routes with no master and no node in reach, and a voice `voice-api` of the API at `at`.
-async fn engine(scratch: &Scratch, at: SocketAddr, rest: &str, clocks: Clocks) -> (Served, Router) {
+pub(crate) async fn engine(
+  scratch: &Scratch,
+  at: SocketAddr,
+  rest: &str,
+  clocks: Clocks,
+) -> (Served, Router) {
   let served = served_with(scratch, None, None, clocks).await;
 
   voice(&served.context, "voice-api", &declaration(at, rest)).await;
@@ -135,12 +140,12 @@ async fn engine(scratch: &Scratch, at: SocketAddr, rest: &str, clocks: Clocks) -
   (served.clone(), router(served))
 }
 
-fn line(voice: &str) -> Value {
+pub(crate) fn line(voice: &str) -> Value {
   json!({ "voiceName": voice, "text": "The backup finished.", "spoken": SPOKEN, "language": "ko", "chatId": -500,
           "kind": "summary" })
 }
 
-async fn taken(engine: &Router, voice: &str) -> Value {
+pub(crate) async fn taken(engine: &Router, voice: &str) -> Value {
   let (status, briefing) = call(engine, "POST", "/briefings", Some(line(voice))).await;
 
   assert_eq!(status, StatusCode::CREATED, "{briefing}");

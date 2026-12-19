@@ -27,6 +27,8 @@ fn synthesis(state: SynthesisState, waiting_on: Option<&str>) -> Synthesis {
     waiting_on: waiting_on.map(str::to_owned),
     failure: None,
     duration_ms: (state == SynthesisState::Done).then_some(1_000),
+    sound_at: None,
+    timings: None,
     created_at: 0,
   }
 }

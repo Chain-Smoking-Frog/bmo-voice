@@ -24,21 +24,22 @@ use tower_http::services::ServeFile;
 use crate::callers;
 use crate::context::{Context, Wait};
 use crate::events::{
-  BRIEFING_CHANGED, BRIEFING_CREATED, BRIEFING_ENDED, BRIEFINGS_STOPPED, Events, SYNTHESIS_CREATED,
-  SYNTHESIS_ENDED, TRANSCRIPTION_ENDED, Writing,
+  BRIEFING_CHANGED, BRIEFING_CREATED, BRIEFING_ENDED, BRIEFING_SOUNDING, BRIEFINGS_STOPPED, Events,
+  SYNTHESIS_CREATED, SYNTHESIS_ENDED, SYNTHESIS_SOUNDING, TRANSCRIPTION_ENDED, Writing,
 };
 use crate::policy::POLICY;
 use crate::script::convert::Converted;
 use crate::script::reading::Language;
 use crate::script::{spoken, unconverted};
+use crate::speech::growing::Sounding;
 use crate::speech::{api, node, synth};
 use crate::store::syntheses::{Record, SpokenFrom};
 use crate::store::{self, StoreError, voices};
 use crate::wire::{
   Briefing, BriefingLine, BriefingQuery, BriefingStop, BriefingsStopped, Encoding, Event, EventQuery,
   Health, NewBriefing, NewEncoding, NewScriptReading, NewSpokenConversion, NewSynthesis, NewTranscription,
-  NewVoiceName, Page, PageQuery, ScriptReading, SpokenConversion, Synthesis, SynthesisState, Transcription,
-  Voice, VoiceName, VoiceServer, WireError,
+  NewVoiceName, Page, PageQuery, ScriptReading, SoundTimings, SpokenConversion, Synthesis, SynthesisState,
+  Transcription, Voice, VoiceName, VoiceServer, WireError,
 };
 
 mod speech_api;
@@ -448,6 +449,8 @@ async fn take_in(
     waiting_on: None,
     failure: None,
     duration_ms: None,
+    sound_at: None,
+    timings: None,
     created_at: at,
   };
 
@@ -882,42 +885,57 @@ async fn speak_line(context: &Context, events: Events, id: i64, voice: voices::V
     let _ = tokio::fs::create_dir_all(folder).await;
   }
 
-  let ended = speak_by_api(context, id, &voice, &text, &out).await;
+  let spoken = speak_by_api(context, &events, id, &voice, &text, &out).await;
 
   context.waits.clear(id);
 
-  let (address, duration_ms) = match ended {
-    Ok(address) => match synth::sound_seconds(&out).await {
-      Ok(seconds) => (address, Some((seconds * 1_000.0).round().max(0.0) as i64)),
-      Err(why) => return failed(context, events, id, None, &why).await,
-    },
+  let Spoken { address, sound } = match spoken {
+    Ok(spoken) => spoken,
     Err(why) => return failed(context, events, id, None, &why).await,
+  };
+  let duration_ms = match synth::sound_seconds(&out).await {
+    Ok(seconds) => Some((seconds * 1_000.0).round().max(0.0) as i64),
+    Err(why) => {
+      drop(sound);
+
+      return failed(context, events, id, None, &why).await;
+    }
   };
 
   let writing = events.write().await;
 
   match store::syntheses::set_state(&context.db, id, SynthesisState::Done, duration_ms).await {
     Ok(true) => {
-      let sound = duration_ms.unwrap_or_default();
+      let sound_ms = duration_ms.unwrap_or_default();
 
-      eprintln!("voice: synthesis {id} done by the speech API at {address}: {sound} ms of sound");
+      eprintln!("voice: synthesis {id} done by the speech API at {address}: {sound_ms} ms of sound");
 
       let _ = ended_synthesis(&writing, &context.db, id).await;
+
+      sound.finish();
     }
     Ok(false) => {}
     Err(why) => eprintln!("voice: synthesis {id} was spoken but its state was not written: {why}"),
   }
 }
 
-// The line asked of its voice's speech API and its answer kept at `out`; answers the API's address. No card is asked
-// for it here.
+// A line's sound kept at its place, its speech API's address, and the writer a reader of the growing file follows
+// until it is finished.
+struct Spoken {
+  address: String,
+  sound: Sounding,
+}
+
+// The line asked of its voice's speech API and its answer written to `out` as it comes; the synthesis is told
+// sounding as its first sound stands. A failure after the first sound removes the file. No card is asked for it here.
 async fn speak_by_api(
   context: &Context,
+  events: &Events,
   id: i64,
   voice: &voices::VoiceRow,
   text: &str,
   out: &std::path::Path,
-) -> Result<String, String> {
+) -> Result<Spoken, String> {
   let speech = api::of(voice)?;
 
   context.waits.set(id, Wait::speech(&speech.address));
@@ -925,23 +943,72 @@ async fn speak_by_api(
 
   let _ = store::syntheses::set_state(&context.db, id, SynthesisState::Speaking, None).await;
   let key = speech.key(&context.settings).map_err(|why| why.to_string())?;
-  let sound = api::speak(
-    &context.clocks,
-    &speech.address,
-    None,
-    key.as_deref(),
-    &speech.model,
-    &speech.voice,
-    text,
-  )
-  .await
-  .map_err(|why| why.to_string())?;
+  let asked = std::time::Instant::now();
+  let mut answering =
+    api::speak(&context.clocks, &speech.address, key.as_deref(), &speech.model, &speech.voice, text)
+      .await
+      .map_err(|why| why.to_string())?;
+  let unwritten = |why: std::io::Error| format!("the speech API's sound could not be written: {why}");
+  let mut sound = context.sounds.begin(id, out).await.map_err(unwritten)?;
 
-  tokio::fs::write(out, sound)
-    .await
-    .map_err(|why| format!("the speech API's sound could not be written: {why}"))?;
+  sound.write(&answering.first).await.map_err(unwritten)?;
 
-  Ok(speech.address)
+  let mut timings: SoundTimings = answering
+    .timing
+    .as_deref()
+    .and_then(|said| serde_json::from_str(said).ok())
+    .unwrap_or_default();
+
+  timings.asked_ms = Some(asked.elapsed().as_millis() as i64);
+  told_sounding(context, events, id, &timings).await;
+
+  while let Some(bytes) = answering.next(&context.clocks).await.map_err(|why| why.to_string())? {
+    sound.write(&bytes).await.map_err(unwritten)?;
+  }
+
+  Ok(Spoken {
+    address: speech.address,
+    sound,
+  })
+}
+
+// A synthesis's first sound kept and told as `synthesis.sounding`, and its briefing's as `briefing.sounding`, in the one
+// hold of the event log; a synthesis that ended meanwhile tells nothing.
+async fn told_sounding(context: &Context, events: &Events, id: i64, timings: &SoundTimings) {
+  let writing = events.write().await;
+  let db = &context.db;
+
+  match store::syntheses::set_sounding(db, id, crate::now_ms(), timings).await {
+    Ok(true) => {}
+    Ok(false) => return,
+    Err(why) => return eprintln!("voice: synthesis {id}'s first sound was not written: {why}"),
+  }
+
+  match store::syntheses::get(db, id).await {
+    Ok(Some(row)) => {
+      if let Err(why) = writing.record(SYNTHESIS_SOUNDING, &row.synthesis()).await {
+        eprintln!("voice: synthesis {id}'s first sound was not published: {why}");
+      }
+    }
+    Ok(None) => return,
+    Err(why) => return eprintln!("voice: synthesis {id} was not read back: {why}"),
+  }
+
+  let briefing = match store::briefings::of_synthesis(db, id).await {
+    Ok(Some(briefing)) => store::briefings::get(db, briefing).await,
+    Ok(None) => return,
+    Err(why) => Err(why),
+  };
+
+  match briefing {
+    Ok(Some(row)) => {
+      if let Err(why) = writing.record(BRIEFING_SOUNDING, &row.briefing).await {
+        eprintln!("voice: briefing {}'s first sound was not published: {why}", row.briefing.id);
+      }
+    }
+    Ok(None) => {}
+    Err(why) => eprintln!("voice: the briefing of synthesis {id} was not read back: {why}"),
+  }
 }
 
 // A synthesis's end told as `synthesis.ended`, within the hold its end was written under.
@@ -1004,6 +1071,15 @@ fn waited(context: &Context, mut synthesis: Synthesis) -> Synthesis {
   synthesis
 }
 
+// The sound a synthesis is making as this process makes it, answered whole from its start and on as it grows, ended
+// where it ends and cut where it is broken off; it ignores a `Range`, since its length is not known.
+fn growing(context: &Context, synthesis: i64, kept: &std::path::Path) -> Option<Response> {
+  let follow = context.sounds.follow(synthesis)?;
+  let body = axum::body::Body::from_stream(follow.stream(kept.to_path_buf()));
+
+  Some(([(header::CONTENT_TYPE, "audio/ogg")], body).into_response())
+}
+
 /// `GET /syntheses/{synthesisId}/sound`.
 async fn synthesis_sound(
   State(served): State<Served>,
@@ -1016,11 +1092,15 @@ async fn synthesis_sound(
 
   caller_read(&served.context, &row);
 
+  let kept = sound_path(&served.context, id);
+
+  if let Some(growing) = growing(&served.context, id, &kept) {
+    return Ok(growing);
+  }
+
   if row.state != SynthesisState::Done {
     return Err(Refused::not_found(format!("synthesis {id} has no sound yet")));
   }
-
-  let kept = sound_path(&served.context, id);
 
   if !kept.is_file() {
     return Err(Refused::not_found(format!("synthesis {id} has no sound")));
@@ -1354,10 +1434,18 @@ async fn briefing_sound(
   request: Request,
 ) -> Result<Response, Refused> {
   let briefing = briefing_of(&served.context.db, id).await?;
-  let Some(synthesis_id) = briefing.synthesis_id.filter(|_| briefing.state == SynthesisState::Done) else {
+  let Some(synthesis_id) = briefing.synthesis_id else {
     return Err(Refused::not_found(format!("briefing {id} has no sound the engine keeps")));
   };
   let kept = sound_path(&served.context, synthesis_id);
+
+  if let Some(growing) = growing(&served.context, synthesis_id, &kept) {
+    return Ok(growing);
+  }
+
+  if briefing.state != SynthesisState::Done {
+    return Err(Refused::not_found(format!("briefing {id} has no sound the engine keeps")));
+  }
 
   if !kept.is_file() {
     return Err(Refused::not_found(format!("briefing {id} has no sound")));

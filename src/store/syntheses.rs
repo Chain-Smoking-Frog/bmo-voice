@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{StoreError, all, one, run};
 use crate::script::convert::{Change, Left};
-use crate::wire::{Synthesis, SynthesisState};
+use crate::wire::{SoundTimings, Synthesis, SynthesisState};
 
 /// Where a synthesis's spoken words came from (`docs/store.md`, `voice_syntheses`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -75,6 +75,16 @@ fn read<T: for<'de> Deserialize<'de>>(
     .transpose()
 }
 
+// The timings a row keeps, refusing a row whose JSON does not read.
+fn read_timings(text: Option<String>) -> Result<Option<SoundTimings>, StoreError> {
+  text
+    .map(|text| {
+      serde_json::from_str(&text)
+        .map_err(|why| StoreError(format!("the timings of a synthesis do not read: {why}")))
+    })
+    .transpose()
+}
+
 /// One row as the table keeps it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Row {
@@ -90,6 +100,8 @@ pub struct Row {
   pub failure: Option<String>,
   pub record: Record,
   pub duration_ms: Option<i64>,
+  pub sound_at: Option<i64>,
+  pub timings: Option<SoundTimings>,
   pub created_at: i64,
 }
 
@@ -109,6 +121,8 @@ impl Row {
       waiting_on: None,
       failure: self.failure.clone(),
       duration_ms: self.duration_ms,
+      sound_at: self.sound_at,
+      timings: self.timings.clone(),
       created_at: self.created_at,
     }
   }
@@ -120,7 +134,7 @@ macro_rules! selected {
     concat!(
       r#"SELECT "id", "voice_name", "text", "spoken", "language", "emotion", "key", "asked_by", "state", "failure",
          "converted", "changed", "left_words", "found", "spoken_from",
-         "duration_ms", "created_at"
+         "duration_ms", "sound_at", "timings", "created_at"
        FROM "voice_syntheses" "#,
       $rest
     )
@@ -153,6 +167,8 @@ fn row_of(row: &QueryResult) -> Result<Row, StoreError> {
       spoken_from,
     },
     duration_ms: row.try_get("", "duration_ms")?,
+    sound_at: row.try_get("", "sound_at")?,
+    timings: read_timings(row.try_get("", "timings")?)?,
     created_at: row.try_get("", "created_at")?,
   })
 }
@@ -309,6 +325,26 @@ pub async fn fail(db: &DatabaseConnection, id: i64, failure: &str) -> Result<boo
     r#"UPDATE "voice_syntheses" SET "state" = $2, "failure" = $3
        WHERE "id" = $1 AND "state" IN ('waiting', 'speaking')"#,
     vec![id.into(), SynthesisState::Failed.as_str().into(), failure.into()],
+  )
+  .await?;
+
+  Ok(moved > 0)
+}
+
+/// A synthesis's first sound: when it stood and what each stage took up to it. Only a synthesis not yet ended takes
+/// it, once; answers whether it did.
+pub async fn set_sounding(
+  db: &DatabaseConnection,
+  id: i64,
+  at: i64,
+  timings: &SoundTimings,
+) -> Result<bool, StoreError> {
+  let text = serde_json::to_string(timings).map_err(|why| StoreError(format!("the timings: {why}")))?;
+  let moved = run(
+    db,
+    r#"UPDATE "voice_syntheses" SET "sound_at" = $2, "timings" = $3
+       WHERE "id" = $1 AND "state" IN ('waiting', 'speaking') AND "sound_at" IS NULL"#,
+    vec![id.into(), at.into(), text.into()],
   )
   .await?;
 

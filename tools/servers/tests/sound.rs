@@ -22,6 +22,8 @@ fn synthesis(key: Option<&str>, state: SynthesisState) -> Synthesis {
     waiting_on: None,
     failure: None,
     duration_ms: None,
+    sound_at: None,
+    timings: None,
     created_at: 0,
   }
 }

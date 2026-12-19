@@ -4,6 +4,7 @@
 
 use std::path::Path;
 
+use futures_util::StreamExt;
 use reqwest::{Method, StatusCode};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -12,7 +13,6 @@ use serde_json::{Value, json};
 use crate::context::Clocks;
 use crate::settings::{Settings, Unread};
 use crate::speech::node::{self, NodeShell, Piece, Pieces};
-use crate::speech::synth;
 use crate::store::voices::VoiceRow;
 use crate::units::road_client;
 use crate::wire::Model;
@@ -88,29 +88,107 @@ fn unanswered(why: String) -> Unspoken {
   Unspoken { status: None, why }
 }
 
-/// A line's whole sound as the speech API at `address` answers it, OGG/Opus, within the speech answer's clock. Where
-/// `node` is given, the address is one of that node's and is called through its shell, which sends the node's own
-/// token and never `key`.
+/// A line asked of the speech API at `address`, answered as soon as its first sound is there: where the API refuses
+/// it, answers no Ogg/Opus sound, or does not answer within the speech answer's clock, that is the failure, and
+/// otherwise the sound comes on as it is made.
 pub async fn speak(
   clocks: &Clocks,
   address: &str,
-  node: Option<&NodeShell>,
   key: Option<&str>,
   model: &str,
   voice: &str,
   input: &str,
-) -> Result<Vec<u8>, Unspoken> {
+) -> Result<Answering, Unspoken> {
   let body = json!({ "model": model, "voice": voice, "input": input, "response_format": "opus" });
-  let (status, sound) =
-    answered(clocks, address, node, key, Method::POST, "/v1/audio/speech", Some(body)).await?;
+  let url = format!("{}/v1/audio/speech", address.trim_end_matches('/'));
+  let opened = async {
+    let client = road_client(address).map_err(|why| unanswered(why.to_string()))?;
+    let mut request = client.post(&url).json(&body);
 
-  if synth::ogg_opus_seconds(&sound).is_none() {
-    return Err(unanswered(format!(
-      "the speech API at {address} answered {status} with no Ogg/Opus sound"
-    )));
+    if let Some(key) = key {
+      request = request.bearer_auth(key);
+    }
+
+    let answer = request.send().await.map_err(|why| silent(address, why))?;
+    let status = answer.status();
+
+    if !status.is_success() {
+      let said = answer.text().await.unwrap_or_default();
+      let said: String = said.trim().chars().take(MOST_SAID).collect();
+
+      return Err(Unspoken {
+        status: Some(status),
+        why: format!("the speech API at {address} answered {status}: {said}"),
+      });
+    }
+
+    let timing = answer
+      .headers()
+      .get("speech-timing")
+      .and_then(|said| said.to_str().ok())
+      .map(str::to_owned);
+    let mut rest = answer.bytes_stream().boxed();
+    let first = loop {
+      match rest.next().await {
+        Some(Ok(bytes)) if bytes.is_empty() => {}
+        Some(Ok(bytes)) => break bytes.to_vec(),
+        Some(Err(why)) => {
+          return Err(unanswered(format!("the speech API at {address} broke off its answer: {why}")));
+        }
+        None => return Err(unanswered(format!("the speech API at {address} answered with no sound"))),
+      }
+    };
+
+    if !first.starts_with(b"OggS") {
+      return Err(unanswered(format!(
+        "the speech API at {address} answered {status} with no Ogg/Opus sound"
+      )));
+    }
+
+    Ok(Answering {
+      timing,
+      first,
+      rest,
+      address: address.to_owned(),
+    })
+  };
+
+  clocks.within(clocks.speech_answer, opened).await.unwrap_or_else(|| {
+    Err(unanswered(format!(
+      "the speech API at {address} did not answer within {}",
+      node::span(clocks.speech_answer)
+    )))
+  })
+}
+
+/// A speech API's answer whose first sound is there: the server's own timing header where it sent one, the first bytes,
+/// which are checked to be Ogg, and the rest as it comes.
+pub struct Answering {
+  pub timing: Option<String>,
+  pub first: Vec<u8>,
+  rest: futures_util::stream::BoxStream<'static, Result<axum::body::Bytes, reqwest::Error>>,
+  address: String,
+}
+
+impl Answering {
+  /// The next bytes of the sound, none once it ended; a sound the API does not go on with within the speech answer's
+  /// clock, or breaks off, is the failure.
+  pub async fn next(&mut self, clocks: &Clocks) -> Result<Option<axum::body::Bytes>, Unspoken> {
+    let address = &self.address;
+    let next = clocks.within(clocks.speech_answer, self.rest.next()).await;
+
+    match next {
+      None => Err(unanswered(format!(
+        "the speech API at {address} stood still for {} in its sound",
+        node::span(clocks.speech_answer)
+      ))),
+      Some(None) => Ok(None),
+      Some(Some(Ok(bytes))) => Ok(Some(bytes)),
+      Some(Some(Err(why))) => {
+        Err(unanswered(format!("the speech API at {address} broke off its sound: {why}")))
+      }
+    }
   }
-
-  Ok(sound)
 }
 
 /// A line's sound as the speech server on a node makes it: the server's own timing of the stages up to its first sound,

@@ -143,3 +143,42 @@ async fn a_record_that_does_not_read_refuses_the_row() {
 
   assert!(refused.to_string().contains("left_words"), "{refused}");
 }
+
+#[tokio::test]
+async fn a_first_sound_is_kept_once_with_what_each_stage_took_and_a_synthesis_that_ended_takes_none() {
+  let (row, scratch) = taken().await;
+  let db = bmo_voice::store::connect(&scratch.address(), 2).await.expect("the store opens");
+  let timings = bmo_voice::wire::SoundTimings {
+    read_ms: Some(300),
+    convert_ms: Some(90),
+    device: Some("cuda".to_owned()),
+    node: Some("node-a".to_owned()),
+    ..Default::default()
+  };
+
+  assert_eq!((row.sound_at, row.timings.clone()), (None, None));
+  assert!(syntheses::set_sounding(&db, row.id, 1_500, &timings).await.expect("the sound is kept"));
+  assert!(
+    !syntheses::set_sounding(&db, row.id, 2_500, &timings)
+      .await
+      .expect("a second is refused")
+  );
+
+  let kept = syntheses::get(&db, row.id).await.expect("the row reads").expect("the row stands");
+  let answered = serde_json::to_value(kept.synthesis()).expect("the member writes");
+
+  assert_eq!((kept.sound_at, kept.timings.as_ref()), (Some(1_500), Some(&timings)));
+  assert_eq!(answered["soundAt"], 1_500);
+  assert_eq!(answered["timings"]["readMs"], 300);
+  assert_eq!(answered["timings"]["device"], "cuda");
+
+  let (other, other_scratch) = taken().await;
+  let other_db = bmo_voice::store::connect(&other_scratch.address(), 2).await.expect("the store opens");
+
+  assert!(syntheses::fail(&other_db, other.id, "it failed").await.expect("it fails"));
+  assert!(
+    !syntheses::set_sounding(&other_db, other.id, 1, &timings)
+      .await
+      .expect("an ended one is refused")
+  );
+}
