@@ -530,6 +530,18 @@ class CardTurnTest(unittest.TestCase):
         self.assertEqual(self.ready_calls, ["ready"])
         self.assertTrue(self.lock_held())
 
+    def test_a_rest_before_the_weights_load_still_loads_them(self) -> None:
+        self.turn.card_lock.acquire()
+        self.turn.want(0.0)
+        self.assertTrue(until(lambda: self.turn.state() == card_turn.HOLDING))
+
+        self.turn.rest()
+        self.turn.card_lock.release()
+
+        self.assertTrue(until(self.turn.ready))
+        self.assertEqual(self.ready_calls, ["ready"])
+        self.assertTrue(self.lock_held())
+
     def test_a_ban_is_answered_only_once_the_card_stands_empty(self) -> None:
         release = self.loading_turn()
         self.turn.want(0.0)
