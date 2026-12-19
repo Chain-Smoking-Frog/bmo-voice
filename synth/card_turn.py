@@ -51,6 +51,11 @@ AGAIN_S = 0.5
 OFF, ASKING, HOLDING, RESTING, COMING = "off", "asking", "holding", "resting", "coming"
 
 
+class Stale(Exception):
+    """An answer that belongs to a generation of the turn since left: it is dropped, and a ticket it
+    brought is given back."""
+
+
 class ArbiterFault(Exception):
     """The arbiter answered, but not with a ticket: a status other than a ticket's `200`, `201` and
     `202`, an answer that cannot be read, or a connection that broke after it was taken. The node keeps
@@ -112,6 +117,7 @@ class CardTurn:
         self._wanted = False
         self._waited_s = 0.0
         self._usable = True
+        self._forbidden = False
         self._generation = 0
 
     # What the server's threads ask of the turn.
@@ -121,11 +127,13 @@ class CardTurn:
         self.allow()
 
     def want(self, waited_s: float = 0.0) -> None:
-        """A line is in hand, waiting since `waited_s`: the turn is asked for where none is held."""
+        """A line is in hand, waiting since `waited_s`: where the turn only waits for the rest seat, its
+        `rest: true` ticket is given back and a normal one is asked, which the arbiter weighs against the
+        other occupants; where the card is held or a normal ticket stands, nothing changes."""
         with self._mutex:
             self._wanted = True
 
-            if self._state in (HOLDING, RESTING):
+            if self._state not in (COMING, OFF) or self._forbidden or not self._usable:
                 return
 
         self._go(ASKING, waited_s=waited_s)
@@ -162,10 +170,11 @@ class CardTurn:
     def rest(self) -> None:
         """Nothing is left to serve: the turn rests with its weights on the card, one ask kept open."""
         with self._mutex:
+            self._wanted = False
+
             if self._state != HOLDING:
                 return
 
-            self._wanted = False
             ticket = self._ticket
 
         try:
@@ -191,11 +200,16 @@ class CardTurn:
     def forbid(self) -> None:
         """The card is not to be used: whatever stands on it comes off and the turn gives back, and
         this waits until the card stands empty."""
+        with self._mutex:
+            self._forbidden = True
+
         self._give_way(OFF)
 
     def allow(self) -> None:
         """The card may be used again: come back to the rest seat."""
         with self._mutex:
+            self._forbidden = False
+
             if not self._usable:
                 return
 
@@ -207,6 +221,12 @@ class CardTurn:
         """The turn moves to `state` under a new generation, its thread kept running where the state is
         one that waits; the thread of the generation before is left, and reads its answer as nothing."""
         with self._mutex:
+            if state == COMING and self._wanted:
+                state = ASKING
+
+            if state != OFF and self._forbidden:
+                state = OFF
+
             give_back = self._ticket if state == ASKING and self._state == COMING else None
 
             if give_back is not None:
@@ -265,16 +285,16 @@ class CardTurn:
                 state = self._state
 
             if state == ASKING:
-                self._take_turn(rest=False)
+                self._take_turn(generation, rest=False)
             elif state == COMING:
-                self._take_turn(rest=True)
+                self._take_turn(generation, rest=True)
             elif state == RESTING:
                 if not self._watch(generation):
                     return
             else:
                 return
 
-    def _take_turn(self, rest: bool) -> None:
+    def _take_turn(self, generation: int, rest: bool) -> None:
         """The ticket asked after, or asked for, its answer held open until the turn comes: the lock
         taken and the weights put on where it does, the ask made again where it does not."""
         with self._mutex:
@@ -283,14 +303,17 @@ class CardTurn:
         asked_at = time.monotonic()
 
         try:
-            answered = self._ask(rest=rest, waited_s=waited_s)
+            answered = self._ask(generation, rest=rest, waited_s=waited_s)
+        except Stale:
+            return
         except PermissionError as refused:
             self.log(f"card-turn: {refused}; the card is left alone")
 
             with self._mutex:
-                self._usable = False
-                self._state = OFF
-                self._ticket = None
+                if generation == self._generation:
+                    self._usable = False
+                    self._state = OFF
+                    self._ticket = None
 
             return
         except ArbiterFault as fault:
@@ -309,7 +332,7 @@ class CardTurn:
 
                 return
 
-            self._hold(fd)
+            self._hold(fd, generation)
 
             return
 
@@ -322,16 +345,23 @@ class CardTurn:
 
                 return
 
-            self._hold(fd)
+            self._hold(fd, generation)
 
             return
 
         if time.monotonic() - asked_at < HOLD_OPEN_S - 0.05:
             time.sleep(AGAIN_S)
 
-    def _hold(self, fd: int) -> None:
-        """The lock is taken: the turn is in use and its weights go on the card."""
+    def _hold(self, fd: int, generation: int) -> None:
+        """The lock is taken: the turn is in use and its weights go on the card. A lock taken for a
+        generation since left is let go again."""
         with self._mutex:
+            if generation != self._generation:
+                fcntl.flock(fd, fcntl.LOCK_UN)
+                os.close(fd)
+
+                return
+
             self._fd = fd
             self._state = HOLDING
 
@@ -363,6 +393,10 @@ class CardTurn:
 
             return True
 
+        with self._mutex:
+            if generation != self._generation:
+                return False
+
         if answered is None or not answered.turn:
             # No arbiter, or a ticket it no longer holds: come back to the seat afresh.
             self._give_way(COMING)
@@ -383,7 +417,7 @@ class CardTurn:
 
     # The arbiter's routes.
 
-    def _ask(self, rest: bool, waited_s: float | None) -> Answer | None:
+    def _ask(self, generation: int, rest: bool, waited_s: float | None) -> Answer | None:
         """The ticket asked after where one stands, asked for where it does not, the answer held open
         until the turn comes; None where nothing answers at the arbiter's address."""
         with self._mutex:
@@ -393,9 +427,12 @@ class CardTurn:
             answered = self._call("GET", f"{self.base}/{ticket}?waitMs={ms(HOLD_OPEN_S)}")
 
             if answered is not None and answered[0] != 404:
-                return self._ticket_of(answered)
+                return self._ticket_of(answered, generation)
 
             with self._mutex:
+                if generation != self._generation:
+                    raise Stale
+
                 self._ticket = None
 
         body: dict = {"serviceName": self.service, "waitMs": ms(HOLD_OPEN_S)}
@@ -406,7 +443,7 @@ class CardTurn:
         if waited_s:
             body["waitedMs"] = ms(waited_s)
 
-        return self._ticket_of(self._call("POST", self.base, body))
+        return self._ticket_of(self._call("POST", self.base, body), generation)
 
     def _ask_after(self, ticket: int | None) -> Answer | None:
         """The standing ticket asked after with its answer held open until the turn is given or the
@@ -421,7 +458,7 @@ class CardTurn:
 
         return answer_of(answered[1])
 
-    def _ticket_of(self, answered: tuple[int, dict] | None) -> Answer | None:
+    def _ticket_of(self, answered: tuple[int, dict] | None, generation: int) -> Answer | None:
         if answered is None:
             return None
 
@@ -435,9 +472,20 @@ class CardTurn:
             raise ArbiterFault(f"the arbiter answered {status} {code}: {body.get('error', 'without a ticket')}")
 
         with self._mutex:
-            self._ticket = body.get("id")
+            if generation == self._generation:
+                self._ticket = body.get("id")
 
-        return answer_of(body)
+                return answer_of(body)
+
+            strange = body.get("id") is not None and body.get("id") != self._ticket
+
+        if strange:
+            try:
+                self._call("DELETE", f"{self.base}/{body['id']}")
+            except ArbiterFault:
+                pass
+
+        raise Stale
 
     def _call(self, method: str, url: str, body: dict | None = None) -> tuple[int, dict] | None:
         """One call of the arbiter, its answer waited for: the status and the JSON body, or None where

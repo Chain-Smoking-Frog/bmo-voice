@@ -1935,7 +1935,7 @@
               "string",
               "null"
             ],
-            "description": "The device the first piece was converted on, `cuda` or `cpu`.",
+            "description": "The device the first piece was converted on, `card` or `processor`.",
             "default": null
           },
           "node": {

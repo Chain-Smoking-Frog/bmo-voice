@@ -196,6 +196,34 @@ async fn taken_in(arbiter: &Arbiter, ledger: &Path, ask: &Ask) -> Result<Option<
   Ok(Some(first))
 }
 
+// A line that joined the shared card and left before it was handed the card (its future dropped while its own
+// demand was given back): its place is let go as it is dropped, and the card given back where it was the last.
+struct Joining {
+  shared: Shared,
+  arbiter: Arbiter,
+  ledger: PathBuf,
+  demand: Option<i64>,
+}
+
+impl Drop for Joining {
+  fn drop(&mut self) {
+    let Some(demand) = self.demand else {
+      return;
+    };
+
+    if !self.shared.leave(demand) {
+      return;
+    }
+
+    if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+      let arbiter = self.arbiter.clone();
+      let ledger = std::mem::take(&mut self.ledger);
+
+      runtime.spawn(async move { give_back(&arbiter, &ledger, demand).await });
+    }
+  }
+}
+
 // A demand read until a card is granted it, however long that takes. A demand the master answers `404` for, a
 // master restarted, is asked again; a refusal of the master's gives the demand back before it ends the wait.
 async fn granted(
@@ -220,7 +248,15 @@ async fn granted(
     }
 
     if let Some(joined) = shared.join() {
+      let mut joining = Joining {
+        shared: shared.clone(),
+        arbiter: arbiter.clone(),
+        ledger: ledger.to_path_buf(),
+        demand: Some(joined.demand),
+      };
+
       give_back(arbiter, ledger, demand.id).await;
+      joining.demand = None;
 
       return Ok(joined);
     }

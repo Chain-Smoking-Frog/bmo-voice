@@ -7,7 +7,7 @@
 
 use std::collections::VecDeque;
 use std::net::SocketAddr;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -62,6 +62,8 @@ pub(crate) struct Stand {
   unanswered: Mutex<u32>,
   // Each read of every demand is refused.
   refuses: bool,
+  // Each give-back is taken in and then held, as a master slow to answer it is.
+  holds_give_back: AtomicBool,
   // Each ask is refused, as a service placed on no node is.
   turns_down: bool,
 }
@@ -211,6 +213,11 @@ async fn list(State(stand): State<Arc<Stand>>) -> Response {
 
 async fn give_back(State(stand): State<Arc<Stand>>, Path(id): Path<i64>) -> StatusCode {
   stand.given.lock().unwrap().push(id);
+
+  while stand.holds_give_back.load(Ordering::SeqCst) {
+    tokio::time::sleep(Duration::from_millis(10)).await;
+  }
+
   stand.live.lock().unwrap().retain(|(live, _)| *live != id);
 
   StatusCode::NO_CONTENT
@@ -563,6 +570,41 @@ async fn a_line_not_granted_at_once_uses_the_card_another_line_holds_and_the_las
 
   assert!(!shared.leave(first.demand), "the card is still used by the other line");
   assert!(shared.leave(second.demand), "the last line to end gives the card back");
+}
+
+#[tokio::test]
+async fn a_line_dropped_while_its_own_demand_is_given_back_leaves_the_shared_card_to_the_others() {
+  let (stand, at) = master_then(vec![Answer::Granted, Answer::Waiting], vec![Answer::Waiting]).await;
+  let (_root, settings) = settings(at);
+  let units = Units::new(&settings).expect("the units are named");
+  let ledger_folder = settings.demands_folder();
+  let shared = card::Shared::default();
+  let first = card::hold_shared(&units.arbiter, &ledger_folder, &shared, &asking(), &mut |_| {})
+    .await
+    .expect("the first line is granted");
+
+  stand.holds_give_back.store(true, Ordering::SeqCst);
+
+  let mut waiting = |_: &str| {};
+  let ask = asking();
+  let second = card::hold_shared(&units.arbiter, &ledger_folder, &shared, &ask, &mut waiting);
+  let reached = async {
+    while !stand.given.lock().unwrap().contains(&102) {
+      tokio::task::yield_now().await;
+    }
+  };
+
+  tokio::select! {
+    _ = second => panic!("the second line was handed the card while its give-back was held"),
+    () = reached => {}
+  }
+
+  stand.holds_give_back.store(false, Ordering::SeqCst);
+
+  assert!(
+    shared.leave(first.demand),
+    "the dropped line is no longer counted among those using the card"
+  );
 }
 
 #[tokio::test]

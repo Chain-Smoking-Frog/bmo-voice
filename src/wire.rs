@@ -203,7 +203,7 @@ pub struct SoundTimings {
   /// How long the engine took, from asking its speech API to the first sound, in milliseconds.
   #[serde(default)]
   pub asked_ms: Option<i64>,
-  /// The device the first piece was converted on, `cuda` or `cpu`.
+  /// The device the first piece was converted on, `card` or `processor`.
   #[serde(default)]
   pub device: Option<String>,
   /// The node that spoke it.

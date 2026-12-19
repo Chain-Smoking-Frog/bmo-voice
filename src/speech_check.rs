@@ -116,7 +116,7 @@ impl Report {
 
 // The first sound's target of a line: the processor's where its first piece was converted there, its size's otherwise.
 fn first_target(targets: &SpeechTargets, size: &str, timings: &SoundTimings) -> u64 {
-  if timings.device.as_deref() == Some("cpu") {
+  if timings.device.as_deref() == Some("processor") {
     return targets.processor_first_sound_ms;
   }
 
@@ -200,7 +200,7 @@ async fn measure(
   }
 
   // A line converted on the processor is held to its first sound alone: it is made no faster than it is said.
-  if timings.device.as_deref() != Some("cpu") {
+  if timings.device.as_deref() != Some("processor") {
     match measured.ratio() {
       Some(ratio) if ratio > targets.total_ratio => measured
         .over

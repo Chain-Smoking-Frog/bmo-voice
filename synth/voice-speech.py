@@ -282,6 +282,9 @@ class Producer(threading.Thread):
     def submit(self, job: Job) -> None:
         job.woken = self._woken
 
+        if self.service.card_allowed:
+            self.service.card.want()
+
         with self.cond:
             self.queue.append(job)
             self.cond.notify()

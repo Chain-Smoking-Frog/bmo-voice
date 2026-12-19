@@ -53,7 +53,7 @@ async fn lines_within_their_targets_pass_and_name_each_stage() {
   let report = checked(Answer {
     first_ms: 600,
     sound_ms: 1_000_000,
-    device: "cuda",
+    device: "card",
     state: "done",
   })
   .await;
@@ -67,7 +67,7 @@ async fn lines_within_their_targets_pass_and_name_each_stage() {
   let printed = report.render(&bmo_voice::policy::POLICY.speech_check).join("\n");
 
   assert!(printed.contains("first sound 600 ms (target 1000 ms)"), "{printed}");
-  assert!(printed.contains("device cuda"), "{printed}");
+  assert!(printed.contains("device card"), "{printed}");
 }
 
 #[tokio::test]
@@ -75,7 +75,7 @@ async fn a_first_sound_past_its_target_is_over_and_says_which() {
   let report = checked(Answer {
     first_ms: 1_400,
     sound_ms: 1_000_000,
-    device: "cuda",
+    device: "card",
     state: "done",
   })
   .await;
@@ -94,7 +94,7 @@ async fn a_whole_time_past_the_sounds_share_is_over() {
   let report = checked(Answer {
     first_ms: 600,
     sound_ms: 1,
-    device: "cuda",
+    device: "card",
     state: "done",
   })
   .await;
@@ -112,7 +112,7 @@ async fn a_line_converted_on_the_processor_is_held_to_its_first_sound_alone() {
   let slow = checked(Answer {
     first_ms: 2_500,
     sound_ms: 1,
-    device: "cpu",
+    device: "processor",
     state: "done",
   })
   .await;
@@ -122,7 +122,7 @@ async fn a_line_converted_on_the_processor_is_held_to_its_first_sound_alone() {
   let slower = checked(Answer {
     first_ms: 3_500,
     sound_ms: 1,
-    device: "cpu",
+    device: "processor",
     state: "done",
   })
   .await;
@@ -135,7 +135,7 @@ async fn a_line_that_does_not_end_done_is_over_with_its_reason() {
   let report = checked(Answer {
     first_ms: 600,
     sound_ms: 1_000,
-    device: "cuda",
+    device: "card",
     state: "failed",
   })
   .await;

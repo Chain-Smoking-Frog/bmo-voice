@@ -335,6 +335,9 @@ class Arbiter:
                     arbiter._wait()
 
                     with arbiter._lock:
+                        if ticket["id"] not in arbiter._tickets:
+                            return self._say(404, {"code": "not-found", "error": "no such ticket"})
+
                         if not ticket["turn"] and arbiter._grantable(ticket):
                             ticket["turn"] = True
                             ticket["resting"] = ticket["rest"]
@@ -396,6 +399,7 @@ class CardTurnTest(unittest.TestCase):
         )
 
     def tearDown(self) -> None:
+        self.turn.forbid()
         self.arbiter.stop()
         shutil.rmtree(self.room)
 
@@ -492,6 +496,59 @@ class CardTurnTest(unittest.TestCase):
         self.assertTrue(until(lambda: self.turn.state() == card_turn.ASKING))
 
 
+    def card_turn_threads(self) -> bool:
+        return any(thread.name == "card-turn" and thread.is_alive() for thread in threading.enumerate())
+
+    def test_a_line_comes_while_the_turn_waits_for_the_rest_seat_and_asks_a_normal_ticket(self) -> None:
+        self.arbiter.grants_rest = False
+        self.turn.start()
+        self.assertTrue(until(lambda: self.arbiter.saw("POST", "/tickets", rest=True) is not None))
+
+        self.turn.want(0.0)
+
+        self.assertTrue(until(lambda: any(call[0] == "POST" and "rest" not in call[2] for call in self.arbiter.calls)))
+        self.assertTrue(until(lambda: self.arbiter.count("DELETE", "/tickets") == 1))
+        self.assertTrue(until(self.turn.ready))
+
+    def test_a_ban_while_resting_is_not_undone_by_the_turns_older_thread(self) -> None:
+        self.turn.want(0.0)
+        self.assertTrue(until(self.turn.ready))
+        self.turn.rest()
+        self.assertTrue(until(lambda: self.turn.state() == card_turn.RESTING))
+        asked = self.arbiter.count("POST", "/tickets")
+
+        self.turn.forbid()
+
+        self.assertFalse(self.lock_held())
+        self.assertTrue(until(lambda: not self.card_turn_threads()))
+        self.assertEqual(self.arbiter.count("POST", "/tickets"), asked)
+        self.assertEqual(self.ready_calls, ["ready"])
+        self.assertEqual(self.turn.state(), card_turn.OFF)
+
+    def test_a_ban_while_waiting_for_the_seat_takes_no_lock_when_the_seat_is_granted_after(self) -> None:
+        self.arbiter.grants_rest = False
+        self.turn.start()
+        self.assertTrue(until(lambda: self.arbiter.saw("POST", "/tickets", rest=True) is not None))
+        asked = self.arbiter.count("POST", "/tickets")
+
+        self.turn.forbid()
+        self.arbiter.grants_rest = True
+
+        self.assertTrue(until(lambda: not self.card_turn_threads()))
+        self.assertFalse(self.lock_held())
+        self.assertEqual(self.arbiter.count("POST", "/tickets"), asked)
+        self.assertEqual(self.ready_calls, [])
+        self.assertEqual(self.turn.state(), card_turn.OFF)
+
+    def test_a_line_asks_no_ticket_while_the_card_is_banned(self) -> None:
+        self.turn.forbid()
+
+        self.turn.want(0.0)
+
+        self.assertEqual(self.arbiter.count("POST", "/tickets"), 0)
+        self.assertEqual(self.turn.state(), card_turn.OFF)
+
+
 class SpeechServerTest(unittest.TestCase):
     def setUp(self) -> None:
         self.servers: list[subprocess.Popen] = []
@@ -528,13 +585,14 @@ class SpeechServerTest(unittest.TestCase):
 
         shutil.rmtree(self.room)
 
-    def start(self, arbiter: bool = True, lock_held: bool = False, turn: bool = True) -> None:
+    def start(self, arbiter: bool = True, lock_held: bool = False, turn: bool = True, grants_rest: bool = True) -> None:
         """The server stood up as the unit runs it, its arbiter the stood-in one where `arbiter` — which
         gives turns where `turn` — and its card lock held by another occupant from before the start where
         `lock_held`."""
         if arbiter:
             self.arbiter = Arbiter()
             self.arbiter.turn = turn
+            self.arbiter.grants_rest = grants_rest
             self.arbiters.append(self.arbiter)
             port = str(self.arbiter.port)
         else:
@@ -785,6 +843,19 @@ class SpeechServerTest(unittest.TestCase):
         self.assertEqual(self.speak(input="One.")[0], 200)
         self.assertEqual([one["card"] for one in self.converts()], [False])
 
+    def test_a_line_asks_a_normal_ticket_where_the_rest_seat_is_refused_and_then_uses_the_card(self) -> None:
+        self.start(grants_rest=False)
+        self.assertTrue(until(lambda: self.arbiter.saw("POST", "/tickets", rest=True) is not None))
+
+        connection, answer = self.open_stream("One. Two wait. Three.")
+        self.assertTrue(until(lambda: any(c[0] == "POST" and "rest" not in c[2] for c in self.arbiter.calls)))
+        self.assertTrue(until(lambda: any(one.get("card") for one in self.loads())), "the card was never used")
+        self.release.touch()
+        answer.read()
+        connection.close()
+
+        self.assertIn(True, [one["card"] for one in self.converts()])
+
     def test_a_card_another_occupant_holds_sends_the_line_to_the_processor(self) -> None:
         self.start(arbiter=False, lock_held=True)
 
@@ -803,13 +874,15 @@ class SpeechServerTest(unittest.TestCase):
         self.start()
         self.wait_card()
 
-        connection, answer = self.open_stream("One. Two wait. Three.")
-        self.assertTrue(until(lambda: "One." in self.reads()))
+        connection = self.start_stream("One hold1. Two wait. Three.")
+        self.assertTrue(until(lambda: "One hold1." in self.reads()))
         self.arbiter.keep = False
         self.arbiter.turn = False
-        self.assertTrue(until(lambda: any(c[0] == "GET" and "nextWaitedMs" in c[2] for c in self.arbiter.calls)))
+        (self.room / "hold1").touch()
+        self.assertTrue(until(lambda: sum(1 for c in self.arbiter.calls if c[0] == "GET" and "nextWaitedMs" in c[2]) >= 2))
 
         self.release.touch()
+        answer = connection.getresponse()
         sound = answer.read()
         connection.close()
 

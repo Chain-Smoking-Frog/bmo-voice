@@ -771,7 +771,7 @@ declares the nouns `listen`, `brief` and `brief-attach` when asked `nouns`, so t
 - **A line's first sound** is held to the target of its size in `[speech_check.first_sound_ms]`, counted from the
   synthesis being taken in to its `soundAt`; its whole time, from the check's call to the synthesis being done, to
   `total_ratio` of the length of its sound.
-- **A line whose first piece was converted on the processor** (`timings.device` `cpu`) is held to
+- **A line whose first piece was converted on the processor** (`timings.device` `processor`) is held to
   `processor_first_sound_ms` for its first sound and to no whole time: the processor makes no promise to keep up
   with the speech.
 
