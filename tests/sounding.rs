@@ -39,7 +39,7 @@ async fn speech(State(pieces): State<std::sync::Arc<Pieces>>, Json(_): Json<Valu
     .header("content-type", "audio/ogg")
     .header(
       "speech-timing",
-      json!({ "queueMs": 4, "readMs": 300, "convertMs": 90, "firstMs": 420, "device": "cuda", "cardWaitMs": 12,
+      json!({ "queueMs": 4, "readMs": 300, "convertMs": 90, "firstMs": 420, "device": "card", "cardWaitMs": 12,
               "nodeMs": 450, "node": "node-a" })
       .to_string(),
     )
@@ -132,7 +132,7 @@ async fn a_line_is_told_sounding_at_its_first_sound_and_its_sound_is_read_while_
   assert!(told.data["soundAt"].is_i64(), "{}", told.data);
   assert_eq!(told.data["state"], "speaking");
   assert_eq!(sounding.data["soundAt"], told.data["soundAt"]);
-  assert_eq!(sounding.data["timings"]["device"], "cuda", "{}", sounding.data);
+  assert_eq!(sounding.data["timings"]["device"], "card", "{}", sounding.data);
   assert_eq!(sounding.data["timings"]["cardWaitMs"], 12);
   assert_eq!(sounding.data["timings"]["convertMs"], 90);
   assert_eq!(sounding.data["timings"]["node"], "node-a");

@@ -110,6 +110,7 @@ class CardTurn:
         self.log = log
         self.card_lock = threading.Lock()
         self._mutex = threading.Lock()
+        self._leaving = threading.Lock()
         self._state = OFF
         self._ticket: int | None = None
         self._fd: int | None = None
@@ -210,7 +211,7 @@ class CardTurn:
         with self._mutex:
             self._forbidden = False
 
-            if not self._usable:
+            if not self._usable or self._state != OFF:
                 return
 
         self._go(COMING)
@@ -221,6 +222,9 @@ class CardTurn:
         """The turn moves to `state` under a new generation, its thread kept running where the state is
         one that waits; the thread of the generation before is left, and reads its answer as nothing."""
         with self._mutex:
+            if state in (ASKING, COMING) and self._fd is not None:
+                return
+
             if state == COMING and self._wanted:
                 state = ASKING
 
@@ -251,19 +255,21 @@ class CardTurn:
 
     def _give_way(self, state: str, waited_s: float = 0.0) -> None:
         """Everything comes off the card, the lock is let go and the ticket given back, in that order:
-        the next in line has the card the moment the ticket is back. The turn then moves to `state`."""
-        with self._mutex:
-            self._generation += 1
-            ticket, fd = self._ticket, self._fd
-            self._ticket = self._fd = None
-            self._weights = False
-            self._state = OFF
+        the next in line has the card the moment the ticket is back. The turn then moves to `state`. A
+        give-way already under way is waited for, so no caller returns before the card stands empty."""
+        with self._leaving:
+            with self._mutex:
+                self._generation += 1
+                ticket, fd = self._ticket, self._fd
+                self._ticket = self._fd = None
+                self._weights = False
+                self._state = OFF
 
-        if fd is not None:
-            with self.card_lock:
-                self.on_yield()
-                fcntl.flock(fd, fcntl.LOCK_UN)
-                os.close(fd)
+            if fd is not None:
+                with self.card_lock:
+                    self.on_yield()
+                    fcntl.flock(fd, fcntl.LOCK_UN)
+                    os.close(fd)
 
         if ticket is not None:
             # A ticket is given back as best it can be: the arbiter ends it when this asker leaves too.

@@ -151,7 +151,7 @@ async fn a_first_sound_is_kept_once_with_what_each_stage_took_and_a_synthesis_th
   let timings = bmo_voice::wire::SoundTimings {
     read_ms: Some(300),
     convert_ms: Some(90),
-    device: Some("cuda".to_owned()),
+    device: Some("card".to_owned()),
     node: Some("node-a".to_owned()),
     ..Default::default()
   };
@@ -170,7 +170,7 @@ async fn a_first_sound_is_kept_once_with_what_each_stage_took_and_a_synthesis_th
   assert_eq!((kept.sound_at, kept.timings.as_ref()), (Some(1_500), Some(&timings)));
   assert_eq!(answered["soundAt"], 1_500);
   assert_eq!(answered["timings"]["readMs"], 300);
-  assert_eq!(answered["timings"]["device"], "cuda");
+  assert_eq!(answered["timings"]["device"], "card");
 
   let (other, other_scratch) = taken().await;
   let other_db = bmo_voice::store::connect(&other_scratch.address(), 2).await.expect("the store opens");
