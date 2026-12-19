@@ -27,7 +27,7 @@ pub struct VoicePolicy {
 pub struct SpeechTargets {
   /// How long a whole line may take to make, as a share of the length of its sound.
   pub total_ratio: f64,
-  /// The first sound's target, in milliseconds, of a line whose first piece was converted on the processor.
+  /// The first sound's target, in milliseconds, of a line whose first piece was read or converted on the processor.
   pub processor_first_sound_ms: u64,
   /// The first sound's target, in milliseconds, of each size of line.
   pub first_sound_ms: std::collections::BTreeMap<String, u64>,

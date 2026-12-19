@@ -203,6 +203,9 @@ pub struct SoundTimings {
   /// How long the engine took, from asking its speech API to the first sound, in milliseconds.
   #[serde(default)]
   pub asked_ms: Option<i64>,
+  /// The device the first piece was read on, `card` or `processor`.
+  #[serde(default)]
+  pub read_device: Option<String>,
   /// The device the first piece was converted on, `card` or `processor`.
   #[serde(default)]
   pub device: Option<String>,

@@ -16,8 +16,9 @@ The turn follows the server's work on a thread of its own, so no spoken line eve
 - `rest` says nothing is left to serve: the turn rests with its weights on the card and one ask after
   the ticket is kept open until the card is wanted by another. Told to give way, the card is let go as
   under `keep`, and a `rest: true` ticket asks for the seat back once the card stands free.
-- `forbid` empties the card and waits for it; `allow` comes back to the rest seat, which `start` takes
-  at the server's own beginning, so the first line finds the weights already there.
+- `start`, at the server's own beginning, asks one normal ticket, and the turn rests once the weights stand,
+  so the first line finds them already there.
+- `forbid` empties the card and waits for it; `allow` comes back to the rest seat.
 
 A ticket is never asked with a `need`: the master weighs it against the card's free memory and, finding
 room there, would leave the holder beside it standing instead of stopping it (bmo-arbiter `src/master.rs`,
@@ -95,8 +96,8 @@ class CardTurn:
 
     `on_ready` is called with `card_lock` held once the turn is given and the lock taken, to put the
     weights on the card; `on_yield` is called with `card_lock` held before the lock is let go, to take
-    them off again. Whoever works on the card holds `card_lock` across the work, and takes it without
-    waiting: a piece never queues behind the turn's own loading or letting go.
+    them off again. Whoever works on the card holds `card_lock` across the work. It is taken before the turn
+    is told as held, so whoever waits for it on a held turn is let through once the weights are there.
 
     `log` hears what the arbiter says that is worth a journal line."""
 
@@ -124,8 +125,8 @@ class CardTurn:
     # What the server's threads ask of the turn.
 
     def start(self) -> None:
-        """The server's beginning: come to the rest seat, so the first line finds the weights on the card."""
-        self.allow()
+        """The server's beginning: a normal ticket, so the first load is paid before any line and not by one."""
+        self._go(ASKING)
 
     def want(self, waited_s: float = 0.0) -> None:
         """A line is in hand, waiting since `waited_s`: where the turn only waits for the rest seat, its
@@ -193,6 +194,11 @@ class CardTurn:
         """Whether the card may be worked on now: the turn held, the lock taken and the weights there."""
         with self._mutex:
             return self._weights and self._state in (HOLDING, RESTING)
+
+    def held(self) -> bool:
+        """Whether the turn is held, its weights there or on their way."""
+        with self._mutex:
+            return self._state in (HOLDING, RESTING)
 
     def state(self) -> str:
         with self._mutex:
@@ -361,20 +367,16 @@ class CardTurn:
     def _hold(self, fd: int, generation: int) -> None:
         """The lock is taken: the turn is in use and its weights go on the card. A lock taken for a
         generation since left is let go again."""
-        with self._mutex:
-            if generation != self._generation:
-                fcntl.flock(fd, fcntl.LOCK_UN)
-                os.close(fd)
-
-                return
-
-            self._fd = fd
-            self._state = HOLDING
-
         with self.card_lock:
             with self._mutex:
-                if self._fd != fd:
+                if generation != self._generation:
+                    fcntl.flock(fd, fcntl.LOCK_UN)
+                    os.close(fd)
+
                     return
+
+                self._fd = fd
+                self._state = HOLDING
 
             self.on_ready()
 

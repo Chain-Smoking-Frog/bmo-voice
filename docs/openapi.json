@@ -1930,6 +1930,14 @@
             "description": "How long the engine took, from asking its speech API to the first sound, in milliseconds.",
             "default": null
           },
+          "readDevice": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The device the first piece was read on, `card` or `processor`.",
+            "default": null
+          },
           "device": {
             "type": [
               "string",

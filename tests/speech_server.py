@@ -181,6 +181,7 @@ CONVERTER = """
 import fcntl
 import json
 import os
+import time
 
 import numpy as np
 import soundfile as sf
@@ -229,6 +230,10 @@ class VoiceConverter:
 
         if card and os.path.exists("card-full"):
             raise OutOfMemoryError("CUDA out of memory")
+
+        while card and not self.loaded and os.path.exists("load-hold"):
+            said(loading=True)
+            time.sleep(0.01)
 
         if not self.loaded:
             said(load=model_path, card=card)
@@ -508,12 +513,10 @@ class CardTurnTest(unittest.TestCase):
         self.assertNotIn("need", asked)
 
     def test_an_empty_server_rests_with_its_ask_kept_open(self) -> None:
-        self.turn.want(0.0)
-        self.assertTrue(until(self.turn.ready))
-
-        self.turn.rest()
+        self.turn.start()
 
         self.assertTrue(until(lambda: self.turn.state() == card_turn.RESTING))
+        self.assertIsNone(self.arbiter.saw("POST", "/tickets", rest=True))
         self.assertIsNotNone(self.arbiter.saw("PATCH", "/tickets", resting=True))
         self.assertTrue(self.lock_held())
 
@@ -613,12 +616,12 @@ class CardTurnTest(unittest.TestCase):
         self.assertTrue(self.lock_held())
 
     def test_a_rest_before_the_weights_load_still_loads_them(self) -> None:
-        self.turn.card_lock.acquire()
+        release = self.loading_turn()
         self.turn.want(0.0)
-        self.assertTrue(until(lambda: self.turn.state() == card_turn.HOLDING))
+        self.assertTrue(until(lambda: self.ready_calls == ["ready"]))
 
         self.turn.rest()
-        self.turn.card_lock.release()
+        release.set()
 
         self.assertTrue(until(self.turn.ready))
         self.assertEqual(self.ready_calls, ["ready"])
@@ -646,7 +649,7 @@ class CardTurnTest(unittest.TestCase):
 
     def test_a_line_comes_while_the_turn_waits_for_the_rest_seat_and_asks_a_normal_ticket(self) -> None:
         self.arbiter.grants_rest = False
-        self.turn.start()
+        self.turn.allow()
         self.assertTrue(until(lambda: self.arbiter.saw("POST", "/tickets", rest=True) is not None))
 
         self.turn.want(0.0)
@@ -672,7 +675,7 @@ class CardTurnTest(unittest.TestCase):
 
     def test_a_ban_while_waiting_for_the_seat_takes_no_lock_when_the_seat_is_granted_after(self) -> None:
         self.arbiter.grants_rest = False
-        self.turn.start()
+        self.turn.allow()
         self.assertTrue(until(lambda: self.arbiter.saw("POST", "/tickets", rest=True) is not None))
         asked = self.arbiter.count("POST", "/tickets")
 
@@ -890,7 +893,7 @@ class SpeechServerTest(unittest.TestCase):
         self.assert_refused(self.speak(model="fish-s2-pro"), 400, "unknown-model")
         self.assert_refused(self.speak(response_format="mp3"), 400, "unsupported-format")
         self.assert_refused(self.speak(input="A # sign."), 400, "unsayable-input")
-        self.assertEqual([one for one in self.asked() if "read" in one or "index" in one], [])
+        self.assertEqual((self.reads(), self.converts()), ([], []))
 
     def test_a_line_is_a_chunked_48_khz_opus_with_each_piece_shifted_to_the_voices_pitch(self) -> None:
         self.start()
@@ -1010,16 +1013,21 @@ class SpeechServerTest(unittest.TestCase):
 
     def test_a_line_asks_a_normal_ticket_where_the_rest_seat_is_refused_and_then_uses_the_card(self) -> None:
         self.start(grants_rest=False)
+        self.wait_card()
+        self.assertTrue(until(lambda: self.arbiter.saw("PATCH", "/tickets", resting=True) is not None))
+        self.arbiter.told_to_give_way("comfyui")
         self.assertTrue(until(lambda: self.arbiter.saw("POST", "/tickets", rest=True) is not None))
+        posted = len([c for c in self.arbiter.calls if c[0] == "POST" and "rest" not in c[2]])
 
-        connection, answer = self.open_stream("One. Two wait. Three.")
-        self.assertTrue(until(lambda: any(c[0] == "POST" and "rest" not in c[2] for c in self.arbiter.calls)))
-        self.assertTrue(until(lambda: any(one.get("card") for one in self.loads())), "the card was never used")
-        self.release.touch()
-        answer.read()
+        # The read is held until the converter is back on the card the line asked for.
+        connection = self.start_stream("One hold1.")
+        self.assertTrue(until(lambda: ("mel", "cuda") in self.moved()), "the card was never used")
+        (self.room / "hold1").touch()
+        connection.getresponse().read()
         connection.close()
 
-        self.assertIn(True, [one["card"] for one in self.converts()])
+        self.assertEqual(len([c for c in self.arbiter.calls if c[0] == "POST" and "rest" not in c[2]]), posted + 1)
+        self.assertEqual([one["card"] for one in self.converts()], [True])
 
     def test_a_card_another_occupant_holds_sends_the_line_to_the_processor(self) -> None:
         self.start(arbiter=False, lock_held=True)
@@ -1150,11 +1158,41 @@ class SpeechServerTest(unittest.TestCase):
         said = [next(iter(one)) for one in self.asked() if {"session", "gone", "moved"} & set(one)]
         self.assertEqual(said, ["session"] * 4 + ["gone"] * 4 + ["moved"] * 4)
 
+    def test_a_card_still_loading_is_waited_for_by_the_conversion(self) -> None:
+        hold = self.applio / "load-hold"
+        hold.touch()
+        self.start()
+        self.assertTrue(until(lambda: self.logged("loading")))
+
+        connection = self.start_stream("One.")
+        self.assertTrue(until(lambda: self.reads() == ["One."]))
+        hold.unlink()
+        answer = connection.getresponse()
+        answer.read()
+        connection.close()
+
+        self.assertEqual([one["card"] for one in self.converts()], [True])
+        timing = json.loads(answer.headers["Speech-Timing"])
+        self.assertEqual((timing["readDevice"], timing["device"]), ("processor", "card"))
+
+    def test_a_card_that_arrives_while_a_piece_is_read_converts_it(self) -> None:
+        self.start(turn=False)
+
+        connection = self.start_stream("One hold1.")
+        self.assertTrue(until(lambda: self.reads() == ["One hold1."]))
+        self.arbiter.turn = True
+        self.wait_card()
+        (self.room / "hold1").touch()
+        connection.getresponse().read()
+        connection.close()
+
+        self.assertEqual([one["card"] for one in self.converts()], [True])
+
     def test_the_card_may_be_banned_and_allowed_again(self) -> None:
         self.start()
 
         self.assertEqual(json.loads(self.call("/v1/card")[2]), {"use": True})
-        self.assertTrue(until(lambda: self.arbiter.saw("POST", "/tickets", rest=True) is not None))
+        self.assertTrue(until(lambda: self.arbiter.saw("POST", "/tickets") is not None))
 
         self.assertEqual(json.loads(self.call("/v1/card", {"use": False})[2]), {"use": False})
         self.assertTrue(until(lambda: self.arbiter.saw("DELETE", "/tickets") is not None))
@@ -1162,7 +1200,7 @@ class SpeechServerTest(unittest.TestCase):
         self.assertEqual([one["card"] for one in self.converts()], [False])
 
         self.assertEqual(json.loads(self.call("/v1/card", {"use": True})[2]), {"use": True})
-        self.assertTrue(until(lambda: self.arbiter.count("POST", "/tickets", rest=True) >= 2))
+        self.assertTrue(until(lambda: self.arbiter.saw("POST", "/tickets", rest=True) is not None))
 
 
 if __name__ == "__main__":

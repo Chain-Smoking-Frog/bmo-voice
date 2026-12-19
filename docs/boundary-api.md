@@ -130,7 +130,8 @@ asking `Accept: application/json`.
   (what each stage took up to its first sound, null until then) and `createdAt`.
 - **`timings` names each stage the road measured:** `queueMs`, `readMs`, `convertMs` and `firstMs` of the speech
   server, `cardWaitMs` and `nodeMs` of the engine's call to the node, `askedMs` from asking the speech API to its first
-  sound, and `device` and `node` that made it; a stage the road did not measure is null.
+  sound, `readDevice` and `device` that read and converted its first piece, and `node` that made it; a stage the
+  road did not measure is null.
 - **A synthesis is answered at once;** the speaking runs apart, by the speech API its voice names
   (「A speech API」), and
   the caller reads the member again until its state is `done` or `failed`. `done` carries `durationMs`, the sound's length read from its Ogg pages; a sound whose length cannot be read fails
@@ -771,7 +772,8 @@ declares the nouns `listen`, `brief` and `brief-attach` when asked `nouns`, so t
 - **A line's first sound** is held to the target of its size in `[speech_check.first_sound_ms]`, counted from the
   synthesis being taken in to its `soundAt`; its whole time, from the check's call to the synthesis being done, to
   `total_ratio` of the length of its sound.
-- **A line whose first piece was converted on the processor** (`timings.device` `processor`) is held to
+- **A line whose first piece was read or converted on the processor** (`timings.readDevice` or `timings.device`
+  `processor`) is held to
   `processor_first_sound_ms` for its first sound and to no whole time: the processor makes no promise to keep up
   with the speech.
 

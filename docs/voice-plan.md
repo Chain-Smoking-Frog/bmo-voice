@@ -356,7 +356,8 @@ caller does with the sound is the caller's.
 - **The models stand up once, when the server starts,** and stay: Supertonic on the processor at four threads, and
   the Applio converter's processor copy, both warmed onto the first installed voice. While the node's card turn is held
   a card copy of the converter and Supertonic's card sessions stand on the card: a piece is read and converted there
-  where they stand ready and on the processor otherwise, never waiting for the card, and a step the card runs out of
+  where they stand ready and on the processor otherwise, a conversion alone waiting while a held card's weights get
+  there, and a step the card runs out of
   memory over is done on the processor for that piece alone. A card let go keeps the converter's card copy in host
   memory, so it comes back without being read again. One piece is made at a time: the lines in hand are served in turn and a new line's first piece
   first, so a line's first sound waits on its own first piece. The line's words are never logged; its whole time,
@@ -367,7 +368,8 @@ caller does with the sound is the caller's.
 - **The card turn** (`synth/card_turn.py`) asks the node arbiter's ticket routes over HTTP (bmo-arbiter
   `docs/api.md`, 「Tickets」, the port `CARD_TURN_PORT` names) and takes the lock (「How it holds the card」) only
   once a turn is given; it asks each piece whether the turn carries on, rests between lines with its weights on the
-  card and one ask kept open, lets go when told, and comes back to the seat with a `rest: true` ticket. A ticket is
+  card and one ask kept open, lets go when told, and comes back to the seat with a `rest: true` ticket. At the server's start it asks one normal ticket and rests once the
+  weights stand. A ticket is
   asked without a `need`. Where no arbiter answers, the lock is taken as it comes.
 - **Its environment** is `bmo-voice/applio/`, Applio checked out at the commit `synth/speech.toml` pins with its
   virtual environment inside, which also holds the Supertonic package that file pins and, in place of the runtime

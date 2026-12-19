@@ -1,5 +1,5 @@
 //! `bmo-voice speech-check` (`docs/boundary-api.md`, 「The speech check」): each line's first sound and whole time
-//! are held to the policy's targets, a line converted on the processor to its first sound alone, and a line that
+//! are held to the policy's targets, a line read or converted on the processor to its first sound alone, and a line that
 //! does not end done is past its target.
 
 use std::sync::Arc;
@@ -16,6 +16,7 @@ use serde_json::{Value, json};
 struct Answer {
   first_ms: i64,
   sound_ms: i64,
+  read_device: &'static str,
   device: &'static str,
   state: &'static str,
 }
@@ -31,7 +32,7 @@ async fn synthesis(State(answer): State<Arc<Answer>>, Json(asked): Json<Value>) 
     "failure": (answer.state == "failed").then_some("the speech API did not answer"),
     "durationMs": answer.sound_ms,
     "soundAt": 10_000 + answer.first_ms,
-    "timings": { "device": answer.device },
+    "timings": { "readDevice": answer.read_device, "device": answer.device },
     "createdAt": 10_000,
   }))
 }
@@ -53,6 +54,7 @@ async fn lines_within_their_targets_pass_and_name_each_stage() {
   let report = checked(Answer {
     first_ms: 600,
     sound_ms: 1_000_000,
+    read_device: "card",
     device: "card",
     state: "done",
   })
@@ -75,6 +77,7 @@ async fn a_first_sound_past_its_target_is_over_and_says_which() {
   let report = checked(Answer {
     first_ms: 1_400,
     sound_ms: 1_000_000,
+    read_device: "card",
     device: "card",
     state: "done",
   })
@@ -94,6 +97,7 @@ async fn a_whole_time_past_the_sounds_share_is_over() {
   let report = checked(Answer {
     first_ms: 600,
     sound_ms: 1,
+    read_device: "card",
     device: "card",
     state: "done",
   })
@@ -112,6 +116,7 @@ async fn a_line_converted_on_the_processor_is_held_to_its_first_sound_alone() {
   let slow = checked(Answer {
     first_ms: 2_500,
     sound_ms: 1,
+    read_device: "processor",
     device: "processor",
     state: "done",
   })
@@ -122,6 +127,7 @@ async fn a_line_converted_on_the_processor_is_held_to_its_first_sound_alone() {
   let slower = checked(Answer {
     first_ms: 3_500,
     sound_ms: 1,
+    read_device: "processor",
     device: "processor",
     state: "done",
   })
@@ -131,10 +137,30 @@ async fn a_line_converted_on_the_processor_is_held_to_its_first_sound_alone() {
 }
 
 #[tokio::test]
+async fn a_line_read_on_the_processor_is_held_to_the_processors_target_too() {
+  let report = checked(Answer {
+    first_ms: 2_500,
+    sound_ms: 1,
+    read_device: "processor",
+    device: "card",
+    state: "done",
+  })
+  .await;
+
+  assert!(report.within(), "{:?}", report.lines);
+
+  let printed = report.render(&bmo_voice::policy::POLICY.speech_check).join("\n");
+
+  assert!(printed.contains("(target 3000 ms)"), "{printed}");
+  assert!(printed.contains("read on processor · device card"), "{printed}");
+}
+
+#[tokio::test]
 async fn a_line_that_does_not_end_done_is_over_with_its_reason() {
   let report = checked(Answer {
     first_ms: 600,
     sound_ms: 1_000,
+    read_device: "card",
     device: "card",
     state: "failed",
   })

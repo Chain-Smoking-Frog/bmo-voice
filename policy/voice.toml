@@ -31,8 +31,8 @@ names_tries = 10
 
 # What `bmo-voice speech-check` holds a voice's speech to (docs/boundary-api.md, 「The speech check」). A line's first
 # sound stands within the milliseconds its size names, counted from the synthesis being taken in; its whole sound is made
-# within `total_ratio` of the length of the sound. A line whose first piece was converted on the processor is held to
-# `processor_first_sound_ms` for its first sound and to no total.
+# within `total_ratio` of the length of the sound. A line whose first piece was read or converted on the
+# processor is held to `processor_first_sound_ms` for its first sound and to no total.
 [speech_check]
 total_ratio = 0.4
 processor_first_sound_ms = 3000

@@ -15,7 +15,7 @@ Every request carries the server's bearer token:
 The models stand up once when the server starts and stay: Supertonic on the processor, and the Applio converter's
 processor copy. While the node's card turn is held (`synth/card_turn.py`) a card copy of the converter and Supertonic's
 card sessions stand on it: a piece is read and converted on the card where they stand ready and on the processor
-otherwise, never waiting for the card, and a step the card runs out of memory over is done on the processor for that
+otherwise, a conversion alone waiting for a held card's weights to get there, and a step the card runs out of memory over is done on the processor for that
 piece alone. A card let go keeps the converter's card copy in host memory. One piece is made at a time: the lines in
 hand are served in turn and a new line's first piece first, so a line's first sound waits on its own first piece.
 
@@ -362,11 +362,14 @@ class Producer(threading.Thread):
     def _make(self, job: Job) -> None:
         piece = job.pieces[job.made]
         waited_s = time.monotonic() - (job.at if job.made == 0 else job.made_at)
-        on_card = self.service.card_allowed and self.service.card.keep(waited_s)
+        def keep() -> bool:
+            return self.service.card_allowed and self.service.card.keep(waited_s)
+
+        on_card = keep()
         began = time.monotonic()
 
         try:
-            audio, read_device, device, read_s, convert_s = self.service.make_piece(job.voice, piece, on_card)
+            audio, read_device, device, read_s, convert_s = self.service.make_piece(job.voice, piece, on_card, keep)
         except Refused as refused:
             job.finish(refused)
 
@@ -384,6 +387,7 @@ class Producer(threading.Thread):
                 "queueMs": round((began - job.at) * 1000),
                 "readMs": round(read_s * 1000),
                 "convertMs": round(convert_s * 1000),
+                "readDevice": read_device,
                 "device": device,
             }
 
@@ -558,9 +562,11 @@ class Service:
         if not readable:
             raise Refused(400, "unsayable-input", f"Found {len(chars)} unsupported character(s): {chars}")
 
-    def make_piece(self, voice: Voice, piece: str, on_card: bool):
+    def make_piece(self, voice: Voice, piece: str, on_card: bool, keep):
         """One piece read by Supertonic and given the voice's timbre, each on the card where the turn holds it ready
-        and on the processor otherwise, cut of its silent start and end and kept under `PEAK` on its own."""
+        and on the processor otherwise, cut of its silent start and end and kept under `PEAK` on its own. Where the
+        turn was not held before the read, `keep` is asked again before the conversion, so a card that came
+        meanwhile is used."""
         read_path, made_path = self.work / "read.wav", self.work / "made.wav"
 
         began = time.monotonic()
@@ -577,6 +583,7 @@ class Service:
 
         sf.write(read_path, wav.squeeze(), self.tts.sample_rate)
         read_s = time.monotonic() - began
+        on_card = on_card or keep()
 
         began = time.monotonic()
 
@@ -618,10 +625,12 @@ class Service:
             self.reader_lock.release()
 
     def _convert_on_card(self, voice: Voice, read_path: Path, made_path: Path) -> bool:
-        """The piece given to the card where the turn holds it ready; the processor answers for this one piece
-        where the card has no room left for it, or where the turn is loading or letting go of its weights."""
-        if not self.card.ready() or not self.card.card_lock.acquire(blocking=False):
+        """The piece given to the card where the turn is held, waited for while its weights are on their way; the
+        processor answers for this one piece where the turn is not held or the card has no room left for it."""
+        if not self.card.held():
             return False
+
+        self.card.card_lock.acquire()
 
         try:
             converter = self.card_converter

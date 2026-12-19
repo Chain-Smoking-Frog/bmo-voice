@@ -82,7 +82,7 @@ impl Report {
       let target = line.first_sound_ms.map(|_| first_target(targets, &line.size, &timings));
 
       printed.push(format!(
-        "{}: {} · first sound {} (target {}) · whole {:.0} ms · sound {} · {} of the sound (target {}) · device {} · node {}",
+        "{}: {} · first sound {} (target {}) · whole {:.0} ms · sound {} · {} of the sound (target {}) · read on {} · device {} · node {}",
         line.size,
         line.state.as_str(),
         said(line.first_sound_ms),
@@ -91,6 +91,7 @@ impl Report {
         said(line.sound_ms),
         line.ratio().map_or_else(|| "-".to_owned(), |ratio| format!("{ratio:.2}x")),
         format_args!("{:.2}x", targets.total_ratio),
+        timings.read_device.as_deref().unwrap_or("-"),
         timings.device.as_deref().unwrap_or("-"),
         timings.node.as_deref().unwrap_or("-"),
       ));
@@ -114,9 +115,16 @@ impl Report {
   }
 }
 
-// The first sound's target of a line: the processor's where its first piece was converted there, its size's otherwise.
+// Whether the line's first piece was read or converted on the processor.
+fn on_processor(timings: &SoundTimings) -> bool {
+  [&timings.read_device, &timings.device]
+    .iter()
+    .any(|device| device.as_deref() == Some("processor"))
+}
+
+// The first sound's target of a line: the processor's where its first piece was made there, its size's otherwise.
 fn first_target(targets: &SpeechTargets, size: &str, timings: &SoundTimings) -> u64 {
-  if timings.device.as_deref() == Some("processor") {
+  if on_processor(timings) {
     return targets.processor_first_sound_ms;
   }
 
@@ -199,8 +207,8 @@ async fn measure(
     None => measured.over.push("the synthesis tells no first sound".to_owned()),
   }
 
-  // A line converted on the processor is held to its first sound alone: it is made no faster than it is said.
-  if timings.device.as_deref() != Some("processor") {
+  // A line made on the processor is held to its first sound alone: it is made no faster than it is said.
+  if !on_processor(&timings) {
     match measured.ratio() {
       Some(ratio) if ratio > targets.total_ratio => measured
         .over
