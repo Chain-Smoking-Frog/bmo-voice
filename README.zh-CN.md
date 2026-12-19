@@ -30,7 +30,7 @@
 |---|---|---|
 | 语音 API 服务器用于朗读的 Supertonic 3 | `synth/speech.toml` 固定版本的 [`Supertone/supertonic-3`](https://huggingface.co/Supertone/supertonic-3)，由服务器的 `setup` 获取 | OpenRAIL-M |
 | 语音 API 服务器的 RVC 转换器 Applio | `synth/speech.toml` 固定提交的 [`IAHispano/Applio`](https://github.com/IAHispano/Applio) | MIT |
-| 用于转写和声音评测的 Whisper | [`openai/whisper-large-v3-turbo`](https://huggingface.co/openai/whisper-large-v3-turbo) | MIT |
+| 用于语音 API 服务器听写、转写和声音评测的 Whisper | [`openai/whisper-large-v3-turbo`](https://huggingface.co/openai/whisper-large-v3-turbo) | MIT |
 | 训练好的声音（RVC 模型） | 自己训练的模型，或安装时获取的 BMO 声音 [`ahas-io/bmo-voice`](https://huggingface.co/ahas-io/bmo-voice) | 以其 Hugging Face 页面所写为准 |
 
 ## 目录

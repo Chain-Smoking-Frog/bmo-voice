@@ -22,7 +22,7 @@ import { basename, join } from "node:path";
 
 import { awaitBuild, mustRun, nodeHome, shellWord, startBuild, untilAnswers } from "./lib/node-shell";
 import { nodeSpeechVoices, releaseRoot, settings, speechTokenPath, speechVoicesFolder } from "./lib/settings";
-import { applioPlace, environment, environmentDigest, setupSteps, supertonicPlace } from "./lib/speech-environment";
+import { applioPlace, environment, environmentDigest, setupSteps, supertonicPlace, whisperPlace } from "./lib/speech-environment";
 import { nowSeconds, store } from "./lib/store";
 import { anyNodeShell, keptNodeToken, VOICE_PLACE, VOICE_SERVICE, voiceNodeNames, voiceNodeShell, voicePushStamp, voicesLaying, voicesManifest, voicesPack } from "./lib/voice-node";
 
@@ -173,6 +173,9 @@ function unitText(): string {
     `Environment=BMO_CARD_SERVICE=${VOICE_SERVICE}`,
     `Environment=SUPERTONIC_CACHE_DIR=%h/${supertonicPlace}`,
     `Environment=SUPERTONIC_MODEL_REVISION=${environment.supertonic.revision}`,
+    `Environment=WHISPER_CACHE_DIR=%h/${whisperPlace}`,
+    `Environment=WHISPER_MODEL=${environment.whisper.model}`,
+    `Environment=WHISPER_MODEL_REVISION=${environment.whisper.revision}`,
     "Environment=PYTHONUNBUFFERED=1",
     "Environment=TQDM_DISABLE=1",
     "Restart=always",

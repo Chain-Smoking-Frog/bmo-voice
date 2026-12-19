@@ -1,22 +1,26 @@
 #!/usr/bin/env python
-"""The speech server: a speech API in the shape of OpenAI's whose one model, `supertonic-rvc`, has Supertonic read a
-line and an installed RVC v2 voice give it its timbre (docs/voice-plan.md, 「The speech server」).
+"""The speech server: a speech API in the shape of OpenAI's whose one speaking model, `supertonic-rvc`, has Supertonic
+read a line and an installed RVC v2 voice give it its timbre, and which hears a spoken utterance with Whisper
+(docs/voice-plan.md, 「The speech server」).
 
 Every request carries the server's bearer token:
 
 - `POST /v1/audio/speech` `{model, voice, input, response_format?}`: the line as one unbroken OGG/Opus stream at
-  48 kHz, chunked, each piece on its way as soon as it is made; the answer's `Speech-Timing` header carries the
-  first piece's stage times and device as JSON;
+  48 kHz, or, as `pcm`, mono 16-bit little-endian samples at 24 kHz, chunked, each piece on its way as soon as it is
+  made; the answer's `Speech-Timing` header carries the first piece's stage times and device as JSON;
+- `POST /v1/audio/transcriptions?language=<code>`: a WAV body answered as `{text, seconds, timings}`, the text empty
+  where the sound holds nothing to hear;
 - `GET /v1/models`: the model;
 - `GET /v1/voices`: the installed voices' names;
 - `GET` and `POST /v1/card` `{use}`: whether the card may be used, read and set; a ban is answered once the card
   stands empty.
 
-The models stand up once when the server starts and stay: Supertonic on the processor, and the Applio converter's
-processor copy. While the node's card turn is held (`synth/card_turn.py`) a card copy of the converter and Supertonic's
+The models stand up once when the server starts and stay: Supertonic on the processor, the Applio converter's
+processor copy, and Whisper's processor copy beside its card copy in host memory. While the node's card turn is held (`synth/card_turn.py`) a card copy of the converter and Supertonic's
 card sessions stand on it: a piece is read and converted on the card where they stand ready and on the processor
 otherwise, a conversion alone waiting for a held card's weights to get there, and a step the card runs out of memory over is done on the processor for that
-piece alone. A card let go keeps the converter's card copy in host memory. One piece is made at a time: the lines in
+piece alone. A card let go keeps the converter's and Whisper's card copies in host memory. An utterance is heard on
+the card where Whisper's copy stands there and on the processor otherwise. One piece is made at a time: the lines in
 hand are served in turn and a new line's first piece first, so a line's first sound waits on its own first piece.
 
 The first bytes wait until the whole line has been read through, so an unsayable line is a `400 unsayable-input` and
@@ -34,6 +38,7 @@ import argparse
 import copy
 import gc
 import hmac
+import io
 import json
 import os
 import re
@@ -45,6 +50,7 @@ import textwrap
 import threading
 import time
 import tomllib
+import urllib.parse
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -58,6 +64,17 @@ from card_turn import CardTurn
 MODEL = "supertonic-rvc"
 # The rate every line is answered at: OGG/Opus takes no 40 kHz, which many RVC voices are made at.
 RATE = 48_000
+# The rate of the bare samples a line is answered in where `pcm` is asked.
+PCM_RATE = 24_000
+# The rate Whisper hears at.
+HEAR_RATE = 16_000
+# A sound none of whose 30 ms frames is louder than this (-55 dBFS) is heard as nothing, since Whisper makes up words
+# for silence.
+SILENT_RMS = 10 ** (-55 / 20)
+# The most seconds Whisper takes in one window; a longer sound is read window by window.
+HEAR_WINDOW_S = 30
+# A spoken utterance's WAV is bounded before it is read: five minutes at `HEAR_RATE`, 16 bit, mono.
+MOST_SOUND = 10 * 1024 * 1024
 # Where a line is cut into the sentences whose pitch is matched one by one, as they are read.
 SENTENCE_END = re.compile(r"(?<=[.?!…])\s+|\n+")
 SENTENCE_PAUSE = 0.25
@@ -224,6 +241,110 @@ def trimmed(audio):
 PAUSE = np.zeros(int(SENTENCE_PAUSE * RATE), dtype=np.float32)
 
 
+def heard_sound(raw: bytes):
+    """A WAV body as the samples Whisper hears: mono, at `HEAR_RATE`."""
+    try:
+        with sf.SoundFile(io.BytesIO(raw)) as file:
+            if file.format not in ("WAV", "WAVEX"):
+                raise Refused(400, "bad-request", "a sound to hear is a WAV")
+
+            sound, rate = file.read(dtype="float32", always_2d=True), file.samplerate
+    except sf.SoundFileError:
+        raise Refused(400, "bad-request", "a sound to hear is a WAV") from None
+
+    sound = sound.mean(axis=1)
+
+    return sound if rate == HEAR_RATE else soxr.resample(sound, rate, HEAR_RATE)
+
+
+def silent(sound) -> bool:
+    frame = HEAR_RATE * 30 // 1000
+    frames = sound[:len(sound) // frame * frame].reshape(-1, frame)
+
+    return not frames.size or float(np.sqrt(np.mean(frames ** 2, axis=1).max())) < SILENT_RMS
+
+
+class Hearer:
+    """Whisper, resident in two copies as the converter is: one on the processor, and one for the card that waits in
+    host memory while the card is away."""
+
+    def __init__(self, card: CardTurn) -> None:
+        self.card = card
+        self.features = None
+        self.processor_copy = None
+        self.card_copy = None
+        self.on_card = False
+        # Held while the card copy moves or hears.
+        self.card_lock = threading.Lock()
+        self.processor_lock = threading.Lock()
+
+    def load(self) -> None:
+        """Both copies read from the folder the setup fetched; nothing is downloaded here."""
+        import torch
+        from huggingface_hub import snapshot_download
+        from transformers import WhisperForConditionalGeneration, WhisperProcessor
+
+        folder = snapshot_download(os.environ["WHISPER_MODEL"], revision=os.environ["WHISPER_MODEL_REVISION"],
+                                   cache_dir=os.environ["WHISPER_CACHE_DIR"], local_files_only=True)
+        self.features = WhisperProcessor.from_pretrained(folder)
+        self.processor_copy = WhisperForConditionalGeneration.from_pretrained(folder, dtype=torch.float32)
+        self.card_copy = WhisperForConditionalGeneration.from_pretrained(folder, dtype=torch.float16)
+
+    def stand(self) -> None:
+        """The card copy moved onto the card and warmed on a second of nothing, so no utterance pays for it."""
+        import torch
+
+        with self.card_lock:
+            if self.on_card or not self.card.held():
+                return
+
+            try:
+                self.card_copy.to("cuda")
+                self._take_down(self.card_copy, np.zeros(HEAR_RATE, dtype=np.float32), None)
+                self.on_card = True
+                journal("the card hearer stands")
+            except Exception as failure:
+                self.card_copy.to("cpu")
+                torch.cuda.empty_cache()
+                journal(f"the card hearer did not stand up, so sound is heard on the processor: "
+                        f"{type(failure).__name__}: {failure}")
+
+    def park(self) -> None:
+        with self.card_lock:
+            if self.on_card:
+                self.card_copy.to("cpu")
+                self.on_card = False
+
+    def hear(self, sound, language: str | None) -> tuple[str, str]:
+        """The sound's words and the device they were heard on."""
+        if self.card.ready():
+            with self.card_lock:
+                if self.on_card and self.card.ready():
+                    try:
+                        return self._take_down(self.card_copy, sound, language), "card"
+                    except Exception as failure:
+                        if not out_of_card_memory(failure):
+                            raise
+
+                        journal("the card has no room; this utterance is heard on the processor")
+
+        with self.processor_lock:
+            return self._take_down(self.processor_copy, sound, language), "processor"
+
+    def _take_down(self, model, sound, language: str | None) -> str:
+        import torch
+
+        whole = {"truncation": False, "padding": "longest"} if len(sound) > HEAR_WINDOW_S * HEAR_RATE else {}
+        inputs = self.features(sound, sampling_rate=HEAR_RATE, return_tensors="pt", return_attention_mask=True,
+                               **whole).to(model.device, model.dtype)
+
+        with torch.inference_mode():
+            # Timestamps are what let a sound past one window be read on.
+            heard = model.generate(**inputs, task="transcribe", language=language, return_timestamps=True)
+
+        return self.features.batch_decode(heard, skip_special_tokens=True)[0].strip()
+
+
 class Job:
     """One line on its way: the pieces still to be made, the one made and waiting for its answer, and what
     the first piece took."""
@@ -308,7 +429,7 @@ class Producer(threading.Thread):
         self.queue: list[Job] = []
 
     def submit(self, job: Job) -> None:
-        job.woken = self._woken
+        job.woken = self.wake
 
         if self.service.card_allowed:
             self.service.card.want()
@@ -317,7 +438,7 @@ class Producer(threading.Thread):
             self.queue.append(job)
             self.cond.notify()
 
-    def _woken(self) -> None:
+    def wake(self) -> None:
         with self.cond:
             self.cond.notify_all()
 
@@ -422,6 +543,7 @@ class Service:
             os.environ.get("BMO_CARD_SERVICE", "voice"), Path(args.gpu_lock).expanduser(),
             on_ready=self.card_ready, on_yield=self.card_yield, log=journal,
         )
+        self.hearer = Hearer(self.card)
         self.producer = Producer(self)
 
     def load(self) -> None:
@@ -448,6 +570,7 @@ class Service:
         cpu.device = "cpu"
         cpu.gpu_name = None
         self.processor = Kept(cpu)
+        self.hearer.load()
         warm = self._warm_voice()
 
         if warm is not None:
@@ -471,8 +594,8 @@ class Service:
 
     def card_ready(self) -> None:
         """The turn's weights go on the card: the parked converter moves back, or one stands up, warmed onto the
-        first installed voice so no line pays its reading while the card is held. The card reader then stands up on
-        a thread of its own, so no piece waits for it."""
+        first installed voice so no line pays its reading while the card is held. The card reader and the card hearer
+        then stand up on threads of their own, so no piece waits for them."""
         converter, self.parked_converter = self.parked_converter, None
 
         if converter is None:
@@ -486,14 +609,16 @@ class Service:
 
         self.card_converter = converter
         threading.Thread(target=self._stand_reader, daemon=True, name="card-reader").start()
+        threading.Thread(target=self.hearer.stand, daemon=True, name="card-hearer").start()
 
     def card_yield(self) -> None:
         """Everything of the server comes off the card before its lock is let go: a reader standing up or reading is
-        waited for and dropped, then the converter is parked."""
+        waited for and dropped, then the hearer's card copy and the converter are parked."""
         import torch
 
         with self.reader_lock:
             self.card_reader = None
+            self.hearer.park()
 
             if self.card_converter is not None:
                 move_converter(self.card_converter, "cpu")
@@ -689,7 +814,38 @@ class Service:
         else:
             self.card.forbid()
 
-    def asked(self, request) -> tuple[Voice, str]:
+    def hear(self, raw: bytes, query: str) -> dict:
+        fields = urllib.parse.parse_qs(query, keep_blank_values=True)
+
+        if set(fields) - {"language"}:
+            raise Refused(400, "bad-request", "a hearing's query names its language alone")
+
+        language = fields.get("language", [None])[0]
+        sound = heard_sound(raw)
+        text, device, began = "", "none", time.monotonic()
+
+        if not silent(sound):
+            if self.card_allowed:
+                self.card.want()
+
+            try:
+                text, device = self.hearer.hear(sound, language)
+            except ValueError as why:
+                raise Refused(400, "bad-request", str(why)) from None
+            except Exception as failure:
+                journal(f"hearing failed: {type(failure).__name__}: {failure}")
+                raise Refused(500, "hearing-failed", "the sound could not be heard") from None
+            finally:
+                # The maker alone rests the turn, and it is woken to do so where no line is in hand.
+                self.producer.wake()
+
+        hear_ms = round((time.monotonic() - began) * 1000)
+        journal(f"heard {len(sound) / HEAR_RATE:.2f}s of sound in {hear_ms} ms on {device}")
+
+        return {"text": text, "seconds": round(len(sound) / HEAR_RATE, 3),
+                "timings": {"hearMs": hear_ms, "device": device}}
+
+    def asked(self, request) -> tuple[Voice, str, str]:
         if not isinstance(request, dict) or set(request) - FIELDS:
             raise Refused(400, "bad-request", f"a request is a JSON object of {', '.join(sorted(FIELDS))}")
 
@@ -700,10 +856,11 @@ class Service:
         if request["model"] != MODEL:
             raise Refused(400, "unknown-model", f"there is no model {request['model']}; the model is {MODEL}")
 
-        if request.get("response_format") not in (None, "opus"):
-            raise Refused(400, "unsupported-format", "the speech server answers opus alone")
+        if request.get("response_format") not in (None, "opus", "pcm"):
+            raise Refused(400, "unsupported-format", "the speech server answers opus or pcm")
 
-        return voice_named(self.voices, request["voice"]), request["input"]
+        return (voice_named(self.voices, request["voice"]), request["input"],
+                request.get("response_format") or "opus")
 
 
 class OggWriter:
@@ -759,8 +916,7 @@ class OggWriter:
     def finish(self) -> None:
         self.file.close()
         self._chunk()
-        self.out.write(b"0\r\n\r\n")
-        self.out.flush()
+        end_chunks(self.out)
 
     def _chunk(self) -> None:
         if not self.buffer:
@@ -768,8 +924,35 @@ class OggWriter:
 
         chunk = bytes(self.buffer)
         self.buffer.clear()
-        self.out.write(b"%X\r\n" % len(chunk) + chunk + b"\r\n")
-        self.out.flush()
+        send_chunk(self.out, chunk)
+
+
+class PcmWriter:
+    """The line's sound as bare 16-bit little-endian mono samples at `PCM_RATE`, a chunk a piece."""
+
+    def __init__(self, out) -> None:
+        self.out = out
+
+    def piece(self, audio) -> None:
+        samples = np.clip(soxr.resample(audio, RATE, PCM_RATE), -1, 1)
+        send_chunk(self.out, (samples * 32767).astype("<i2").tobytes())
+
+    def finish(self) -> None:
+        end_chunks(self.out)
+
+
+def send_chunk(out, data: bytes) -> None:
+    out.write(b"%X\r\n" % len(data) + data + b"\r\n")
+    out.flush()
+
+
+def end_chunks(out) -> None:
+    out.write(b"0\r\n\r\n")
+    out.flush()
+
+
+# What each `response_format` is written with and answered as.
+FORMATS = {"opus": (OggWriter, "audio/ogg"), "pcm": (PcmWriter, "audio/pcm")}
 
 
 def handler(service: Service):
@@ -815,15 +998,18 @@ def handler(service: Service):
             elif self.path == "/v1/card":
                 self.answer_json(200, {"use": service.card_allowed})
             else:
-                self.refuse(Refused(404, "not-found", "GET /v1/models, /v1/voices or /v1/card, or POST /v1/audio/speech"))
+                self.refuse(Refused(404, "not-found", "GET /v1/models, /v1/voices or /v1/card"))
 
         def do_POST(self) -> None:
+            url = urllib.parse.urlsplit(self.path)
+            hearing = url.path == "/v1/audio/transcriptions"
+            most = MOST_SOUND if hearing else MOST_BODY
             size = int(self.headers.get("Content-Length") or 0)
 
-            if size <= 0 or size > MOST_BODY:
+            if size <= 0 or size > most:
                 # The unread body would stand in front of the next request on this connection.
                 self.close_connection = True
-                return self.refuse(Refused(400, "bad-request", f"a request body is JSON of at most {MOST_BODY} bytes"))
+                return self.refuse(Refused(400, "bad-request", f"a request body is at most {most} bytes"))
 
             # Read whole before anything is answered: a reply sent while the caller is still writing resets the
             # connection.
@@ -831,6 +1017,12 @@ def handler(service: Service):
 
             if not self.allowed():
                 return
+
+            if hearing:
+                try:
+                    return self.answer_json(200, service.hear(raw, url.query))
+                except Refused as refused:
+                    return self.refuse(refused)
 
             try:
                 request = json.loads(raw)
@@ -841,15 +1033,15 @@ def handler(service: Service):
                 return self.card_policy(request)
 
             if self.path != "/v1/audio/speech":
-                return self.refuse(Refused(404, "not-found", "POST /v1/audio/speech or /v1/card"))
+                return self.refuse(Refused(404, "not-found", "POST /v1/audio/speech, /v1/audio/transcriptions or /v1/card"))
 
             try:
-                voice, text = service.asked(request)
+                voice, text, format = service.asked(request)
                 service.unsayable(text)
             except Refused as refused:
                 return self.refuse(refused)
 
-            self.speak(voice, text)
+            self.speak(voice, text, format)
 
         def card_policy(self, request) -> None:
             if not isinstance(request, dict) or set(request) - CARD_FIELDS or not isinstance(request.get("use"), bool):
@@ -858,7 +1050,7 @@ def handler(service: Service):
             service.set_card(request["use"])
             self.answer_json(200, {"use": service.card_allowed})
 
-        def speak(self, voice: Voice, text: str) -> None:
+        def speak(self, voice: Voice, text: str, format: str) -> None:
             """The line answered as one stream: the first piece waits for the whole line to be read through,
             every piece after it goes out as it is made, and a failure or a caller that goes away after the
             first byte leaves the stream unterminated."""
@@ -888,13 +1080,14 @@ def handler(service: Service):
             timing = dict(job.timing)
             timing["firstMs"] = round((time.monotonic() - began) * 1000)
             self.send_response(200)
-            self.send_header("Content-Type", "audio/ogg")
+            writer_class, kind = FORMATS[format]
+            self.send_header("Content-Type", kind)
             self.send_header("Transfer-Encoding", "chunked")
             self.send_header("Speech-Timing", json.dumps(timing))
             self.end_headers()
 
             cut = False
-            writer = OggWriter(self.wfile)
+            writer = writer_class(self.wfile)
 
             try:
                 writer.piece(first)

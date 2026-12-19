@@ -31,7 +31,7 @@
 |---|---|---|
 | 音声 API サーバーが読み上げに使う Supertonic 3 | `synth/speech.toml` が固定するリビジョンの [`Supertone/supertonic-3`](https://huggingface.co/Supertone/supertonic-3)。サーバーの `setup` が取得します | OpenRAIL-M |
 | 音声 API サーバーの RVC 変換器 Applio | `synth/speech.toml` が固定するコミットの [`IAHispano/Applio`](https://github.com/IAHispano/Applio) | MIT |
-| 文字起こしと声の測定に使う Whisper | [`openai/whisper-large-v3-turbo`](https://huggingface.co/openai/whisper-large-v3-turbo) | MIT |
+| 音声 API サーバーの聞き取り、文字起こしと声の測定に使う Whisper | [`openai/whisper-large-v3-turbo`](https://huggingface.co/openai/whisper-large-v3-turbo) | MIT |
 | 学習済みの声（RVC モデル） | 自分で学習したもの、またはインストール時に取得する BMO の声 [`ahas-io/bmo-voice`](https://huggingface.co/ahas-io/bmo-voice) | その Hugging Face ページの記載どおり |
 
 ## フォルダ

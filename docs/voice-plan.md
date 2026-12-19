@@ -320,9 +320,9 @@ caller does with the sound is the caller's.
 
 ## The speech server
 
-- **It is a speech API in the shape of OpenAI's,** `synth/voice-speech.py`, whose one model is `supertonic-rvc`:
-  Supertonic 3 reads the line in one of its built-in voices and Applio's RVC v2 converter gives it an installed
-  voice's timbre. The engine's speech API forwards every model to it (`docs/boundary-api.md`, 「The speech API」), and any
+- **It is a speech API in the shape of OpenAI's,** `synth/voice-speech.py`, whose one speaking model is
+  `supertonic-rvc`: Supertonic 3 reads the line in one of its built-in voices and Applio's RVC v2 converter gives it an
+  installed voice's timbre. It also hears a spoken utterance with Whisper large-v3-turbo. The engine's speech API forwards every model to it (`docs/boundary-api.md`, 「The speech API」), and any
   client of that shape may call it.
 - **It listens on the address `[speech_server]` names,** on each voice node's loopback, over plain HTTP, and is
   reached only through that node's shell: the engine and the scripts ask it from the node. Every call
@@ -331,14 +331,15 @@ caller does with the sound is the caller's.
 
 | Route | What it answers |
 |---|---|
-| `POST /v1/audio/speech` with `model`, `voice`, `input`, `response_format?` | the line as one unbroken chunked OGG/Opus stream at 48 kHz, each piece out as it is made; `opus` is the one format; the `Speech-Timing` header carries the first piece's stage times and device as JSON |
+| `POST /v1/audio/speech` with `model`, `voice`, `input`, `response_format?` | the line as one chunked stream, each piece out as it is made: `opus`, the default, an unbroken OGG/Opus stream at 48 kHz (`audio/ogg`); `pcm` mono 16-bit little-endian samples at 24 kHz (`audio/pcm`); the `Speech-Timing` header carries the first piece's stage times and device as JSON |
+| `POST /v1/audio/transcriptions?language=<code>` with a WAV body of at most 10 MiB | `{text, seconds, timings: {hearMs, device}}`: what was heard, the sound's length and what the hearing took; `language` left out is detected; a sound none of whose 30 ms frames is louder than -55 dBFS answers an empty `text` with no model asked (`device` `none`) |
 | `GET /v1/models` | the list, `supertonic-rvc` alone |
 | `GET /v1/voices` | `voices`, the installed voices' names |
 | `GET` and `POST /v1/card` with `use` | whether the card may be used, read and set; a ban is answered once the card stands empty |
 
 - **A refusal is `{"error": {"code", "message"}}`:** `unauthorized` (401), `bad-request` (400), `unknown-model`
   (400), `unsupported-format` (400), `unsayable-input` (400, characters Supertonic reads none of),
-  `voice-not-installed` (404) and `speaking-failed` (500).
+  `voice-not-installed` (404), `speaking-failed` (500) and `hearing-failed` (500).
 - **A voice is installed by name,** a folder holding the RVC `model.pth`, its `model.index` and `voice.toml`:
   `engine = "supertonic-rvc"`, `base_voice` (the Supertonic voice that reads), `language` (the language Supertonic
   reads in), `f0_median_hz` (the median pitch of the voice), `index_rate` and `protect` (RVC's own). The folders are
@@ -354,12 +355,14 @@ caller does with the sound is the caller's.
   has its silent start and end cut, at 40 dB below its own peak, is kept under a peak of 0.95 on its own, and the
   pieces are joined with a pause of a quarter of a second.
 - **The models stand up once, when the server starts,** and stay: Supertonic on the processor at four threads, and
-  the Applio converter's processor copy, both warmed onto the first installed voice. While the node's card turn is held
-  a card copy of the converter and Supertonic's card sessions stand on the card: a piece is read and converted there
+  the Applio converter's processor copy, both warmed onto the first installed voice, and Whisper in two copies, the
+  processor's and the card's, the latter waiting in host memory. While the node's card turn is held
+  a card copy of the converter, Supertonic's card sessions and Whisper's card copy stand on the card: an utterance is
+  heard there where that copy stands and on the processor otherwise, one the card has no room for among them. A piece is read and converted there
   where they stand ready and on the processor otherwise, a conversion alone waiting while a held card's weights get
   there, and a step the card runs out of
-  memory over is done on the processor for that piece alone. A card let go keeps the converter's card copy in host
-  memory, so it comes back without being read again. One piece is made at a time: the lines in hand are served in turn and a new line's first piece
+  memory over is done on the processor for that piece alone. A card let go keeps the converter's and Whisper's card copies in host
+  memory, so they come back without being read again. One piece is made at a time: the lines in hand are served in turn and a new line's first piece
   first, so a line's first sound waits on its own first piece. The line's words are never logged; its whole time,
   piece count and devices go to the journal.
 - **The answer streams as it is made,** its OGG pages held 100 ms at most (libsndfile's OGG page latency). The
@@ -398,7 +401,8 @@ caller does with the sound is the caller's.
     process」) — while `health` answers `stopped` as long as the card stands banned; `placed` reads the list.
 - **The unit** declares the server to the node's card arbiter as `BMO_CARD_SERVICE=voice`.
 - **What it takes of a card:** the converter's copy and the card sessions take about 2.1 GB of the card together and
-  stand there only while the turn is held. The card declaration (`weights/voice.card.toml`) asks 1 MiB and yields by its `process`:
+  stand there only while the turn is held; Whisper's card copy adds about 1.6 GB. Whisper's two copies take about
+  5 GB of the node's memory. The card declaration (`weights/voice.card.toml`) asks 1 MiB and yields by its `process`:
   the server speaks on the processor where no turn comes, so its demands are never queued behind the card's free
   memory, and the master stops and starts it through the adapter rather than unloading units it does not have.
 

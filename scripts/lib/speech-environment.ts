@@ -11,6 +11,7 @@ import { VOICE_PLACE } from "./voice-node";
 interface Environment {
   applio: { repository: string; commit: string; requirements: string; torch_index: string; python: string };
   supertonic: { version: string; onnxruntime_gpu: string; revision: string };
+  whisper: { model: string; revision: string };
 }
 
 export const environment = Bun.TOML.parse(readFileSync(join(releaseRoot, "synth/speech.toml"), "utf8")) as Environment;
@@ -18,6 +19,7 @@ export const environment = Bun.TOML.parse(readFileSync(join(releaseRoot, "synth/
 // Where the environment stands under the account's home on the node.
 export const applioPlace = `${VOICE_PLACE}/applio`;
 export const supertonicPlace = `${VOICE_PLACE}/supertonic`;
+export const whisperPlace = `${VOICE_PLACE}/whisper`;
 
 // The machine's own certificate store. A node may stand behind a proxy that signs what it passes with a certificate
 // only that store trusts, so the downloads are made to trust it rather than the bundles uv and Python carry.
@@ -25,7 +27,7 @@ const systemCerts = "/etc/ssl/certs/ca-certificates.crt";
 
 // The setup's steps, run in the voice's place on the node.
 export function setupSteps(): string {
-  const { applio, supertonic } = environment;
+  const { applio, supertonic, whisper } = environment;
 
   return [
     // uv into the account where it is missing, nothing written to the account's shell profile.
@@ -44,9 +46,10 @@ export function setupSteps(): string {
       // build is written anew over what its removal took.
       "~/.local/bin/uv pip uninstall --python .venv/bin/python onnxruntime",
       `~/.local/bin/uv pip install --python .venv/bin/python --reinstall-package onnxruntime-gpu onnxruntime-gpu==${supertonic.onnxruntime_gpu}`,
-      // Applio's embedder and pitch models, then Supertonic's, so no line waits on a download.
+      // Applio's embedder and pitch models, then Supertonic's and Whisper's, so no call waits on a download.
       ".venv/bin/python -m rvc.lib.tools.prerequisites_download --models",
       `SUPERTONIC_CACHE_DIR="$HOME/${supertonicPlace}" SUPERTONIC_MODEL_REVISION=${supertonic.revision} .venv/bin/python -c "from supertonic import TTS; TTS()"`,
+      `.venv/bin/python -c "from huggingface_hub import snapshot_download; snapshot_download('${whisper.model}', revision='${whisper.revision}', cache_dir='$HOME/${whisperPlace}', allow_patterns=['*.json', '*.txt', 'model.safetensors'])"`,
     ].join(" && ")})`,
   ].join(" && ");
 }

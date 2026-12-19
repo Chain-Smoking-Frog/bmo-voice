@@ -199,8 +199,24 @@ pub struct Sound {
   pub rest: Pieces,
 }
 
+/// The sound a line is asked in of the speech server on a node: OGG/Opus, or bare 16-bit mono samples at 24 kHz.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SoundFormat {
+  Opus,
+  Pcm,
+}
+
+impl SoundFormat {
+  fn asked(self) -> &'static str {
+    match self {
+      Self::Opus => "opus",
+      Self::Pcm => "pcm",
+    }
+  }
+}
+
 /// A line asked of the speech server on a node, answered as soon as its first sound is there: where the server
-/// refuses it, answers no Ogg sound, or does not answer within the speech answer's clock, that is the failure, and
+/// refuses it, answers Opus asked of it with no Ogg sound, or does not answer within the speech answer's clock, that is the failure, and
 /// otherwise the sound comes on as it is made. The node call is ended as `rest` is let go of.
 pub async fn speak_stream(
   address: &str,
@@ -208,8 +224,9 @@ pub async fn speak_stream(
   model: &str,
   voice: &str,
   input: &str,
+  format: SoundFormat,
 ) -> Result<Sound, Unspoken> {
-  let body = json!({ "model": model, "voice": voice, "input": input, "response_format": "opus" });
+  let body = json!({ "model": model, "voice": voice, "input": input, "response_format": format.asked() });
   let url = format!("{}/v1/audio/speech", address.trim_end_matches('/'));
   let mut rest = node::speech_stream(node, "POST", &url, Some(body.to_string().into_bytes()));
   let mut timing = None;
@@ -232,7 +249,7 @@ pub async fn speak_stream(
     }
   };
 
-  if !first.starts_with(b"OggS") {
+  if format == SoundFormat::Opus && !first.starts_with(b"OggS") {
     return Err(unanswered(format!("the speech API at {address} answered with no Ogg/Opus sound")));
   }
 

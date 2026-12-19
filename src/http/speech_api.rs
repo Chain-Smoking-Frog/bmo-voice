@@ -173,17 +173,24 @@ async fn forwarded(context: &Arc<Context>, asked: &NewSpeech) -> Result<Forwarde
     .map_err(|why| Refused::failed(format!("on {node}: {why}")))?;
 
   let called = Instant::now();
-  let sound = api::speak_stream(&server.address, &shell, &asked.model, &asked.voice, &asked.input)
-    .await
-    .map_err(|refused| {
-      let why = format!("on {node}: {}", refused.why);
+  let sound = api::speak_stream(
+    &server.address,
+    &shell,
+    &asked.model,
+    &asked.voice,
+    &asked.input,
+    api::SoundFormat::Opus,
+  )
+  .await
+  .map_err(|refused| {
+    let why = format!("on {node}: {}", refused.why);
 
-      match refused.status {
-        Some(StatusCode::BAD_REQUEST) => Refused::bad_request(why),
-        Some(StatusCode::NOT_FOUND) => Refused::not_found(why),
-        _ => Refused::failed(why),
-      }
-    })?;
+    match refused.status {
+      Some(StatusCode::BAD_REQUEST) => Refused::bad_request(why),
+      Some(StatusCode::NOT_FOUND) => Refused::not_found(why),
+      _ => Refused::failed(why),
+    }
+  })?;
   let mut timing = sound
     .timing
     .as_deref()

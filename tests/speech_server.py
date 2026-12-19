@@ -4,7 +4,8 @@ arbiter stood in for by a ticket server of these tests' own: a call without the 
 voice and the server's own model are spoken; a line is answered as a chunked 48 kHz OGG/Opus stream whose first
 sound arrives while a later sentence is still being made, each piece shifted to the voice's pitch and the models
 read once; a piece is read on the card once the card reader stands there, and on the processor while it loads or
-where the card has no room, and a card let go keeps nothing of either model; a folder put in the voices folder is a voice from then on; the card is held through the node's turn and
+where the card has no room, and a card let go keeps nothing of either model; an utterance is heard by Whisper, stood
+in for too, on the card or on the processor, silence as nothing; a line is answered as bare samples where asked; a folder put in the voices folder is a voice from then on; the card is held through the node's turn and
 let go when the arbiter asks, the pieces going to the processor meanwhile; lines are made by turns; a caller that
 goes away stops its line; and the card may be banned and allowed again over `GET`·`POST /v1/card`.
 
@@ -37,6 +38,7 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
+import numpy as np
 import soundfile as sf
 
 HERE = Path(__file__).resolve().parent
@@ -160,10 +162,73 @@ class InferenceSession:
 """
 
 TORCH = """
+import contextlib
+
+float32, float16 = "float32", "float16"
+inference_mode = contextlib.nullcontext
+
+
 class cuda:
     @staticmethod
     def empty_cache():
         pass
+"""
+
+HUGGINGFACE_HUB = """
+def snapshot_download(model, revision, cache_dir, local_files_only):
+    assert local_files_only
+    return f"{cache_dir}/{model}/{revision}"
+"""
+
+TRANSFORMERS = """
+import json
+import os
+
+
+def said(**entry):
+    with open(os.environ["STOOD_IN_LOG"], "a") as log:
+        log.write(json.dumps(entry) + "\\n")
+
+
+class Features(dict):
+    def to(self, device, dtype):
+        return self
+
+
+class WhisperProcessor:
+    @classmethod
+    def from_pretrained(cls, folder):
+        return cls()
+
+    def __call__(self, sound, sampling_rate, return_tensors, return_attention_mask, **whole):
+        return Features(samples=len(sound), rate=sampling_rate, whole=bool(whole))
+
+    def batch_decode(self, heard, skip_special_tokens):
+        return [f" heard {heard} samples "]
+
+
+class WhisperForConditionalGeneration:
+    def __init__(self, dtype):
+        self.device, self.dtype = "cpu", dtype
+
+    @classmethod
+    def from_pretrained(cls, folder, dtype):
+        return cls(dtype)
+
+    def to(self, device):
+        said(whisper_moved=device)
+        self.device = device
+
+    def generate(self, samples, rate, whole, task, language, return_timestamps):
+        if language == "xx":
+            raise ValueError("Unsupported language: xx")
+
+        if self.device == "cuda" and os.path.exists("hearer-full"):
+            raise RuntimeError("CUDA out of memory")
+
+        said(hearing=samples, on=self.device, dtype=self.dtype, language=language, whole=whole)
+
+        return samples
 """
 
 CONFIG = """
@@ -713,6 +778,8 @@ class SpeechServerTest(unittest.TestCase):
         self.write("stand-in/supertonic/core.py", CORE)
         self.write("stand-in/onnxruntime/__init__.py", ONNXRUNTIME)
         self.write("stand-in/torch/__init__.py", TORCH)
+        self.write("stand-in/huggingface_hub/__init__.py", HUGGINGFACE_HUB)
+        self.write("stand-in/transformers/__init__.py", TRANSFORMERS)
         self.write("stand-in/rvc/__init__.py", "")
         self.write("stand-in/rvc/infer/__init__.py", "")
         self.write("stand-in/rvc/infer/infer.py", CONVERTER)
@@ -762,7 +829,8 @@ class SpeechServerTest(unittest.TestCase):
         env.update(PYTHONPATH=str(self.room / "stand-in"), PYTHONDONTWRITEBYTECODE="1",
                    STOOD_IN_LOG=str(self.log), STOOD_IN_LOCK=str(self.lock),
                    STOOD_IN_RELEASE=str(self.release), STOOD_IN_HOLD1=str(self.room / "hold1"),
-                   CARD_TURN_PORT=port, BMO_CARD_SERVICE="voice")
+                   CARD_TURN_PORT=port, BMO_CARD_SERVICE="voice", WHISPER_CACHE_DIR=str(self.room / "whisper"),
+                   WHISPER_MODEL="stood-in/whisper", WHISPER_MODEL_REVISION="a-revision")
         server = subprocess.Popen(
             [sys.executable, str(SERVER), "--voices", str(self.voices), "--applio", str(self.applio),
              "--token-file", str(self.room / "speech.token"), "--listen", "127.0.0.1", "--port", "0",
@@ -1187,6 +1255,115 @@ class SpeechServerTest(unittest.TestCase):
         connection.close()
 
         self.assertEqual([one["card"] for one in self.converts()], [True])
+
+    def hear(self, sound: bytes, query: str = "?language=ko", token: str = TOKEN) -> tuple[int, dict]:
+        request = urllib.request.Request(f"{self.address}/v1/audio/transcriptions{query}", data=sound,
+                                         headers={"Content-Type": "audio/wav", "Authorization": f"Bearer {token}"})
+
+        try:
+            with urllib.request.urlopen(request) as answer:
+                return answer.status, json.loads(answer.read())
+        except urllib.error.HTTPError as refused:
+            with refused:
+                return refused.code, json.loads(refused.read())
+
+    def spoken(self, seconds: float = 1.5, level: float = 0.2) -> bytes:
+        """A stereo 48 kHz WAV of this length and level, so the server has to mix and resample it."""
+        wav = io.BytesIO()
+        sf.write(wav, np.full((int(48_000 * seconds), 2), level, dtype=np.float32), 48_000, format="WAV")
+
+        return wav.getvalue()
+
+    def hearings(self) -> list[tuple[int, str]]:
+        """Every hearing but the card hearer's own warming, with the device it was made on."""
+        return [(one["hearing"], one["on"]) for one in self.asked()
+                if "hearing" in one and not (one["language"] is None and one["hearing"] == 16_000)]
+
+    def test_an_utterance_is_heard_on_the_card(self) -> None:
+        self.start()
+        self.assertTrue(self.journalled("the card hearer stands"))
+
+        status, heard = self.hear(self.spoken())
+
+        self.assertEqual((status, heard["text"], heard["seconds"]), (200, "heard 24000 samples", 1.5), heard)
+        self.assertEqual(heard["timings"]["device"], "card")
+        self.assertIsInstance(heard["timings"]["hearMs"], int)
+        said = [one for one in self.asked() if "hearing" in one][-1]
+        self.assertEqual((said["language"], said["dtype"], said["whole"]), ("ko", "float16", False))
+
+        self.hear(self.spoken(seconds=31), "")
+        said = [one for one in self.asked() if "hearing" in one][-1]
+        self.assertEqual((said["language"], said["whole"]), (None, True))
+
+    def test_an_utterance_is_heard_on_the_processor_once_the_card_is_given_up(self) -> None:
+        self.start()
+        self.assertTrue(self.journalled("the card hearer stands"))
+
+        self.assertEqual(self.call("/v1/card", {"use": False})[0], 200)
+
+        self.assertEqual(self.logged("whisper_moved"), ["cuda", "cpu"])
+        self.assertEqual(self.hear(self.spoken())[1]["timings"]["device"], "processor")
+        self.assertEqual(self.hearings(), [(24_000, "cpu")])
+
+    def test_silence_is_heard_as_nothing(self) -> None:
+        self.start()
+
+        status, heard = self.hear(self.spoken(level=0.001))
+
+        self.assertEqual((status, heard["text"], heard["seconds"]), (200, "", 1.5))
+        self.assertEqual(self.hearings(), [])
+
+    def test_a_card_out_of_memory_hears_that_utterance_on_the_processor(self) -> None:
+        self.start()
+        self.assertTrue(self.journalled("the card hearer stands"))
+        (self.applio / "hearer-full").touch()
+
+        self.assertEqual(self.hear(self.spoken())[1]["timings"]["device"], "processor")
+
+        (self.applio / "hearer-full").unlink()
+        self.assertEqual(self.hear(self.spoken())[1]["timings"]["device"], "card")
+
+    def test_a_hearing_brings_the_card_back_and_leaves_the_turn_resting(self) -> None:
+        self.start(grants_rest=False)
+        self.assertTrue(self.journalled("the card hearer stands"))
+        self.assertTrue(until(lambda: self.arbiter.count("PATCH", "/tickets", resting=True) == 1))
+        self.arbiter.told_to_give_way("comfyui")
+        self.assertTrue(until(lambda: self.arbiter.saw("POST", "/tickets", rest=True) is not None))
+
+        self.assertEqual(self.hear(self.spoken())[0], 200)
+
+        self.assertTrue(until(lambda: self.arbiter.count("PATCH", "/tickets", resting=True) == 2))
+
+    def test_what_cannot_be_heard_is_refused(self) -> None:
+        self.start()
+
+        for answered, status, code in (
+            (self.hear(b"not a sound"), 400, "bad-request"),
+            (self.hear(self.spoken(), "?language=xx"), 400, "bad-request"),
+            (self.hear(self.spoken(), "?prompt=a"), 400, "bad-request"),
+            (self.hear(self.spoken(), token="another"), 401, "unauthorized"),
+        ):
+            self.assertEqual((answered[0], answered[1]["error"]["code"]), (status, code))
+
+    def test_a_line_asked_as_pcm_is_bare_24_khz_samples_from_its_first_piece_on(self) -> None:
+        self.start()
+
+        connection = http.client.HTTPConnection("127.0.0.1", urllib.parse.urlparse(self.address).port)
+        body = json.dumps({"model": "supertonic-rvc", "voice": "tester", "input": "One. Two wait.",
+                           "response_format": "pcm"})
+        connection.request("POST", "/v1/audio/speech", body, {"Authorization": f"Bearer {TOKEN}"})
+        answer = connection.getresponse()
+        heard = answer.read(2)
+        self.release.touch()
+        heard += answer.read()
+        connection.close()
+
+        self.assertEqual((answer.status, answer.headers["Content-Type"]), (200, "audio/pcm"))
+        self.assertIn("firstMs", json.loads(answer.headers["Speech-Timing"]))
+        samples = np.frombuffer(heard, dtype="<i2")
+        # Two pieces of a tenth of a second each and the pause between them.
+        self.assertAlmostEqual(len(samples) / 24_000, 0.45, delta=0.03)
+        self.assertAlmostEqual(int(samples.max()) / 32767, 0.2, delta=0.03)
 
     def test_the_card_may_be_banned_and_allowed_again(self) -> None:
         self.start()

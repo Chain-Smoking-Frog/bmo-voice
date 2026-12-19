@@ -17,3 +17,8 @@ python = "3.12"
 version = "1.3.1"
 onnxruntime_gpu = "1.26.0"
 revision = "724fb5abbf5502583fb520898d45929e62f02c0b"
+
+# Whisper (MIT), what the server hears an utterance with, run by the transformers Applio's requirements pin.
+[whisper]
+model = "openai/whisper-large-v3-turbo"
+revision = "41f01f3fe87f28c78e2fbf8b568835947dd65ed9"

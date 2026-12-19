@@ -21,7 +21,8 @@ use base64::engine::general_purpose::STANDARD;
 use bmo_voice::context::Clocks;
 use bmo_voice::http::{Served, router};
 use bmo_voice::settings::Settings;
-use bmo_voice::speech::node::WORK;
+use bmo_voice::speech::api::{self, SoundFormat};
+use bmo_voice::speech::node::{WORK, node_shell};
 use bmo_voice::store;
 use futures_util::StreamExt;
 use sea_orm::ConnectionTrait;
@@ -114,6 +115,10 @@ async fn speech(
 
   if body["voice"] == "slow" {
     std::future::pending::<()>().await;
+  }
+
+  if body["response_format"] == "pcm" || body["voice"] == "bare" {
+    return vec![1_u8, 0, 2, 0].into_response();
   }
 
   if body["voice"] == "nobody" {
@@ -724,4 +729,23 @@ async fn a_caller_that_goes_after_the_first_sound_ends_the_call_and_gives_the_ca
 
   until("the card outlived its caller", async || *stand.given.lock().unwrap() == [101]).await;
   until("the call outlived its caller", async || left_on(&node).is_empty()).await;
+}
+
+#[tokio::test]
+async fn a_line_asked_of_a_node_as_pcm_comes_as_bare_samples_where_opus_must_be_ogg() {
+  let scratch = Scratch::new().await;
+  let server = Arc::new(Server::default());
+  let at = speech_server(Arc::clone(&server)).await;
+  let (served, _node) = served_on_nodes(&scratch, at, None, &["node-a"]).await;
+  let context = &served.context;
+  let shell = node_shell(&context.units, "node-a".to_owned(), &context.clocks)
+    .await
+    .expect("the node's shell");
+  let address = format!("http://{at}");
+  let asked = async |format| api::speak_stream(&address, &shell, "model-b", "bare", INPUT, format).await;
+  let sound = asked(SoundFormat::Pcm).await.unwrap_or_else(|why| panic!("{why}"));
+
+  assert_eq!(sound.first, [1, 0, 2, 0]);
+  assert_eq!(server.asked.lock().unwrap()[0].1["response_format"], "pcm");
+  assert!(asked(SoundFormat::Opus).await.is_err());
 }
