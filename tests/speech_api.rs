@@ -7,6 +7,7 @@
 use std::collections::{BTreeSet, HashMap};
 use std::net::SocketAddr;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -55,6 +56,8 @@ async fn serve(router: Router) -> SocketAddr {
 struct Server {
   asked: Mutex<Vec<(Option<String>, Value)>>,
   release: tokio::sync::Notify,
+  /// Set once a sound sent in halves is let go of.
+  let_go: Arc<AtomicBool>,
   /// Each hearing's content type, query and sound.
   heard: Mutex<Vec<(String, String, Vec<u8>)>>,
 }
@@ -88,13 +91,23 @@ async fn hearing(
 
 const TIMING: &str = r#"{"firstMs":7,"devices":["card"]}"#;
 
+struct Dropped(Arc<AtomicBool>);
+
+impl Drop for Dropped {
+  fn drop(&mut self) {
+    self.0.store(true, Ordering::SeqCst);
+  }
+}
+
 fn in_halves(server: &Arc<Server>, whole: bool) -> Response {
   let sound = sound();
   let half = sound.len() / 2;
   let server = Arc::clone(server);
+  let guard = Arc::new(Dropped(Arc::clone(&server.let_go)));
   let pieces = futures_util::stream::unfold(0, move |step| {
     let sound = sound.clone();
     let server = Arc::clone(&server);
+    let _held = Arc::clone(&guard);
 
     async move {
       match step {
@@ -923,6 +936,18 @@ async fn a_line_is_said_by_its_voices_name_as_spoken_words_from_its_first_sound_
 
   assert_eq!(heard, self::sound());
 
+  // A caller that goes after the first sound closes the call of the speech API.
+  server.let_go.store(false, Ordering::SeqCst);
+
+  let answer = posted(&engine, "/speech-streams", "application/json", asked("talker", "Again.")).await;
+  let mut sound = answer.into_body().into_data_stream();
+
+  sound.next().await.expect("a first piece").expect("it reads");
+  assert!(!server.let_go.load(Ordering::SeqCst), "the call was closed while its caller listened");
+  drop(sound);
+
+  until("the call outlived its caller", async || server.let_go.load(Ordering::SeqCst)).await;
+
   {
     let asked = server.asked.lock().unwrap();
     let said = asked[0].1["input"].as_str().expect("words");
@@ -942,7 +967,7 @@ async fn a_line_is_said_by_its_voices_name_as_spoken_words_from_its_first_sound_
 
   {
     let asked = server.asked.lock().unwrap();
-    let said = asked[1].1["input"].as_str().expect("words");
+    let said = asked[2].1["input"].as_str().expect("words");
 
     assert!(!said.is_empty() && !said.contains(['*', '4', '%']), "{said}");
   }
