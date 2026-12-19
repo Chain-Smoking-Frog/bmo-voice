@@ -496,6 +496,57 @@ class CardTurnTest(unittest.TestCase):
         self.assertTrue(until(lambda: self.turn.state() == card_turn.ASKING))
 
 
+    def loading_turn(self) -> threading.Event:
+        """The turn's loading held on an event the test lets go, so the weights are on their way to the card."""
+        release = threading.Event()
+        self.turn.on_ready = lambda: (self.ready_calls.append("ready"), release.wait(5))
+        self.addCleanup(release.set)
+
+        return release
+
+    def test_allowing_a_card_the_turn_already_holds_changes_nothing(self) -> None:
+        self.turn.want(0.0)
+        self.assertTrue(until(self.turn.ready))
+        asked = self.arbiter.count("POST", "/tickets")
+
+        self.turn.allow()
+
+        self.assertTrue(self.turn.ready())
+        self.assertEqual(self.yield_calls, [])
+        self.assertEqual(self.ready_calls, ["ready"])
+        self.assertEqual(self.arbiter.count("POST", "/tickets"), asked)
+        self.assertTrue(self.lock_held())
+
+    def test_allowing_a_card_the_turn_is_loading_keeps_the_turn(self) -> None:
+        release = self.loading_turn()
+        self.turn.want(0.0)
+        self.assertTrue(until(lambda: self.ready_calls == ["ready"]))
+
+        self.turn.allow()
+        release.set()
+
+        self.assertTrue(until(self.turn.ready))
+        self.assertEqual(self.yield_calls, [])
+        self.assertEqual(self.ready_calls, ["ready"])
+        self.assertTrue(self.lock_held())
+
+    def test_a_ban_is_answered_only_once_the_card_stands_empty(self) -> None:
+        release = self.loading_turn()
+        self.turn.want(0.0)
+        self.assertTrue(until(lambda: self.ready_calls == ["ready"]))
+        banned = threading.Thread(target=self.turn.forbid)
+        banned.start()
+
+        banned.join(0.3)
+        self.assertTrue(banned.is_alive())
+        release.set()
+        banned.join(5)
+
+        self.assertFalse(banned.is_alive())
+        self.assertEqual(self.yield_calls, ["yield"])
+        self.assertFalse(self.lock_held())
+        self.assertEqual(self.turn.state(), card_turn.OFF)
+
     def card_turn_threads(self) -> bool:
         return any(thread.name == "card-turn" and thread.is_alive() for thread in threading.enumerate())
 

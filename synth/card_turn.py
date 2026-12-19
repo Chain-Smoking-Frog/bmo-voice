@@ -372,6 +372,10 @@ class CardTurn:
             self._state = HOLDING
 
         with self.card_lock:
+            with self._mutex:
+                if generation != self._generation:
+                    return
+
             self.on_ready()
 
             with self._mutex:
