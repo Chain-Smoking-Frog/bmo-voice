@@ -316,8 +316,9 @@ class Hearer:
                 self.on_card = False
 
     def hear(self, sound, language: str | None) -> tuple[str, str]:
-        """The sound's words and the device they were heard on."""
-        if self.card.ready():
+        """The sound's words and the device they were heard on. A held card is asked to carry on first, as before a
+        piece, so a resting turn is not taken for an idle one."""
+        if self.card.ready() and self.card.keep(0.0):
             with self.card_lock:
                 if self.on_card and self.card.ready():
                     try:

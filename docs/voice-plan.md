@@ -370,7 +370,7 @@ caller does with the sound is the caller's.
   failure after the first byte, or a caller that goes away, leaves the stream unterminated.
 - **The card turn** (`synth/card_turn.py`) asks the node arbiter's ticket routes over HTTP (bmo-arbiter
   `docs/api.md`, 「Tickets」, the port `CARD_TURN_PORT` names) and takes the lock (「How it holds the card」) only
-  once a turn is given; it asks each piece whether the turn carries on, rests between lines with its weights on the
+  once a turn is given; it asks each piece, and each utterance heard on the card, whether the turn carries on, rests between lines with its weights on the
   card and one ask kept open, lets go when told, and comes back to the seat with a `rest: true` ticket. At the server's start it asks one normal ticket and rests once the
   weights stand. A ticket is
   asked without a `need`. Where no arbiter answers, the lock is taken as it comes.

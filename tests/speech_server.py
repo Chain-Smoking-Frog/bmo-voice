@@ -1290,6 +1290,7 @@ class SpeechServerTest(unittest.TestCase):
         self.assertIsInstance(heard["timings"]["hearMs"], int)
         said = [one for one in self.asked() if "hearing" in one][-1]
         self.assertEqual((said["language"], said["dtype"], said["whole"]), ("ko", "float16", False))
+        self.assertTrue(any("nextWaitedMs" in call[2] for call in self.arbiter.calls), "the turn was not asked")
 
         self.hear(self.spoken(seconds=31), "")
         said = [one for one in self.asked() if "hearing" in one][-1]
