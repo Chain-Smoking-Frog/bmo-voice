@@ -1,42 +1,83 @@
 """The speech server (docs/voice-plan.md, 「The speech server」), run as it is deployed and asked over HTTP, with
-Supertonic and Applio's converter stood in for by packages that write down what they were asked: a call without the
-token is refused; only an installed voice and the server's own model are spoken; a line is answered as 48 kHz
-OGG/Opus, each sentence shifted to the voice's pitch and the models loaded once; a folder put in the voices folder
-is a voice from then on; and a line runs on the card only while its lock is free, going to the processor otherwise or
-once the card runs out of memory.
+Supertonic and Applio's converter stood in for by packages that write down what they were asked, and the node's card
+arbiter stood in for by a ticket server of these tests' own: a call without the token is refused; only an installed
+voice and the server's own model are spoken; a line is answered as a chunked 48 kHz OGG/Opus stream whose first
+sound arrives while a later sentence is still being made, each piece shifted to the voice's pitch and the models
+read once; a folder put in the voices folder is a voice from then on; the card is held through the node's turn and
+let go when the arbiter asks, the pieces going to the processor meanwhile; lines are made by turns; a caller that
+goes away stops its line; and the card may be banned and allowed again over `GET`·`POST /v1/card`.
+
+The turn itself (`synth/card_turn.py`) is also driven on its own against the stood-in arbiter: it takes the lock
+only once a turn is given, rests with its ask kept open, gives way when told, comes back for the seat, takes the
+lock as it comes where no arbiter answers, and never leaves the queue where one faults.
 
 Run on the Python tests' own interpreter, which carries numpy, soundfile and soxr (README.md, 「Tests」):
 `tests/speech_server.rs` runs it.
 """
 
 import fcntl
+import http.client
+import http.server
 import io
 import json
 import os
 import re
 import shutil
 import signal
+import socket
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import unittest
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
 import soundfile as sf
 
-SERVER = Path(__file__).resolve().parent.parent / "synth" / "voice-speech.py"
+HERE = Path(__file__).resolve().parent
+SERVER = HERE.parent / "synth" / "voice-speech.py"
+sys.path.insert(0, str(HERE.parent / "synth"))
+
+import card_turn  # noqa: E402
+
 TOKEN = "a-speech-token"
-# The rate the stand-in converter writes at, one OGG/Opus does not take.
-CONVERTED_RATE = 40_000
+# A sentence whose making a test holds is named so, and waits for the release file the server is started with.
+HELD = "wait"
 
 SUPERTONIC = """
+import json
+import os
+import time
+
 import numpy as np
+
+
+def said(**entry):
+    with open(os.environ["STOOD_IN_LOG"], "a") as log:
+        log.write(json.dumps(entry) + "\\n")
+
+
+class Processor:
+    def validate_text(self, text):
+        chars = sorted({c for c in text if "#" in c})
+        return not chars, chars
+
+
+class Model:
+    def __init__(self):
+        self.text_processor = Processor()
 
 
 class TTS:
     sample_rate = 44100
+
+    def __init__(self, intra_op_num_threads=None, **asked):
+        said(supertonic=intra_op_num_threads)
+        self.model = Model()
 
     def get_voice_style(self, voice_name):
         return voice_name
@@ -44,7 +85,29 @@ class TTS:
     def synthesize(self, text, voice_style, lang):
         if "#" in text:
             raise ValueError("Found 1 unsupported character(s): ['#']")
+
+        said(read=text)
+
+        if "wait" in text:
+            while not os.path.exists(os.environ["STOOD_IN_RELEASE"]):
+                time.sleep(0.01)
+
+        if "hold1" in text:
+            while not os.path.exists(os.environ["STOOD_IN_HOLD1"]):
+                time.sleep(0.01)
+
         return np.full((1, 4410), 0.1, dtype=np.float32), np.array([0.1])
+"""
+
+CONFIG = """
+class Config:
+    def __init__(self):
+        self.device = "cuda"
+        self.gpu_name = "stood-in"
+
+
+def inference_config():
+    return Config()
 """
 
 CONVERTER = """
@@ -63,6 +126,7 @@ def said(**entry):
 
 def lock_free():
     handle = os.open(os.environ["STOOD_IN_LOCK"], os.O_RDWR | os.O_CREAT, 0o644)
+
     try:
         fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
         return True
@@ -77,15 +141,26 @@ class OutOfMemoryError(RuntimeError):
 
 
 class VoiceConverter:
-    loaded = False
+    def __init__(self, config=None):
+        from rvc.configs.config import inference_config
+
+        self.config = config if config is not None else inference_config()
+        self.loaded = False
 
     def convert_audio(self, audio_input_path, audio_output_path, model_path, index_path, **asked):
-        card = os.environ.get("CUDA_VISIBLE_DEVICES") != ""
+        card = getattr(self.config, "device", "cpu") != "cpu"
+
         if card and os.path.exists("card-full"):
             raise OutOfMemoryError("CUDA out of memory")
+
         if not self.loaded:
-            said(load=model_path)
+            said(load=model_path, card=card)
             self.loaded = True
+
+        if os.path.basename(audio_input_path) == "silence.wav":
+            sf.write(audio_output_path, np.zeros(1, dtype=np.float32), 40000)
+            return
+
         said(card=card, lock_free=lock_free(), index=os.path.realpath(index_path), **asked)
         # A tenth of a second of speech, a fifth of a second of silence before it and a tail below -40 dB after it.
         spoken = np.concatenate([np.zeros(8000), np.full(4000, 0.2), np.full(6000, 0.001)]).astype(np.float32)
@@ -105,45 +180,413 @@ protect = 0.33
 """
 
 
-class SpeechServer(unittest.TestCase):
+def until(condition: callable, within: float = 5.0) -> bool:
+    """Whether `condition` came true within `within` seconds, looked at as often as it may be."""
+    deadline = time.monotonic() + within
+
+    while time.monotonic() < deadline:
+        if condition():
+            return True
+
+        time.sleep(0.01)
+
+    return False
+
+
+class Arbiter:
+    """The node's card arbiter stood in for: the ticket routes of bmo-arbiter `docs/api.md`, 「Tickets」,
+    answered as the test scripts them, every call recorded as (method, path, body).
+
+    A ticket stands with its turn where `turn` gives it — a `rest` ticket only where `grants_rest` does
+    too — and a held-open ask that finds the card free since grants what the flags now allow. `keep`
+    answers the carrying-on question, `resting` says whether the stood-in arbiter keeps rests at all,
+    and `fault` answers every call with that status instead."""
+
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, str, dict]] = []
+        self.turn = True
+        self.keep = True
+        self.resting = True
+        self.grants_rest = True
+        self.fault: int | None = None
+        self.give_way: str | None = None
+        self._held = threading.Event()
+        self._tickets: dict[int, dict] = {}
+        self._next = 1000
+        self._lock = threading.Lock()
+        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), self._handler())
+        self.port = self.server.server_address[1]
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def stop(self) -> None:
+        self.server.shutdown()
+        self.server.server_close()
+
+    def told_to_give_way(self, occupant: str) -> None:
+        """The next held-open ask of a resting turn goes out now, saying the card is to be let go for
+        `occupant`; once said, it is said."""
+        self.give_way = occupant
+        self._held.set()
+
+    def _wait(self) -> None:
+        self._held.wait(0.2)
+
+    def _grantable(self, ticket: dict) -> bool:
+        return self.turn and not (ticket["rest"] and not self.grants_rest)
+
+    def saw(self, method: str, path: str = "", **fields) -> dict | None:
+        """The first recorded call of this method and path whose body holds these fields as given."""
+        for called_method, called_path, body in self.calls:
+            if called_method == method and called_path.startswith(path) \
+                    and all(body.get(key) == value for key, value in fields.items()):
+                return body
+
+        return None
+
+    def count(self, method: str, path: str = "", **fields) -> int:
+        return sum(1 for call in self.calls
+                   if call[0] == method and call[1].startswith(path)
+                   and all(call[2].get(key) == value for key, value in fields.items()))
+
+    def _said(self, ticket: dict) -> dict:
+        said = {"id": ticket["id"], "turn": ticket["turn"], "resting": ticket["resting"]}
+
+        if not ticket["turn"]:
+            said["position"] = 1
+            said["waitMs"] = 5000
+
+        return said
+
+    def _handler(self):
+        arbiter = self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def log_message(self, format: str, *values) -> None:
+                pass
+
+            def _body(self) -> dict:
+                size = int(self.headers.get("Content-Length") or 0)
+
+                return json.loads(self.rfile.read(size)) if size else {}
+
+            def _say(self, status: int, said: dict) -> None:
+                raw = json.dumps(said).encode()
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+
+                try:
+                    self.wfile.write(raw)
+                except BrokenPipeError:
+                    # The asker went away mid-ask: its ticket is given back, as the real arbiter does.
+                    pass
+
+            def do_POST(self) -> None:
+                body = self._body()
+                arbiter.calls.append(("POST", self.path, body))
+
+                if arbiter.fault is not None:
+                    return self._say(arbiter.fault, {"code": "fault", "error": "the arbiter faults"})
+
+                if self.path != "/tickets":
+                    return self._say(404, {"code": "not-found", "error": "no such route"})
+
+                rest = bool(body.get("rest"))
+
+                with arbiter._lock:
+                    ticket = {"id": arbiter._next, "rest": rest, "turn": False, "resting": False}
+                    arbiter._next += 1
+                    arbiter._tickets[ticket["id"]] = ticket
+                    granted = arbiter._grantable(ticket)
+                    ticket["turn"] = granted
+                    ticket["resting"] = granted and rest
+
+                    return self._say(201 if granted else 202, arbiter._said(ticket))
+
+            def do_GET(self) -> None:
+                path, _, query = self.path.partition("?")
+                asked = dict(pair.split("=", 1) for pair in query.split("&") if "=" in pair)
+                arbiter.calls.append(("GET", path, asked))
+
+                if not path.startswith("/tickets/"):
+                    return self._say(404, {"code": "not-found", "error": "no such route"})
+
+                with arbiter._lock:
+                    ticket = arbiter._tickets.get(int(path.rsplit("/", 1)[1]))
+
+                if ticket is None:
+                    return self._say(404, {"code": "not-found", "error": "no such ticket"})
+
+                if "nextWaitedMs" in asked:
+                    with arbiter._lock:
+                        if arbiter.keep and ticket["turn"]:
+                            ticket["resting"] = False
+
+                        said = arbiter._said(ticket)
+
+                    said["keep"] = arbiter.keep
+
+                    return self._say(200, said)
+
+                if "waitMs" in asked:
+                    arbiter._wait()
+
+                    with arbiter._lock:
+                        if not ticket["turn"] and arbiter._grantable(ticket):
+                            ticket["turn"] = True
+                            ticket["resting"] = ticket["rest"]
+
+                        if arbiter.give_way is not None and ticket["resting"]:
+                            for_ = arbiter.give_way
+                            arbiter.give_way = None
+                            arbiter._held.clear()
+                            said = arbiter._said(ticket)
+                            said.update({"giveWay": True, "giveWayFor": for_})
+                        else:
+                            said = arbiter._said(ticket)
+
+                    return self._say(200, said)
+
+                with arbiter._lock:
+                    return self._say(200, arbiter._said(ticket))
+
+            def do_PATCH(self) -> None:
+                body = self._body()
+                arbiter.calls.append(("PATCH", self.path, body))
+
+                with arbiter._lock:
+                    ticket = arbiter._tickets.get(int(self.path.rsplit("/", 1)[1]))
+
+                    if ticket is None:
+                        return self._say(404, {"code": "not-found", "error": "no such ticket"})
+
+                    ticket["resting"] = arbiter.resting and ticket["turn"] and body.get("resting") is True
+
+                    return self._say(200, arbiter._said(ticket))
+
+            def do_DELETE(self) -> None:
+                arbiter.calls.append(("DELETE", self.path, {}))
+
+                with arbiter._lock:
+                    arbiter._tickets.pop(int(self.path.rsplit("/", 1)[1]), None)
+
+                self.send_response(204)
+                self.end_headers()
+
+        return Handler
+
+
+class CardTurnTest(unittest.TestCase):
+    """The card turn itself, driven against the stood-in arbiter with the lock a file of the test's own room."""
+
     def setUp(self) -> None:
+        card_turn.AGAIN_S = 0.02
+        self.room = Path(tempfile.mkdtemp())
+        self.lock = self.room / ".gpu.lock"
+        self.ready_calls: list[str] = []
+        self.yield_calls: list[str] = []
+        self.arbiter = Arbiter()
+        self.turn = card_turn.CardTurn(
+            "voice", self.lock, port=self.arbiter.port,
+            on_ready=lambda: self.ready_calls.append("ready"),
+            on_yield=lambda: self.yield_calls.append("yield"),
+        )
+
+    def tearDown(self) -> None:
+        self.arbiter.stop()
+        shutil.rmtree(self.room)
+
+    def lock_held(self) -> bool:
+        handle = os.open(self.lock, os.O_RDWR | os.O_CREAT, 0o644)
+
+        try:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+            return False
+        except OSError:
+            return True
+        finally:
+            os.close(handle)
+
+    def test_a_line_takes_the_turn_and_the_lock_with_it(self) -> None:
+        self.turn.want(0.0)
+
+        self.assertTrue(until(self.turn.ready))
+        self.assertTrue(self.lock_held())
+        self.assertEqual(self.ready_calls, ["ready"])
+        asked = self.arbiter.saw("POST", "/tickets", serviceName="voice")
+        self.assertIsNotNone(asked)
+        self.assertNotIn("need", asked)
+
+    def test_an_empty_server_rests_with_its_ask_kept_open(self) -> None:
+        self.turn.want(0.0)
+        self.assertTrue(until(self.turn.ready))
+
+        self.turn.rest()
+
+        self.assertTrue(until(lambda: self.turn.state() == card_turn.RESTING))
+        self.assertIsNotNone(self.arbiter.saw("PATCH", "/tickets", resting=True))
+        self.assertTrue(self.lock_held())
+
+    def test_a_resting_turn_gives_way_when_the_card_is_asked_for(self) -> None:
+        self.turn.want(0.0)
+        self.assertTrue(until(self.turn.ready))
+        self.turn.rest()
+        self.assertTrue(until(lambda: self.turn.state() == card_turn.RESTING))
+        self.arbiter.grants_rest = False
+
+        self.arbiter.told_to_give_way("comfyui")
+
+        self.assertTrue(until(lambda: self.yield_calls == ["yield"]))
+        self.assertTrue(until(lambda: not self.lock_held()))
+        self.assertIsNotNone(self.arbiter.saw("DELETE", "/tickets"))
+        self.assertTrue(until(lambda: self.arbiter.saw("POST", "/tickets", rest=True) is not None))
+
+    def test_a_turn_that_gave_way_comes_back_to_the_seat(self) -> None:
+        self.turn.want(0.0)
+        self.assertTrue(until(self.turn.ready))
+        self.turn.rest()
+        self.arbiter.grants_rest = False
+        self.arbiter.told_to_give_way("comfyui")
+        self.assertTrue(until(lambda: not self.lock_held()))
+
+        self.arbiter.grants_rest = True
+
+        self.assertTrue(until(self.turn.ready))
+        self.assertEqual(self.ready_calls, ["ready", "ready"])
+        self.assertTrue(self.lock_held())
+        self.assertTrue(until(lambda: self.turn.state() == card_turn.RESTING))
+
+    def test_no_arbiter_takes_the_lock_as_it_comes(self) -> None:
+        self.arbiter.stop()
+
+        self.turn.want(0.0)
+
+        self.assertTrue(until(self.turn.ready))
+        self.assertTrue(self.lock_held())
+        self.assertEqual(self.ready_calls, ["ready"])
+
+    def test_an_arbiter_that_faults_is_stayed_in_the_queue_for(self) -> None:
+        self.arbiter.fault = 500
+
+        self.turn.want(0.0)
+
+        self.assertTrue(until(lambda: self.arbiter.count("POST") >= 2))
+        self.assertFalse(self.lock_held())
+        self.assertEqual(self.ready_calls, [])
+
+    def test_a_kept_question_that_says_no_lets_the_card_go(self) -> None:
+        self.turn.want(0.0)
+        self.assertTrue(until(self.turn.ready))
+        self.arbiter.keep = False
+        self.arbiter.turn = False
+
+        self.assertFalse(self.turn.keep(0.0))
+
+        self.assertEqual(self.yield_calls, ["yield"])
+        self.assertFalse(self.lock_held())
+        self.assertIsNotNone(self.arbiter.saw("DELETE", "/tickets"))
+        self.assertTrue(until(lambda: self.turn.state() == card_turn.ASKING))
+
+
+class SpeechServerTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.servers: list[subprocess.Popen] = []
+        self.arbiters: list[Arbiter] = []
+        self.held_lock: int | None = None
         self.room = Path(tempfile.mkdtemp())
         self.voices = self.room / "voices"
         self.applio = self.room / "applio"
         self.log = self.room / "asked.jsonl"
+        self.release = self.room / "release"
         self.lock = self.room / ".gpu.lock"
         self.write("stand-in/supertonic/__init__.py", SUPERTONIC)
-        self.write("applio/rvc/__init__.py", "")
-        self.write("applio/rvc/infer/__init__.py", "")
-        self.write("applio/rvc/infer/infer.py", CONVERTER)
+        self.write("stand-in/rvc/__init__.py", "")
+        self.write("stand-in/rvc/infer/__init__.py", "")
+        self.write("stand-in/rvc/infer/infer.py", CONVERTER)
+        self.write("stand-in/rvc/configs/__init__.py", "")
+        self.write("stand-in/rvc/configs/config.py", CONFIG)
+        self.applio.mkdir()
         self.install("tester")
         token = self.write("speech.token", f"{TOKEN}\n")
         token.chmod(0o600)
 
+    def tearDown(self) -> None:
+        for process in self.servers:
+            os.killpg(process.pid, signal.SIGKILL)
+            process.wait()
+            process.stderr.close()
+
+        for arbiter in self.arbiters:
+            arbiter.stop()
+
+        if self.held_lock is not None:
+            os.close(self.held_lock)
+
+        shutil.rmtree(self.room)
+
+    def start(self, arbiter: bool = True, lock_held: bool = False, turn: bool = True) -> None:
+        """The server stood up as the unit runs it, its arbiter the stood-in one where `arbiter` — which
+        gives turns where `turn` — and its card lock held by another occupant from before the start where
+        `lock_held`."""
+        if arbiter:
+            self.arbiter = Arbiter()
+            self.arbiter.turn = turn
+            self.arbiters.append(self.arbiter)
+            port = str(self.arbiter.port)
+        else:
+            self.arbiter = None
+            probe = socket.socket()
+            probe.bind(("127.0.0.1", 0))
+            port = str(probe.getsockname()[1])
+            probe.close()
+
+        if lock_held:
+            self.held_lock = os.open(self.lock, os.O_RDWR | os.O_CREAT, 0o644)
+            fcntl.flock(self.held_lock, fcntl.LOCK_EX)
+
         env = {name: value for name, value in os.environ.items() if name != "CUDA_VISIBLE_DEVICES"}
         env.update(PYTHONPATH=str(self.room / "stand-in"), PYTHONDONTWRITEBYTECODE="1",
-                   STOOD_IN_LOG=str(self.log), STOOD_IN_LOCK=str(self.lock))
-        self.server = subprocess.Popen(
+                   STOOD_IN_LOG=str(self.log), STOOD_IN_LOCK=str(self.lock),
+                   STOOD_IN_RELEASE=str(self.release), STOOD_IN_HOLD1=str(self.room / "hold1"),
+                   CARD_TURN_PORT=port, BMO_CARD_SERVICE="voice")
+        server = subprocess.Popen(
             [sys.executable, str(SERVER), "--voices", str(self.voices), "--applio", str(self.applio),
-             "--token-file", str(token), "--listen", "127.0.0.1", "--port", "0", "--gpu-lock", str(self.lock)],
+             "--token-file", str(self.room / "speech.token"), "--listen", "127.0.0.1", "--port", "0",
+             "--gpu-lock", str(self.lock)],
             env=env, stderr=subprocess.PIPE, text=True, start_new_session=True,
         )
-        started = self.server.stderr.readline()
-        found = re.search(r"serving on 127\.0\.0\.1:(\d+)", started)
-        if found is None:
-            self.fail(f"the server did not start: {started}{self.server.stderr.read()}")
-        self.address = f"http://127.0.0.1:{found[1]}"
+        self.servers.append(server)
+        self.lines: list[str] = []
 
-    def tearDown(self) -> None:
-        os.killpg(self.server.pid, signal.SIGKILL)
-        self.server.wait()
-        self.server.stderr.close()
-        shutil.rmtree(self.room)
+        for line in server.stderr:
+            self.lines.append(line.strip())
+            found = re.search(r"serving on 127\.0\.0\.1:(\d+)", line)
+
+            if found is not None:
+                self.address = f"http://127.0.0.1:{found[1]}"
+                break
+
+            if server.poll() is not None:
+                self.fail(f"the server did not start: {line}{server.stderr.read()}")
+
+        if not hasattr(self, "address"):
+            self.fail("the server never said where it serves")
+
+        threading.Thread(target=self._read_journal, args=(server,), daemon=True).start()
+
+    def _read_journal(self, server: subprocess.Popen) -> None:
+        for line in server.stderr:
+            self.lines.append(line.strip())
 
     def write(self, place: str, text: str) -> Path:
         path = self.room / place
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text)
+
         return path
 
     def install(self, name: str) -> None:
@@ -154,8 +597,10 @@ class SpeechServer(unittest.TestCase):
     def call(self, path: str, body: dict | None = None, token: str | None = TOKEN) -> tuple[int, str, bytes]:
         request = urllib.request.Request(f"{self.address}{path}",
                                          data=None if body is None else json.dumps(body).encode())
+
         if token is not None:
             request.add_header("Authorization", f"Bearer {token}")
+
         try:
             with urllib.request.urlopen(request) as answer:
                 return answer.status, answer.headers["Content-Type"], answer.read()
@@ -165,38 +610,80 @@ class SpeechServer(unittest.TestCase):
 
     def speak(self, **asked) -> tuple[int, str, bytes]:
         body = {"model": "supertonic-rvc", "voice": "tester", "input": "One. Two.", "response_format": "opus"}
+
         return self.call("/v1/audio/speech", body | asked)
+
+    def start_stream(self, input: str) -> http.client.HTTPConnection:
+        """The line asked for, its answer not yet waited for: the request is sent and the connection left
+        open, so a second line can be asked while the maker stands at the first's held piece."""
+        connection = http.client.HTTPConnection("127.0.0.1", urllib.parse.urlparse(self.address).port)
+        body = json.dumps({"model": "supertonic-rvc", "voice": "tester", "input": input,
+                           "response_format": "opus"})
+        connection.request("POST", "/v1/audio/speech", body, {"Authorization": f"Bearer {TOKEN}"})
+
+        return connection
+
+    def open_stream(self, input: str) -> tuple[http.client.HTTPConnection, http.client.HTTPResponse]:
+        """The line asked for with its answer waited for up to its headers, to be read as it comes."""
+        connection = self.start_stream(input)
+
+        return connection, connection.getresponse()
 
     def asked(self) -> list[dict]:
         return [json.loads(line) for line in self.log.read_text().splitlines()] if self.log.exists() else []
 
+    def loads(self) -> list[dict]:
+        return [one for one in self.asked() if "load" in one]
+
+    def converts(self) -> list[dict]:
+        return [one for one in self.asked() if "index" in one]
+
+    def reads(self) -> list[str]:
+        return [one["read"] for one in self.asked() if "read" in one]
+
     def assert_refused(self, answered: tuple[int, str, bytes], status: int, code: str) -> None:
         self.assertEqual((answered[0], json.loads(answered[2])["error"]["code"]), (status, code))
 
+    def wait_card(self) -> None:
+        """Wait until the server holds the card and its converter stands warmed on it, so the pieces of
+        what is spoken next go to the card rather than to the processor."""
+        self.assertTrue(until(lambda: any(one.get("card") for one in self.loads())),
+                        "the server never took the card")
+
     def test_a_call_without_the_token_is_refused(self) -> None:
+        self.start()
+
         for token in (None, "another"):
             self.assert_refused(self.call("/v1/voices", token=token), 401, "unauthorized")
             self.assert_refused(self.call("/v1/audio/speech", {"model": "supertonic-rvc"}, token), 401,
                                 "unauthorized")
+            self.assert_refused(self.call("/v1/card", {"use": False}, token), 401, "unauthorized")
 
     def test_only_an_installed_voice_and_the_servers_own_model_are_spoken(self) -> None:
+        self.start()
+
         self.assert_refused(self.speak(voice="nobody"), 404, "voice-not-installed")
         self.assert_refused(self.speak(voice="../voices/tester"), 404, "voice-not-installed")
         self.assert_refused(self.speak(model="fish-s2-pro"), 400, "unknown-model")
         self.assert_refused(self.speak(response_format="mp3"), 400, "unsupported-format")
         self.assert_refused(self.speak(input="A # sign."), 400, "unsayable-input")
-        self.assertEqual(self.asked(), [])
+        self.assertEqual([one for one in self.asked() if "read" in one or "index" in one], [])
 
-    def test_a_line_is_48_khz_opus_with_each_sentence_shifted_to_the_voices_pitch(self) -> None:
+    def test_a_line_is_a_chunked_48_khz_opus_with_each_piece_shifted_to_the_voices_pitch(self) -> None:
+        self.start()
+        self.wait_card()
         status, kind, sound = self.speak()
 
         self.assertEqual((status, kind), (200, "audio/ogg"), sound)
+
         with sf.SoundFile(io.BytesIO(sound)) as heard:
             self.assertEqual((heard.format, heard.subtype, heard.samplerate), ("OGG", "OPUS", 48_000))
-            # Two sentences of a tenth of a second each cut of their silence, and the pause between them.
+            # Two pieces of a tenth of a second each cut of their silence, and the pause between them.
             self.assertAlmostEqual(len(heard) / heard.samplerate, 0.45, delta=0.03)
-        load, first, second = self.asked()
-        self.assertEqual(load, {"load": str((self.voices / "tester/model.pth").resolve())})
+
+        self.assertEqual(self.loads(), [{"load": str((self.voices / "tester/model.pth").resolve()), "card": False},
+                                        {"load": str((self.voices / "tester/model.pth").resolve()), "card": True}])
+        first, second = self.converts()
         self.assertEqual(first, second)
         self.assertEqual(first, {
             "card": True, "lock_free": False, "index": str((self.voices / "tester/model.index").resolve()),
@@ -204,13 +691,56 @@ class SpeechServer(unittest.TestCase):
             "f0_method": "rmvpe", "embedder_model": "contentvec",
         })
 
-    def test_a_sentence_too_long_to_read_whole_is_read_in_parts(self) -> None:
-        status = self.speak(input="word " * 120)[0]
+    def test_the_first_sound_arrives_while_a_later_sentence_is_still_being_made(self) -> None:
+        self.start()
+        self.wait_card()
 
-        self.assertEqual(status, 200)
-        self.assertEqual(len(self.asked()[1:]), 5)
+        connection, answer = self.open_stream("One. Two wait. Three.")
+        heard = answer.read(1)
+        self.assertTrue(until(lambda: any(HELD in one for one in self.reads())))
+
+        self.assertTrue(heard, "no byte of the stream arrived while the second sentence was held")
+        self.assertEqual(answer.headers["Content-Type"], "audio/ogg")
+        self.assertEqual(answer.headers["Transfer-Encoding"], "chunked")
+        timing = json.loads(answer.headers["Speech-Timing"])
+        self.assertEqual(timing["device"], "card")
+        for stage in ("queueMs", "readMs", "convertMs", "firstMs"):
+            self.assertIsInstance(timing[stage], int)
+
+        self.release.touch()
+        rest = answer.read()
+        connection.close()
+
+        with sf.SoundFile(io.BytesIO(heard + rest)) as stream:
+            # Three pieces of a tenth of a second and the two pauses between them.
+            self.assertAlmostEqual(len(stream) / stream.samplerate, 0.8, delta=0.03)
+
+    def test_the_models_are_read_once_whatever_the_lines(self) -> None:
+        self.start()
+        self.wait_card()
+
+        self.assertEqual(self.speak(input="One.")[0], 200)
+        self.assertEqual(self.speak(input="Two.")[0], 200)
+
+        self.assertEqual(len(self.loads()), 2)
+        self.assertEqual([one["card"] for one in self.converts()], [True, True])
+
+    def test_a_long_first_sentence_is_cut_at_its_comma_for_the_first_piece(self) -> None:
+        self.start()
+
+        self.assertEqual(self.speak(input="a" * 50 + ", " + "b" * 40 + ".")[0], 200)
+
+        self.assertEqual(self.reads(), ["a" * 50 + ",", "b" * 40 + "."])
+
+    def test_a_sentence_too_long_to_read_whole_is_read_in_parts(self) -> None:
+        self.start()
+
+        self.assertEqual(self.speak(input="word " * 120)[0], 200)
+        self.assertEqual(len(self.converts()), 5)
 
     def test_a_folder_put_among_the_voices_is_a_voice_from_then_on(self) -> None:
+        self.start()
+
         self.assertEqual(json.loads(self.call("/v1/voices")[2]), {"voices": ["tester"]})
 
         self.install("second")
@@ -222,24 +752,97 @@ class SpeechServer(unittest.TestCase):
         models = json.loads(self.call("/v1/models")[2])
         self.assertEqual([model["id"] for model in models["data"]], ["supertonic-rvc"])
 
+    def test_two_lines_are_made_by_turns(self) -> None:
+        self.start()
+
+        # The first line's first piece is held until the second stands in the maker's queue, so what
+        # follows is the maker's own ordering and not a race of the test's.
+        first_connection = self.start_stream("One hold1. Two wait. Three.")
+        self.assertTrue(until(lambda: "One hold1." in self.reads()))
+
+        second_connection = self.start_stream("Alpha. Beta.")
+        self.assertTrue(until(lambda: sum("line asked" in line for line in self.lines) == 2))
+        (self.room / "hold1").touch()
+        self.assertTrue(until(lambda: "Alpha." in self.reads()))
+        self.release.touch()
+
+        first_body = first_connection.getresponse().read()
+        second_body = second_connection.getresponse().read()
+        first_connection.close()
+        second_connection.close()
+
+        self.assertEqual(self.reads(), ["One hold1.", "Alpha.", "Two wait.", "Beta.", "Three."])
+
+        with sf.SoundFile(io.BytesIO(first_body)) as stream:
+            self.assertAlmostEqual(len(stream) / stream.samplerate, 0.8, delta=0.03)
+
+        with sf.SoundFile(io.BytesIO(second_body)) as stream:
+            self.assertAlmostEqual(len(stream) / stream.samplerate, 0.45, delta=0.03)
+
+    def test_a_card_the_arbiter_will_not_hand_over_sends_the_pieces_to_the_processor(self) -> None:
+        self.start(turn=False)
+
+        self.assertEqual(self.speak(input="One.")[0], 200)
+        self.assertEqual([one["card"] for one in self.converts()], [False])
+
     def test_a_card_another_occupant_holds_sends_the_line_to_the_processor(self) -> None:
-        held = os.open(self.lock, os.O_RDWR | os.O_CREAT, 0o644)
-        fcntl.flock(held, fcntl.LOCK_EX)
-        try:
-            status = self.speak(input="One.")[0]
-        finally:
-            os.close(held)
+        self.start(arbiter=False, lock_held=True)
 
-        self.assertEqual(status, 200)
-        self.assertEqual([one["card"] for one in self.asked()[1:]], [False])
+        self.assertEqual(self.speak(input="One.")[0], 200)
+        self.assertEqual([one["card"] for one in self.converts()], [False])
 
-    def test_a_card_out_of_memory_hands_the_line_to_the_processor(self) -> None:
+    def test_a_card_out_of_memory_makes_that_piece_on_the_processor(self) -> None:
+        self.start()
+        self.wait_card()
         (self.applio / "card-full").touch()
 
-        status = self.speak(input="One.")[0]
+        self.assertEqual(self.speak(input="One.")[0], 200)
+        self.assertEqual([(one["card"], one["lock_free"]) for one in self.converts()], [(False, False)])
 
-        self.assertEqual(status, 200)
-        self.assertEqual([(one["card"], one["lock_free"]) for one in self.asked()[1:]], [(False, True)])
+    def test_a_card_let_go_mid_line_still_speaks_the_line_to_its_end(self) -> None:
+        self.start()
+        self.wait_card()
+
+        connection, answer = self.open_stream("One. Two wait. Three.")
+        self.assertTrue(until(lambda: "One." in self.reads()))
+        self.arbiter.keep = False
+        self.arbiter.turn = False
+        self.assertTrue(until(lambda: any(c[0] == "GET" and "nextWaitedMs" in c[2] for c in self.arbiter.calls)))
+
+        self.release.touch()
+        sound = answer.read()
+        connection.close()
+
+        self.assertEqual(answer.status, 200)
+        self.assertEqual([one["card"] for one in self.converts()], [True, False, False])
+        self.assertIsNotNone(self.arbiter.saw("DELETE", "/tickets"))
+
+        with sf.SoundFile(io.BytesIO(sound)) as stream:
+            self.assertAlmostEqual(len(stream) / stream.samplerate, 0.8, delta=0.03)
+
+    def test_a_caller_that_goes_away_stops_the_making_of_the_line(self) -> None:
+        self.start()
+
+        connection, answer = self.open_stream("One. Two. Three wait.")
+        self.assertTrue(answer.read(1))
+        connection.close()
+
+        self.assertTrue(until(lambda: any("line cut" in line for line in self.lines)))
+        self.assertEqual(len(self.converts()), 2)
+
+    def test_the_card_may_be_banned_and_allowed_again(self) -> None:
+        self.start()
+
+        self.assertEqual(json.loads(self.call("/v1/card")[2]), {"use": True})
+        self.assertTrue(until(lambda: self.arbiter.saw("POST", "/tickets", rest=True) is not None))
+
+        self.assertEqual(json.loads(self.call("/v1/card", {"use": False})[2]), {"use": False})
+        self.assertIsNotNone(self.arbiter.saw("DELETE", "/tickets"))
+        self.assertEqual(self.speak(input="One.")[0], 200)
+        self.assertEqual([one["card"] for one in self.converts()], [False])
+
+        self.assertEqual(json.loads(self.call("/v1/card", {"use": True})[2]), {"use": True})
+        self.assertTrue(until(lambda: self.arbiter.count("POST", "/tickets", rest=True) >= 2))
 
 
 if __name__ == "__main__":

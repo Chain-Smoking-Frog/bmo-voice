@@ -331,9 +331,10 @@ caller does with the sound is the caller's.
 
 | Route | What it answers |
 |---|---|
-| `POST /v1/audio/speech` with `model`, `voice`, `input`, `response_format?` | the line whole, OGG/Opus at 48 kHz; `opus` is the one format |
+| `POST /v1/audio/speech` with `model`, `voice`, `input`, `response_format?` | the line as one unbroken chunked OGG/Opus stream at 48 kHz, each piece out as it is made; `opus` is the one format; the `Speech-Timing` header carries the first piece's stage times and device as JSON |
 | `GET /v1/models` | the list, `supertonic-rvc` alone |
 | `GET /v1/voices` | `voices`, the installed voices' names |
+| `GET` and `POST /v1/card` with `use` | whether the card may be used, read and set; a ban is answered once the card stands empty |
 
 - **A refusal is `{"error": {"code", "message"}}`:** `unauthorized` (401), `bad-request` (400), `unknown-model`
   (400), `unsupported-format` (400), `unsayable-input` (400, characters Supertonic reads none of),
@@ -347,16 +348,26 @@ caller does with the sound is the caller's.
   which then takes the directory's place, so a voice the data root no longer holds is gone from the node. A pack that
   does not unpack leaves the node's voices as they stood.
 - **A line is read a sentence at a time,** cut after its end marks and line breaks, one longer than 120 characters cut at
-  its spaces into parts read as sentences, each sentence shifted by the whole semitones,
-  an octave at most either way, that bring its median pitch to the voice's `f0_median_hz`. Each converted sentence
-  has its silent start and end cut, at 40 dB below its own peak, and the sentences are joined with a pause of a
-  quarter of a second.
-- **Each line is spoken by a process of its own, one at a time,** which tries the card lock (「How it holds the
-  card」) once, without waiting: where it gets it, the converter runs on the card until the line ends; otherwise, and
-  again from the start where the card runs out of memory, it runs on the processor. Supertonic runs on the
-  processor. It asks the card arbiter for no turn and never makes a resting model give way, the engine holding a
-  card of `voice` from the master for each line it forwards, and between lines nothing of it is on the card. The
-  line's words are never logged.
+  its spaces into parts read as sentences, and a first sentence past 60 characters cut at its last comma within
+  that, so the first sound waits on a short piece alone. Each piece is shifted by the whole semitones,
+  an octave at most either way, that bring its median pitch to the voice's `f0_median_hz`. Each converted piece
+  has its silent start and end cut, at 40 dB below its own peak, is kept under a peak of 0.95 on its own, and the
+  pieces are joined with a pause of a quarter of a second.
+- **The models stand up once, when the server starts,** and stay: Supertonic on the processor at four threads, and
+  the Applio converter's processor copy, both warmed onto the first installed voice. The card copy of the converter
+  stands only while the node's card turn is held: a piece is made on the card where it stands ready and on the
+  processor otherwise, never waiting for the card, and a piece the card runs out of memory over is made on the
+  processor alone. One piece is made at a time: the lines in hand are served in turn and a new line's first piece
+  first, so a line's first sound waits on its own first piece. The line's words are never logged; its whole time,
+  piece count and devices go to the journal.
+- **The answer streams as it is made,** its OGG pages held 100 ms at most (libsndfile's OGG page latency). The
+  whole line is read through before its first byte, so an unsayable line is a refusal and never a cut stream; a
+  failure after the first byte, or a caller that goes away, leaves the stream unterminated.
+- **The card turn** (`synth/card_turn.py`) asks the node arbiter's ticket routes over HTTP (bmo-arbiter
+  `docs/api.md`, 「Tickets」, the port `CARD_TURN_PORT` names) and takes the lock (「How it holds the card」) only
+  once a turn is given; it asks each piece whether the turn carries on, rests between lines with its weights on the
+  card and one ask kept open, lets go when told, and comes back to the seat with a `rest: true` ticket. A ticket is
+  asked without a `need`. Where no arbiter answers, the lock is taken as it comes.
 - **Its environment** is `bmo-voice/applio/`, Applio checked out at the commit `synth/speech.toml` pins with its
   virtual environment inside, which also holds the Supertonic package that file pins; Supertonic's model stands in
   `bmo-voice/supertonic/`.
@@ -377,8 +388,8 @@ caller does with the sound is the caller's.
     and asks the server for its models; `uninstall` takes it off the list and stops and disables its unit, keeping its
     installation; `start`, `stop` and `health` act on its unit and server; `placed` reads the list.
 - **The unit** declares the server to the node's card arbiter as `BMO_CARD_SERVICE=voice`.
-- **What it takes of a card:** a line's process peaks at about 3,300 MiB at the longest sentence, and nothing of it
-  stays between lines; the card declaration (`weights/voice.card.toml`) asks 3,800 MiB.
+- **What it takes of a card:** the converter's copy on the card peaks at about 1,752 MiB and stands there only
+  while the turn is held; the card declaration (`weights/voice.card.toml`) asks 3,800 MiB.
 
 ### How it holds the card
 

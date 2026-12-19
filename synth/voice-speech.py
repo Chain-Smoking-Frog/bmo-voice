@@ -4,36 +4,54 @@ line and an installed RVC v2 voice give it its timbre (docs/voice-plan.md, 「Th
 
 Every request carries the server's bearer token:
 
-- `POST /v1/audio/speech` `{model, voice, input, response_format?}`: the line whole, OGG/Opus at 48 kHz;
+- `POST /v1/audio/speech` `{model, voice, input, response_format?}`: the line as one unbroken OGG/Opus stream at
+  48 kHz, chunked, each piece on its way as soon as it is made; the answer's `Speech-Timing` header carries the
+  first piece's stage times and device as JSON;
 - `GET /v1/models`: the model;
-- `GET /v1/voices`: the installed voices' names.
+- `GET /v1/voices`: the installed voices' names;
+- `GET` and `POST /v1/card` `{use}`: whether the card may be used, read and set; a ban is answered once the card
+  stands empty.
 
-A voice is a folder under `--voices` holding `voice.toml`, `model.pth` and `model.index`, read at every request, so a
-voice put there or replaced is spoken in from the next line on.
+The models stand up once when the server starts and stay: Supertonic on the processor, and the Applio converter's
+processor copy. The card copy of the converter stands only while the node's card turn is held (`synth/card_turn.py`):
+a piece is made on the card where it stands ready and on the processor otherwise, never waiting for the card, and a
+piece the card runs out of memory over is made on the processor alone. One piece is made at a time: the lines in
+hand are served in turn and a new line's first piece first, so a line's first sound waits on its own first piece.
 
-Each line is spoken by a process of its own, this file run with `--line`: it tries the node's card lock once, runs on
-the card where it gets it and on the processor otherwise, and ends with the line, so nothing of the server stays on
-the card between lines. It runs on the interpreter of the Applio checkout `--applio` names, inside that checkout.
+The first bytes wait until the whole line has been read through, so an unsayable line is a `400 unsayable-input` and
+never a stream cut short; a failure after the first byte leaves the stream unterminated, as a caller that goes away
+does, and the line's whole time goes to the journal.
+
+A voice is a folder under `--voices` holding `voice.toml`, `model.pth` and `model.index`, read at every request, so
+a voice put there or replaced is spoken in from the next line on.
 
 usage: <applio>/.venv/bin/python voice-speech.py --voices <dir> --applio <dir> --token-file <file>
            --listen <address> --port <port> [--gpu-lock ~/.gpu.lock]
 """
 
 import argparse
-import fcntl
+import gc
 import hmac
 import json
 import os
 import re
-import subprocess
+import select
+import socket
 import sys
 import tempfile
 import textwrap
 import threading
+import time
 import tomllib
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+
+import numpy as np
+import soundfile as sf
+import soxr
+
+from card_turn import CardTurn
 
 MODEL = "supertonic-rvc"
 # The rate every line is answered at: OGG/Opus takes no 40 kHz, which many RVC voices are made at.
@@ -44,16 +62,28 @@ SENTENCE_PAUSE = 0.25
 # Supertonic reads a sentence whole and fails on one past about 70 seconds of sound, and it puts a pause of its own
 # inside a sentence it splits itself, so a sentence past this is cut at its spaces before it gets there.
 LONGEST_SENTENCE = 120
-# What a converted sentence's silent start and end are cut at: this far below that sentence's own peak.
+# A first sentence past this is cut at its last comma within it, so the first sound waits on a short piece alone.
+FIRST_PIECE = 60
+# What a converted piece's silent start and end are cut at: this far below that piece's own peak.
 TRIM_BELOW_PEAK_DB = 40
-# What a line's sound is kept under.
+# What a piece's sound is kept under, each piece on its own since the pieces leave as they are made.
 PEAK = 0.95
 # A body is read whole into memory, so it is bounded before it is read.
 MOST_BODY = 1024 * 1024
 FIELDS = {"model", "voice", "input", "response_format"}
-# What a line's process exits with where the card ran out of memory under it, and where the input cannot be said.
-OUT_OF_CARD = 3
-UNSAYABLE = 4
+CARD_FIELDS = {"use"}
+# Supertonic reads on four threads on the node's processor, where it was measured as fast as any setting.
+SUPERTONIC_THREADS = 4
+# How long libsndfile may hold an OGG page back, in milliseconds (its SFC_SET_OGG_PAGE_LATENCY_MS, 0x1302); the
+# default holds about a second of sound before the first byte of the stream goes out.
+PAGE_LATENCY_MS = 100.0
+# How often the answer looks at the caller's end while it waits for the next piece: a caller that goes away
+# mid-line must be noticed even when no write is there to fail.
+CALLER_POLL_S = 0.25
+
+
+class Gone(Exception):
+    """The caller closed its end while the line was still on its way: the stream is left unterminated."""
 
 
 @dataclass(frozen=True)
@@ -73,6 +103,10 @@ class Refused(Exception):
         super().__init__(why)
         self.status = status
         self.code = code
+
+
+def journal(said: str) -> None:
+    print(f"voice-speech: {said}", file=sys.stderr, flush=True)
 
 
 def voice_at(folder: Path) -> Voice:
@@ -123,7 +157,7 @@ def installed(voices: Path) -> list[str]:
         try:
             voice_at(folder)
         except (OSError, ValueError) as why:
-            print(f"voice-speech: {folder.name} is no voice: {why}", file=sys.stderr, flush=True)
+            journal(f"{folder.name} is no voice: {why}")
             continue
 
         names.append(folder.name)
@@ -137,166 +171,389 @@ def sentences(text: str) -> list[str]:
             for piece in textwrap.wrap(part.strip(), LONGEST_SENTENCE, break_on_hyphens=False)]
 
 
-def take_card(path: Path) -> int | None:
-    """The card lock, taken without waiting: its handle, or None where another occupant holds it or it cannot be
-    opened."""
-    try:
-        handle = os.open(path, os.O_RDWR | os.O_CREAT, 0o644)
-    except OSError:
-        return None
+def pieces_of(text: str) -> list[str]:
+    """The line's pieces in the order they are made: the sentences as they are read, the first of them
+    cut at its last comma within `FIRST_PIECE` characters where it runs longer."""
+    pieces = sentences(text)
 
-    try:
-        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except OSError:
-        os.close(handle)
-        return None
+    if pieces and len(pieces[0]) > FIRST_PIECE:
+        head = pieces[0]
+        cut = head.rfind(",", 0, FIRST_PIECE + 1)
 
-    return handle
+        if cut > 0:
+            tail = head[cut + 1:].strip()
+            pieces = [head[:cut + 1], *([tail] if tail else []), *pieces[1:]]
 
-
-class Unsayable(Exception):
-    pass
+    return pieces
 
 
 def trimmed(audio):
-    """The sentence with its silent start and end cut: whatever lies outside the first and the last sample above
+    """The piece with its silent start and end cut: whatever lies outside the first and the last sample above
     `TRIM_BELOW_PEAK_DB` under its peak."""
-    import numpy as np
-
     loud = np.flatnonzero(np.abs(audio) >= np.max(np.abs(audio)) * 10 ** (-TRIM_BELOW_PEAK_DB / 20))
 
     return audio[loud[0]:loud[-1] + 1] if loud.size else audio
 
 
-def read_and_convert(voice: Voice, text: str, out: Path) -> None:
-    """The line read by Supertonic a sentence at a time, each shifted so its median pitch is the voice's and given the
-    voice's timbre, cut of its silent start and end, then written whole into `out`."""
-    import numpy as np
-    import soundfile as sf
-    import soxr
-    from supertonic import TTS
+PAUSE = np.zeros(int(SENTENCE_PAUSE * RATE), dtype=np.float32)
 
-    # Applio is a checkout and no installed package: it is imported, and finds its models, from the working folder.
-    sys.path.insert(0, os.getcwd())
-    from rvc.infer.infer import VoiceConverter
 
-    class Kept(VoiceConverter):
-        # `convert_audio` lets its models go after every file; this process keeps them for the line and ends with it.
-        def cleanup_model(self) -> None:
-            pass
+class Job:
+    """One line on its way: the pieces still to be made, the one made and waiting for its answer, and what
+    the first piece took."""
 
-    tts = TTS()
-    style = tts.get_voice_style(voice_name=voice.base_voice)
-    converter = Kept()
-    pause = np.zeros(int(SENTENCE_PAUSE * RATE), dtype=np.float32)
-    pieces = []
+    def __init__(self, voice: Voice, pieces: list[str]) -> None:
+        self.voice = voice
+        self.pieces = pieces
+        self.at = time.monotonic()
+        self.made_at = self.at
+        self.made = 0
+        self.started = False
+        self.done = False
+        self.canceled = False
+        self.failure: Refused | None = None
+        self.timing: dict = {}
+        self.devices: list[str] = []
+        self.held: list = []
+        self.ready = threading.Condition(threading.Lock())
+        self.woken = None
 
-    with tempfile.TemporaryDirectory() as work:
-        # Applio rewrites `trained` in an index's path to `added`, which a voice's name may hold.
-        index = Path(work) / "voice.index"
-        index.symlink_to(voice.folder / "model.index")
+    def deliver(self, audio, device: str, timing: dict | None) -> None:
+        with self.ready:
+            self.held.append(audio)
+            self.started = True
+            self.made += 1
+            self.made_at = time.monotonic()
+            self.devices.append(device)
 
-        for at, sentence in enumerate(sentences(text)):
-            read, made = Path(work) / f"{at}.read.wav", Path(work) / f"{at}.wav"
+            if timing is not None:
+                self.timing = timing
+
+            self.ready.notify_all()
+
+    def take(self, gone=None):
+        """The next piece's audio, None where the line ended, or the failure raised that ended it. The
+        maker is woken once the piece is off the line: a piece is made only for a line whose one before
+        it has been handed on. `gone`, asked every `CALLER_POLL_S` while the piece is waited for, says
+        whether the caller has left; when it does, `Gone` is raised."""
+        with self.ready:
+            while not self.held and not self.done and self.failure is None:
+                self.ready.wait(CALLER_POLL_S)
+
+                if gone is not None and gone():
+                    raise Gone
+
+            if self.held:
+                audio = self.held.pop(0)
+
+                if self.woken is not None:
+                    self.woken()
+
+                return audio
+
+            if self.failure is not None:
+                raise self.failure
+
+            return None
+
+    def finish(self, failure: Refused | None = None) -> None:
+        with self.ready:
+            self.done = True
+            self.failure = failure
+            self.ready.notify_all()
+
+    def cancel(self) -> None:
+        with self.ready:
+            self.canceled = True
+            self.ready.notify_all()
+
+
+class Producer(threading.Thread):
+    """The server's one maker of pieces: the lines in hand are served a piece at a time, a line that has
+    made nothing yet first and the rest in turn, so no line's first sound waits behind another's length.
+    Where the card is held, each piece asks the turn whether it carries on before it is made."""
+
+    def __init__(self, service: "Service") -> None:
+        super().__init__(daemon=True, name="speech-producer")
+        self.service = service
+        self.cond = threading.Condition(threading.Lock())
+        self.queue: list[Job] = []
+
+    def submit(self, job: Job) -> None:
+        job.woken = self._woken
+
+        with self.cond:
+            self.queue.append(job)
+            self.cond.notify()
+
+    def _woken(self) -> None:
+        with self.cond:
+            self.cond.notify_all()
+
+    def drop(self, job: Job) -> None:
+        with self.cond:
+            if job in self.queue:
+                self.queue.remove(job)
+
+    def run(self) -> None:
+        while True:
+            with self.cond:
+                while True:
+                    job = self._pick()
+
+                    if job is not None:
+                        break
+
+                    self.service.card.rest()
+                    self.cond.wait()
 
             try:
-                wav, _ = tts.synthesize(sentence, voice_style=style, lang=voice.language)
-            except ValueError as why:
-                raise Unsayable(str(why)) from None
+                self._make(job)
+            except Exception as failure:
+                journal(f"the maker faulted: {type(failure).__name__}: {failure}")
+                job.finish(Refused(500, "speaking-failed", "the speech server faulted"))
 
-            sf.write(read, wav.squeeze(), tts.sample_rate)
-            converter.convert_audio(
-                audio_input_path=str(read),
-                audio_output_path=str(made),
-                model_path=str(voice.folder / "model.pth"),
-                index_path=str(index),
-                # The semitones that bring this sentence's median f0 to the voice's own.
-                proposed_pitch=True,
-                proposed_pitch_threshold=voice.f0_median_hz,
-                index_rate=voice.index_rate,
-                protect=voice.protect,
-                f0_method="rmvpe",
-                embedder_model="contentvec",
-            )
-            audio, rate = sf.read(made, dtype="float32")
+    def _pick(self) -> Job | None:
+        for job in self.queue:
+            if not job.started and not job.done and not job.canceled:
+                return job
 
-            if pieces:
-                pieces.append(pause)
+        for at, job in enumerate(self.queue):
+            if not job.done and not job.canceled and not job.held:
+                self.queue.append(self.queue.pop(at))
 
-            pieces.append(trimmed(soxr.resample(audio, rate, RATE).astype(np.float32)))
+                return job
 
-    line = np.concatenate(pieces)
-    peak = float(np.max(np.abs(line)))
+        self.queue = [job for job in self.queue if not job.done and not job.canceled]
 
-    if peak > PEAK:
-        line = line / peak * PEAK
+        return None
 
-    sf.write(out, line, RATE, format="OGG", subtype="OPUS")
+    def _make(self, job: Job) -> None:
+        piece = job.pieces[job.made]
+        waited_s = time.monotonic() - (job.at if job.made == 0 else job.made_at)
+        on_card = self.service.card_allowed and self.service.card.keep(waited_s)
+        began = time.monotonic()
 
+        try:
+            audio, device, read_s, convert_s = self.service.make_piece(job.voice, piece, on_card)
+        except Refused as refused:
+            job.finish(refused)
 
-def speak_line(args: argparse.Namespace) -> int:
-    """One line's own process: what it speaks comes on standard input, never on the command line."""
-    job = json.load(sys.stdin)
-    card = None if job["processor"] else take_card(Path(args.gpu_lock).expanduser())
+            return
+        except Exception as failure:
+            journal(f"speaking failed: {type(failure).__name__}: {failure}")
+            job.finish(Refused(500, "speaking-failed", f"speaking failed: {failure}"))
 
-    # Before torch is imported, so a line without the card never opens it.
-    if card is None:
-        os.environ["CUDA_VISIBLE_DEVICES"] = ""
+            return
 
-    try:
-        read_and_convert(voice_at(Path(job["folder"])), job["input"], Path(job["out"]))
-    except Unsayable as why:
-        print(why, file=sys.stderr)
-        return UNSAYABLE
-    except Exception as failure:
-        if card is not None and type(failure).__name__ == "OutOfMemoryError":
-            return OUT_OF_CARD
+        timing = None
 
-        raise
+        if job.made == 0:
+            timing = {
+                "queueMs": round((began - job.at) * 1000),
+                "readMs": round(read_s * 1000),
+                "convertMs": round(convert_s * 1000),
+                "device": device,
+            }
 
-    return 0
+        job.deliver(audio, device, timing)
+
+        if job.made >= len(job.pieces):
+            job.finish()
 
 
 class Service:
-    """What the server holds: where the voices and Applio stand, the token, and its one line at a time."""
+    """What the server holds: where the voices and Applio stand, the token, the models that stay up, the
+    card turn and the producer of pieces."""
 
     def __init__(self, args: argparse.Namespace, token: str) -> None:
         self.voices = Path(args.voices).resolve()
         self.applio = Path(args.applio).resolve()
-        self.gpu_lock = args.gpu_lock
         self.token = token
-        self.line = threading.Lock()
-
-    def speak(self, voice: Voice, text: str) -> bytes:
-        with self.line, tempfile.TemporaryDirectory() as work:
-            out = Path(work) / "line.ogg"
-            ran = self.run_line(voice, text, out, processor=False)
-
-            if ran.returncode == OUT_OF_CARD:
-                print("voice-speech: the card ran out of memory; the line goes to the processor",
-                      file=sys.stderr, flush=True)
-                ran = self.run_line(voice, text, out, processor=True)
-
-            said = ran.stderr.strip().splitlines()
-            last = said[-1] if said else f"the line's process exited {ran.returncode}"
-
-            if ran.returncode == UNSAYABLE:
-                raise Refused(400, "unsayable-input", last)
-
-            if ran.returncode != 0:
-                print(ran.stderr, file=sys.stderr, flush=True)
-                raise Refused(500, "speaking-failed", f"speaking failed: {last}")
-
-            return out.read_bytes()
-
-    def run_line(self, voice: Voice, text: str, out: Path, processor: bool) -> subprocess.CompletedProcess:
-        job = {"folder": str(voice.folder), "input": text, "out": str(out), "processor": processor}
-
-        # Applio prints its progress on standard output, which says nothing a journal needs.
-        return subprocess.run(
-            [sys.executable, str(Path(__file__).resolve()), "--line", "--gpu-lock", self.gpu_lock],
-            cwd=self.applio, input=json.dumps(job), stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True,
+        self.work = Path(tempfile.mkdtemp(prefix="voice-speech."))
+        self._styles: dict[str, object] = {}
+        self.card_allowed = True
+        self.card_converter = None
+        self.tts = None
+        self.processor = None
+        self._kept = None
+        self._converter_class = None
+        self.card = CardTurn(
+            os.environ.get("BMO_CARD_SERVICE", "voice"), Path(args.gpu_lock).expanduser(),
+            on_ready=self.card_ready, on_yield=self.card_yield, log=journal,
         )
+        self.producer = Producer(self)
+
+    def load(self) -> None:
+        """The models stand up once, before the server answers anything: Supertonic on the processor and the
+        converter's processor copy, both warmed onto the first installed voice so no first line pays their
+        reading. Applio is a checkout and no installed package: it is imported, and finds its models, from the
+        folder `--applio` names, which becomes the working folder of the whole server."""
+        os.chdir(self.applio)
+        sys.path.insert(0, str(self.applio))
+        from rvc.configs.config import inference_config
+        from rvc.infer.infer import VoiceConverter
+        from supertonic import TTS
+
+        class Kept(VoiceConverter):
+            # `convert_audio` lets its models go after every file; the server keeps them, and ends the card
+            # copy itself once the turn is let go.
+            def cleanup_model(self) -> None:
+                pass
+
+        self._converter_class = VoiceConverter
+        self._kept = Kept
+        self.tts = TTS(intra_op_num_threads=SUPERTONIC_THREADS)
+        cpu = inference_config()
+        cpu.device = "cpu"
+        cpu.gpu_name = None
+        self.processor = Kept(cpu)
+        warm = self._warm_voice()
+
+        if warm is not None:
+            self._convert(self.processor, warm, self._silence(), self.work / "warm-processor.wav")
+
+        self.producer.start()
+        self.card.start()
+
+    def _warm_voice(self) -> Voice | None:
+        names = installed(self.voices)
+
+        return voice_at(self.voices / names[0]) if names else None
+
+    def _silence(self) -> Path:
+        path = self.work / "silence.wav"
+
+        if not path.is_file():
+            sf.write(path, np.zeros(self.tts.sample_rate // 10, dtype=np.float32), self.tts.sample_rate)
+
+        return path
+
+    def card_ready(self) -> None:
+        """The turn's weights go on the card: the card copy of the converter stands up, warmed onto the first
+        installed voice so no line pays its reading while the card is held."""
+        self.card_converter = self._kept()
+        warm = self._warm_voice()
+
+        if warm is not None:
+            self._convert(self.card_converter, warm, self._silence(), self.work / "warm-card.wav")
+
+    def card_yield(self) -> None:
+        """Everything of the server comes off the card before its lock is let go."""
+        if self.card_converter is not None:
+            self._converter_class.cleanup_model(self.card_converter)
+            self.card_converter = None
+            gc.collect()
+
+    def style(self, voice: Voice):
+        if voice.base_voice not in self._styles:
+            self._styles[voice.base_voice] = self.tts.get_voice_style(voice_name=voice.base_voice)
+
+        return self._styles[voice.base_voice]
+
+    def unsayable(self, text: str) -> None:
+        """The whole line read through before its first byte: characters Supertonic reads none of are a refusal,
+        never a stream cut short."""
+        readable, chars = self.tts.model.text_processor.validate_text(text)
+
+        if not readable:
+            raise Refused(400, "unsayable-input", f"Found {len(chars)} unsupported character(s): {chars}")
+
+    def make_piece(self, voice: Voice, piece: str, on_card: bool):
+        """One piece read by Supertonic and given the voice's timbre, on the card where the turn holds it ready
+        and on the processor otherwise, cut of its silent start and end and kept under `PEAK` on its own."""
+        read_path, made_path = self.work / "read.wav", self.work / "made.wav"
+
+        began = time.monotonic()
+
+        try:
+            wav, _ = self.tts.synthesize(piece, voice_style=self.style(voice), lang=voice.language)
+        except ValueError as why:
+            raise Refused(400, "unsayable-input", str(why)) from None
+
+        sf.write(read_path, wav.squeeze(), self.tts.sample_rate)
+        read_s = time.monotonic() - began
+
+        began = time.monotonic()
+
+        if on_card and self._convert_on_card(voice, read_path, made_path):
+            device = "card"
+        else:
+            self._convert(self.processor, voice, read_path, made_path)
+            device = "processor"
+
+        convert_s = time.monotonic() - began
+        audio, rate = sf.read(made_path, dtype="float32")
+        audio = trimmed(soxr.resample(audio, rate, RATE).astype(np.float32))
+        peak = float(np.max(np.abs(audio))) if audio.size else 0.0
+
+        if peak > PEAK:
+            audio = audio / peak * PEAK
+
+        return audio, device, read_s, convert_s
+
+    def _convert_on_card(self, voice: Voice, read_path: Path, made_path: Path) -> bool:
+        """The piece given to the card where the turn holds it ready; the processor answers for this one piece
+        where the card has no room left for it, or where the turn is loading or letting go of its weights."""
+        if not self.card.ready() or not self.card.card_lock.acquire(blocking=False):
+            return False
+
+        try:
+            converter = self.card_converter
+
+            if converter is None or not self.card.ready():
+                return False
+
+            self._convert(converter, voice, read_path, made_path)
+
+            return True
+        except Exception as failure:
+            if type(failure).__name__ != "OutOfMemoryError":
+                raise
+
+            journal("the card has no room; this piece goes to the processor")
+
+            return False
+        finally:
+            self.card.card_lock.release()
+
+    def _convert(self, converter, voice: Voice, read_path: Path, made_path: Path) -> None:
+        converter.convert_audio(
+            audio_input_path=str(read_path),
+            audio_output_path=str(made_path),
+            model_path=str(voice.folder / "model.pth"),
+            index_path=str(self.index_of(voice)),
+            # The semitones that bring this piece's median f0 to the voice's own.
+            proposed_pitch=True,
+            proposed_pitch_threshold=voice.f0_median_hz,
+            index_rate=voice.index_rate,
+            protect=voice.protect,
+            f0_method="rmvpe",
+            embedder_model="contentvec",
+        )
+
+    def index_of(self, voice: Voice) -> Path:
+        """The voice's index under a name Applio will take: it rewrites `trained` in an index's path to `added`,
+        which a voice's name may hold."""
+        link = self.work / f"{voice.folder.name}.index"
+
+        if not link.is_symlink():
+            try:
+                link.symlink_to(voice.folder / "model.index")
+            except FileExistsError:
+                # The maker and the turn's warming can reach the same voice at the same moment.
+                pass
+
+        return link
+
+    def set_card(self, use: bool) -> None:
+        """The card policy: a ban empties the card before it is answered, an allowance comes back to the seat."""
+        self.card_allowed = use
+
+        if use:
+            self.card.allow()
+        else:
+            self.card.forbid()
 
     def asked(self, request) -> tuple[Voice, str]:
         if not isinstance(request, dict) or set(request) - FIELDS:
@@ -315,14 +572,79 @@ class Service:
         return voice_named(self.voices, request["voice"]), request["input"]
 
 
+class OggWriter:
+    """One unbroken OGG/Opus stream written as HTTP chunks: libsndfile's pages are pushed out as they are made,
+    held `PAGE_LATENCY_MS` at most, and each burst of bytes goes as one chunk. The stream is only ever written
+    forward; a rewrite would break the chunk framing, so it is refused."""
+
+    def __init__(self, out) -> None:
+        self.out = out
+        self.buffer = bytearray()
+        self.position = 0
+        self.length = 0
+        self.file = sf.SoundFile(self, "w", RATE, 1, format="OGG", subtype="OPUS")
+        latency = sf._ffi.new("double *", PAGE_LATENCY_MS)
+        sf._snd.sf_command(self.file._file, 0x1302, latency, 8)
+
+    def writable(self) -> bool:
+        return True
+
+    def seekable(self) -> bool:
+        return True
+
+    def readable(self) -> bool:
+        return False
+
+    def write(self, data) -> int:
+        data = bytes(data)
+
+        if self.position != self.length:
+            raise OSError("the OGG stream was asked to rewrite what it had written")
+
+        self.buffer += data
+        self.position = self.length = self.length + len(data)
+
+        return len(data)
+
+    def tell(self) -> int:
+        return self.position
+
+    def seek(self, offset: int, whence: int = 0) -> int:
+        self.position = {0: offset, 1: self.position + offset, 2: self.length + offset}[whence]
+
+        return self.position
+
+    def read(self, size: int = -1) -> bytes:
+        return b""
+
+    def piece(self, audio) -> None:
+        self.file.write(audio)
+        self.file.flush()
+        self._chunk()
+
+    def finish(self) -> None:
+        self.file.close()
+        self._chunk()
+        self.out.write(b"0\r\n\r\n")
+        self.out.flush()
+
+    def _chunk(self) -> None:
+        if not self.buffer:
+            return
+
+        chunk = bytes(self.buffer)
+        self.buffer.clear()
+        self.out.write(b"%X\r\n" % len(chunk) + chunk + b"\r\n")
+        self.out.flush()
+
+
 def handler(service: Service):
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
 
         def log_message(self, format: str, *values) -> None:
             # A line's words are never logged; the path and the status are enough.
-            print(f"voice-speech: {self.command} {self.path} {values[1] if len(values) > 1 else ''}",
-                  file=sys.stderr, flush=True)
+            journal(f"{self.command} {self.path} {values[1] if len(values) > 1 else ''}")
 
         def answer(self, status: int, body: bytes, kind: str) -> None:
             self.send_response(status)
@@ -356,8 +678,10 @@ def handler(service: Service):
                 self.answer_json(200, {"object": "list", "data": data})
             elif self.path == "/v1/voices":
                 self.answer_json(200, {"voices": installed(service.voices)})
+            elif self.path == "/v1/card":
+                self.answer_json(200, {"use": service.card_allowed})
             else:
-                self.refuse(Refused(404, "not-found", "GET /v1/models or /v1/voices, or POST /v1/audio/speech"))
+                self.refuse(Refused(404, "not-found", "GET /v1/models, /v1/voices or /v1/card, or POST /v1/audio/speech"))
 
         def do_POST(self) -> None:
             size = int(self.headers.get("Content-Length") or 0)
@@ -374,20 +698,100 @@ def handler(service: Service):
             if not self.allowed():
                 return
 
+            try:
+                request = json.loads(raw)
+            except ValueError:
+                return self.refuse(Refused(400, "bad-request", "a request body is JSON"))
+
+            if self.path == "/v1/card":
+                return self.card_policy(request)
+
             if self.path != "/v1/audio/speech":
-                return self.refuse(Refused(404, "not-found", "POST /v1/audio/speech"))
+                return self.refuse(Refused(404, "not-found", "POST /v1/audio/speech or /v1/card"))
 
             try:
-                try:
-                    request = json.loads(raw)
-                except ValueError:
-                    raise Refused(400, "bad-request", "a request body is JSON") from None
-
-                sound = service.speak(*service.asked(request))
+                voice, text = service.asked(request)
+                service.unsayable(text)
             except Refused as refused:
                 return self.refuse(refused)
 
-            self.answer(200, sound, "audio/ogg")
+            self.speak(voice, text)
+
+        def card_policy(self, request) -> None:
+            if not isinstance(request, dict) or set(request) - CARD_FIELDS or not isinstance(request.get("use"), bool):
+                return self.refuse(Refused(400, "bad-request", f"a card request is a JSON object of {', '.join(sorted(CARD_FIELDS))}"))
+
+            service.set_card(request["use"])
+            self.answer_json(200, {"use": service.card_allowed})
+
+        def speak(self, voice: Voice, text: str) -> None:
+            """The line answered as one stream: the first piece waits for the whole line to be read through,
+            every piece after it goes out as it is made, and a failure or a caller that goes away after the
+            first byte leaves the stream unterminated."""
+            job = Job(voice, pieces_of(text))
+            began = time.monotonic()
+            journal(f"line asked · pieces {len(job.pieces)}")
+            service.producer.submit(job)
+
+            try:
+                first = job.take(self.caller_gone)
+            except Gone:
+                job.cancel()
+                service.producer.drop(job)
+                self.close_connection = True
+
+                return
+            except Refused as refused:
+                service.producer.drop(job)
+
+                return self.refuse(refused)
+
+            if first is None:
+                service.producer.drop(job)
+
+                return self.refuse(Refused(500, "speaking-failed", "the line made no sound"))
+
+            timing = dict(job.timing)
+            timing["firstMs"] = round((time.monotonic() - began) * 1000)
+            self.send_response(200)
+            self.send_header("Content-Type", "audio/ogg")
+            self.send_header("Transfer-Encoding", "chunked")
+            self.send_header("Speech-Timing", json.dumps(timing))
+            self.end_headers()
+
+            cut = False
+            writer = OggWriter(self.wfile)
+
+            try:
+                writer.piece(first)
+
+                while True:
+                    audio = job.take(self.caller_gone)
+
+                    if audio is None:
+                        break
+
+                    writer.piece(np.concatenate((PAUSE, audio)))
+
+                writer.finish()
+            except (OSError, Refused, Gone):
+                cut = True
+
+            job.cancel()
+            service.producer.drop(job)
+
+            if cut:
+                self.close_connection = True
+
+            devices = job.devices
+            journal(f"line {'cut' if cut else 'spoken'} in {time.monotonic() - began:.2f}s"
+                    f" · pieces {len(devices)} · card {devices.count('card')} · processor {devices.count('processor')}")
+
+        def caller_gone(self) -> bool:
+            """Whether the caller closed its end: readable with nothing to peek at means it is gone."""
+            readable, _, _ = select.select([self.connection], [], [], 0)
+
+            return bool(readable) and self.connection.recv(1, socket.MSG_PEEK) == b""
 
     return Handler
 
@@ -396,18 +800,21 @@ def serve(args: argparse.Namespace) -> int:
     token_file = Path(args.token_file)
 
     if not token_file.is_file() or token_file.stat().st_mode & 0o777 != 0o600:
-        print(f"voice-speech: the token file must exist and be 0600: {token_file}", file=sys.stderr)
+        journal(f"the token file must exist and be 0600: {token_file}")
         return 1
 
     token = token_file.read_text(encoding="utf-8").strip()
 
     if token == "":
-        print(f"voice-speech: the token file is empty: {token_file}", file=sys.stderr)
+        journal(f"the token file is empty: {token_file}")
         return 1
 
-    server = ThreadingHTTPServer((args.listen, args.port), handler(Service(args, token)))
+    service = Service(args, token)
+    service.load()
+    server = ThreadingHTTPServer((args.listen, args.port), handler(service))
+    server.daemon_threads = True
     host, port = server.server_address[:2]
-    print(f"voice-speech: serving on {host}:{port} · voices {args.voices}", file=sys.stderr, flush=True)
+    journal(f"serving on {host}:{port} · voices {args.voices}")
     server.serve_forever()
 
     return 0
@@ -415,7 +822,6 @@ def serve(args: argparse.Namespace) -> int:
 
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--line", action="store_true")
     parser.add_argument("--voices")
     parser.add_argument("--applio")
     parser.add_argument("--token-file")
@@ -423,9 +829,6 @@ def main() -> int:
     parser.add_argument("--port", type=int)
     parser.add_argument("--gpu-lock", default="~/.gpu.lock")
     args = parser.parse_args()
-
-    if args.line:
-        return speak_line(args)
 
     if None in (args.voices, args.applio, args.token_file, args.listen, args.port):
         parser.error("the server takes --voices, --applio, --token-file, --listen and --port")
