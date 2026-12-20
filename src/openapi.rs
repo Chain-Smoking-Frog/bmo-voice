@@ -11,10 +11,10 @@ use serde_json::{Map, Value, json};
 use crate::events::KINDS;
 use crate::mcp::{ENTRY, MCP, PLUGIN, generator, tools};
 use crate::wire::{
-  Briefing, BriefingLine, BriefingQuery, BriefingStop, Encoding, Event, EventQuery, Health, Hearing, TurnEnd,
+  Briefing, BriefingLine, BriefingQuery, BriefingStop, Encoding, Event, EventQuery, Health, Hearing,
   ModelList, NewBriefing, NewEncoding, NewScriptReading, NewSpeech, NewSpeechStream, NewSpokenConversion,
   NewSynthesis, NewTranscription, NewVoiceName, Page, ScriptReading, SpokenConversion, Synthesis,
-  Transcription, Voice, VoiceName, VoiceServer, WireError,
+  Transcription, TurnEnd, Voice, VoiceName, VoiceServer, WireError,
 };
 
 /// Where the schemas the routes refer to stand in the document.

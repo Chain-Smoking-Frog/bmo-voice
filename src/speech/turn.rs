@@ -115,7 +115,9 @@ struct Spectrum {
 }
 
 static SPECTRUM: LazyLock<Spectrum> = LazyLock::new(|| Spectrum {
-  hann: (0..FFT).map(|at| 0.5 - 0.5 * (std::f64::consts::TAU * at as f64 / FFT as f64).cos()).collect(),
+  hann: (0..FFT)
+    .map(|at| 0.5 - 0.5 * (std::f64::consts::TAU * at as f64 / FFT as f64).cos())
+    .collect(),
   fft: FftPlanner::new().plan_fft_forward(FFT),
   filters: filters(),
 });
