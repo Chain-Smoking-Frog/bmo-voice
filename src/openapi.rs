@@ -574,15 +574,24 @@ pub fn openapi() -> Value {
   let mut hearing = operation(
     "createHearing",
     "speech",
-    "What is heard in a spoken utterance.",
+    "What is heard in a spoken utterance, and who spoke it where a talk is named.",
     Asked {
-      parameters: vec![json!({
-        "name": "language",
-        "in": "query",
-        "required": false,
-        "description": "The spoken language's code; detected where absent.",
-        "schema": { "type": "string" },
-      })],
+      parameters: vec![
+        json!({
+          "name": "language",
+          "in": "query",
+          "required": false,
+          "description": "The spoken language's code; detected where absent.",
+          "schema": { "type": "string" },
+        }),
+        json!({
+          "name": "talk",
+          "in": "query",
+          "required": false,
+          "description": "The talk the sound is spoken in, a name its caller chooses, 1 to 64 characters; the speaker is told apart only where one is named.",
+          "schema": { "type": "string" },
+        }),
+      ],
       body: None,
     },
     200,

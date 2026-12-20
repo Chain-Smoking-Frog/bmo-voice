@@ -1126,10 +1126,10 @@
         "tags": [
           "speech"
         ],
-        "summary": "What is heard in a spoken utterance.",
+        "summary": "What is heard in a spoken utterance, and who spoke it where a talk is named.",
         "responses": {
           "200": {
-            "description": "What is heard in a spoken utterance.",
+            "description": "What is heard in a spoken utterance, and who spoke it where a talk is named.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1155,6 +1155,15 @@
             "in": "query",
             "required": false,
             "description": "The spoken language's code; detected where absent.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "talk",
+            "in": "query",
+            "required": false,
+            "description": "The talk the sound is spoken in, a name its caller chooses, 1 to 64 characters; the speaker is told apart only where one is named.",
             "schema": {
               "type": "string"
             }
@@ -2956,6 +2965,17 @@
           },
           "timings": {
             "description": "What the hearing took, stage by stage."
+          },
+          "speaker": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Speaker"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Who spoke, where the hearing named a talk and the speaker could be told apart; absent otherwise."
           }
         },
         "required": [
@@ -2964,6 +2984,45 @@
           "timings"
         ],
         "description": "What was heard in a sound (`POST /hearings`)."
+      },
+      "Speaker": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The key of the registered person the voice is, null where it is nobody's or the sound was not judged."
+          },
+          "unknown": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint32",
+            "minimum": 0,
+            "description": "The number of the unknown voice within the talk, from 1, null where the voice is a registered person's or the\nsound was not judged."
+          },
+          "score": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "float",
+            "description": "The best score against the registered people, null where nobody is registered or the sound was not judged."
+          },
+          "voices": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0,
+            "description": "How many different voices the talk has heard so far."
+          }
+        },
+        "required": [
+          "voices"
+        ],
+        "description": "Who spoke a sound in a talk (`POST /hearings`). Recognising a voice grants nothing."
       },
       "TurnEnd": {
         "type": "object",

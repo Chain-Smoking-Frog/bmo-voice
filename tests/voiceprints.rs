@@ -12,7 +12,6 @@ use bmo_voice::http::{Served, router};
 use bmo_voice::policy::POLICY;
 use bmo_voice::speech::speaker::unit;
 use bmo_voice::store::voiceprints::{self, Row, Seal};
-use bmo_voice::units::Units;
 use sea_orm::ConnectionTrait;
 use serde_json::Value;
 use tower::ServiceExt;
@@ -20,7 +19,7 @@ use tower::ServiceExt;
 use super::briefings::{TOKEN, served_with};
 use super::scratch::Scratch;
 
-const KEY: &str = "voice-print-key";
+pub(crate) const KEY: &str = "voice-print-key";
 
 // The model the tests embed with: it answers the first 192 samples of a sound, so a print can be told in advance.
 fn model_bytes() -> Vec<u8> {
@@ -33,50 +32,43 @@ struct Stand {
   context: Arc<Context>,
 }
 
-// The routes over a store of the test's own, sealing under `key` where one is given and embedding with the test model
-// where `model` is.
-async fn stand(scratch: &Scratch, key: Option<&str>, model: bool) -> Stand {
-  let served = served_with(scratch, None, None, Clocks::default()).await;
-  let mut settings = served.context.settings.clone();
+// The served engine sealing under `key` where one is given and embedding with the test model where `model` is.
+pub(crate) fn keyed(mut served: Served, key: Option<&str>, model: bool) -> Served {
+  let context = Arc::get_mut(&mut served.context).expect("the context stands alone");
 
-  settings.print_key_file = Some("voice-print.key".to_owned());
+  context.settings.print_key_file = Some("voice-print.key".to_owned());
 
   if let Some(key) = key {
-    std::fs::write(settings.env_file("voice-print.key"), key).expect("the key is written");
+    std::fs::write(context.settings.env_file("voice-print.key"), key).expect("the key is written");
   }
 
   if model {
-    let file = settings.speaker_model_file();
+    let file = context.settings.speaker_model_file();
 
     std::fs::create_dir_all(file.parent().expect("a folder")).expect("the folder is made");
     std::fs::write(file, model_bytes()).expect("the model is placed");
   }
 
-  let context = Arc::new(Context {
-    units: Units::new(&settings).expect("the units are named"),
-    settings,
-    db: served.context.db.clone(),
-    waits: Default::default(),
-    reads: Default::default(),
-    clocks: Clocks::default(),
-    stops: Default::default(),
-    cards: Default::default(),
-    sounds: Default::default(),
-    turns: Default::default(),
-    speakers: Default::default(),
-  });
+  served
+}
+
+// The routes over a store of the test's own.
+async fn stand(scratch: &Scratch, key: Option<&str>, model: bool) -> Stand {
+  let served = keyed(served_with(scratch, None, None, Clocks::default()).await, key, model);
 
   Stand {
-    engine: router(Served {
-      context: context.clone(),
-      ..served
-    }),
-    context,
+    engine: router(served.clone()),
+    context: served.context,
   }
 }
 
 // A 16-bit mono WAV of `seconds` of a two-tone sound, with the samples it holds as the model hears them.
-fn sound(seconds: f64, rate: u32) -> (Vec<u8>, Vec<f32>) {
+pub(crate) fn sound(seconds: f64, rate: u32) -> (Vec<u8>, Vec<f32>) {
+  sound_of(seconds, rate, 0.013, 0.171)
+}
+
+// The same, its two tones at `low` and `high` radians a sample.
+pub(crate) fn sound_of(seconds: f64, rate: u32, low: f64, high: f64) -> (Vec<u8>, Vec<f32>) {
   let spec = hound::WavSpec {
     channels: 1,
     sample_rate: rate,
@@ -88,7 +80,7 @@ fn sound(seconds: f64, rate: u32) -> (Vec<u8>, Vec<f32>) {
   let mut heard = Vec::new();
 
   for at in 0..(seconds * f64::from(rate)) as usize {
-    let sample = ((at as f64 * 0.013).sin() * 9_000.0 + (at as f64 * 0.171).sin() * 5_000.0) as i16;
+    let sample = ((at as f64 * low).sin() * 9_000.0 + (at as f64 * high).sin() * 5_000.0) as i16;
 
     writer.write_sample(sample).expect("a sample");
     heard.push(f32::from(sample) / 32_768.0);
@@ -99,7 +91,7 @@ fn sound(seconds: f64, rate: u32) -> (Vec<u8>, Vec<f32>) {
   (bytes.into_inner(), heard)
 }
 
-async fn send(engine: &Router, method: &str, uri: &str, body: Vec<u8>) -> (StatusCode, Value) {
+pub(crate) async fn send(engine: &Router, method: &str, uri: &str, body: Vec<u8>) -> (StatusCode, Value) {
   let request = Request::builder()
     .method(method)
     .uri(uri)

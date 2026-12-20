@@ -15,27 +15,34 @@ use serde_json::{Value, json};
 use super::speech_api::{self, TIMING};
 use super::{Refused, Served, body_of, line_language, query_of, served_voice, unspeakable, within_bounds};
 use crate::context::Context;
+use crate::policy::POLICY;
 use crate::script::spoken;
 use crate::speech::api::{self, SoundFormat};
+use crate::speech::speaker::{Rules, Who, long_enough};
 use crate::speech::spoken::NotConverted;
 use crate::speech::turn;
+use crate::store::voiceprints::Seal;
 use crate::store::voices;
-use crate::wire::{Hearing, NewSpeechStream, TurnEnd};
+use crate::wire::{Hearing, NewSpeechStream, Speaker, TurnEnd};
+
+/// The most characters a talk's name may run to.
+const MOST_TALK: usize = 64;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct HearingQuery {
   language: Option<String>,
+  talk: Option<String>,
 }
 
-/// `POST /hearings`: what the speech server hears in a WAV. The server's refusal of the sound or its language keeps
-/// its status.
+/// `POST /hearings`: what the speech server hears in a WAV, and, where a talk is named, who spoke it. The server's
+/// refusal of the sound or its language keeps its status.
 pub(super) async fn hearings(
   State(served): State<Served>,
   query: Result<Query<HearingQuery>, QueryRejection>,
   sound: Result<Bytes, BytesRejection>,
 ) -> Result<Json<Hearing>, Refused> {
-  let HearingQuery { language } = query_of(query)?;
+  let HearingQuery { language, talk } = query_of(query)?;
   let sound = sound.map_err(|why| Refused::bad_request(format!("the sound was not taken: {why}")))?;
 
   if let Some(language) = &language
@@ -48,27 +55,107 @@ pub(super) async fn hearings(
     return Err(Refused::bad_request("a hearing hears a WAV; this body is empty"));
   }
 
+  if let Some(talk) = &talk
+    && !(1..=MOST_TALK).contains(&talk.chars().count())
+  {
+    return Err(Refused::bad_request(format!("a talk is named by 1 to {MOST_TALK} characters")));
+  }
+
   let context = &served.context;
   let Some(server) = &context.settings.speech_server else {
     return Err(Refused::failed("no speech server is named to hear with"));
   };
-  let granted = speech_api::granted(context, "voice hearing".to_owned()).await?;
-  let called = std::time::Instant::now();
-  let heard =
-    api::hear(&context.clocks, &server.address, &granted.shell, sound.to_vec(), language.as_deref())
-      .await
-      .map_err(|refused| speech_api::refused(&granted.node, refused))?;
-  let mut heard: Hearing = serde_json::from_slice(&heard).map_err(|why| {
-    Refused::failed(format!("on {}: the speech server answered no hearing: {why}", granted.node))
-  })?;
+  let hearing = async {
+    let granted = speech_api::granted(context, "voice hearing".to_owned()).await?;
+    let called = std::time::Instant::now();
+    let heard =
+      api::hear(&context.clocks, &server.address, &granted.shell, sound.to_vec(), language.as_deref())
+        .await
+        .map_err(|refused| speech_api::refused(&granted.node, refused))?;
+    let mut heard: Hearing = serde_json::from_slice(&heard).map_err(|why| {
+      Refused::failed(format!("on {}: the speech server answered no hearing: {why}", granted.node))
+    })?;
 
-  if let Value::Object(timings) = &mut heard.timings {
-    timings.insert("cardWaitMs".to_owned(), json!(granted.card_wait_ms));
-    timings.insert("nodeMs".to_owned(), json!(called.elapsed().as_millis() as u64));
-    timings.insert("node".to_owned(), json!(granted.node));
+    if let Value::Object(timings) = &mut heard.timings {
+      timings.insert("cardWaitMs".to_owned(), json!(granted.card_wait_ms));
+      timings.insert("nodeMs".to_owned(), json!(called.elapsed().as_millis() as u64));
+      timings.insert("node".to_owned(), json!(granted.node));
+    }
+
+    Ok::<_, Refused>(heard)
+  };
+  // The speaker is judged while the node hears, so a talk named costs the hearing no more than the longer of the two.
+  let (heard, spoke) = tokio::join!(hearing, async {
+    match &talk {
+      Some(talk) => Some(speaker_of(context, talk, &sound).await),
+      None => None,
+    }
+  });
+  let mut heard = heard?;
+
+  if let Some((spoke, ms)) = spoke {
+    if let Value::Object(timings) = &mut heard.timings {
+      match &spoke {
+        Ok(_) => timings.insert("speakerMs".to_owned(), json!(ms)),
+        Err(why) => timings.insert("speakerFailed".to_owned(), json!(why)),
+      };
+    }
+
+    heard.speaker = spoke.ok().flatten();
   }
 
   Ok(Json(heard))
+}
+
+// Who spoke `sound` in `talk`, and what judging took in milliseconds. A sound that is not a 16 kHz mono 16-bit WAV, or
+// is shorter than the policy's `min_seconds`, is not judged: it answers nobody and counts for no voice. Where the
+// speaker cannot be told apart at all, the sentence says why and the hearing goes without one.
+async fn speaker_of(context: &Context, talk: &str, sound: &[u8]) -> (Result<Option<Speaker>, String>, u64) {
+  let called = std::time::Instant::now();
+  let judged = async {
+    let speakers = &POLICY.speakers;
+    let seal = match context.settings.print_key() {
+      Ok(Some(token)) => Seal::new(&token),
+      Ok(None) => return Err("voice prints are not kept: the print key file holds no key".to_owned()),
+      Err(why) => return Err(format!("voice prints are not kept: {why}")),
+    };
+    let Ok(samples) = turn::samples(sound) else {
+      return Ok(not_judged(context, talk));
+    };
+
+    if !long_enough(samples.len(), speakers.min_seconds) {
+      return Ok(not_judged(context, talk));
+    }
+
+    let enrolled = context.speakers.enrolled(&context.db, &seal, &speakers.model).await?;
+    let embedding = context.speakers.embed(context.settings.speaker_model_file(), samples).await?;
+    let judged =
+      context
+        .speakers
+        .judge(talk, &enrolled, &embedding, Rules::policy(), std::time::Instant::now());
+    let (key, unknown) = match judged.who {
+      Who::Known(key) => (Some(key), None),
+      Who::Unknown(number) => (None, Some(number)),
+    };
+
+    Ok(Some(Speaker {
+      key,
+      unknown,
+      score: judged.score,
+      voices: judged.voices as u32,
+    }))
+  };
+
+  (judged.await, called.elapsed().as_millis() as u64)
+}
+
+fn not_judged(context: &Context, talk: &str) -> Option<Speaker> {
+  Some(Speaker {
+    key: None,
+    unknown: None,
+    score: None,
+    voices: context.speakers.voices(talk) as u32,
+  })
 }
 
 /// `POST /turn-ends`: whether the speaker of a 16 kHz mono 16-bit WAV is done, asking for no card and no node.

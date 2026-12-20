@@ -246,6 +246,13 @@ impl Speakers {
     });
   }
 
+  /// How many different voices the talk `talk` has heard so far.
+  pub fn voices(&self, talk: &str) -> usize {
+    let talks = self.talks.lock().unwrap_or_else(PoisonError::into_inner);
+
+    talks.get(talk).map_or(0, |held| held.keys.len() + held.unknowns.len())
+  }
+
   /// Who spoke the sound whose unit embedding this is, in the talk `talk`, against the registered people.
   pub fn judge(
     &self,

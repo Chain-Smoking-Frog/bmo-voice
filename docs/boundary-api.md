@@ -472,7 +472,7 @@ written line as it is made.
 
 | Route | Body | Answer |
 |---|---|---|
-| `POST /hearings?language=<code>` | a WAV of at most 10 MiB | 200, `{text, seconds, timings}`: what was heard, the sound's length, and the stages of the hearing |
+| `POST /hearings?language=<code>&talk=<name>` | a WAV of at most 10 MiB | 200, `{text, seconds, timings, speaker?}`: what was heard, the sound's length, the stages of the hearing, and who spoke where a talk is named |
 | `POST /turn-ends` | a 16 kHz mono 16-bit WAV of at most 1 MiB | 200, `{ended, probability, ms}`: whether the speaker is done, how probable that is, and what judging took |
 | `POST /speech-streams` | `voiceName`, `text`, `language?` | 200, `audio/pcm` (24 kHz mono 16-bit little-endian) from the line's first sound on, the stages up to it in the `Speech-Timing` header |
 
@@ -481,6 +481,18 @@ written line as it is made.
   three letter code, detected where absent. `text` is empty where the sound holds nothing to hear. `timings` carries
   the server's `hearMs` and `device` with `cardWaitMs`, `nodeMs` and `node`. A sound the node's command cannot
   carry goes up to a hub node as a file. A refusal of the server's is 400 `bad-request`.
+- **A hearing names its speaker only where `talk` is given,** a name its caller chooses for the talk, 1 to 64
+  characters, which the engine reads into nothing; a hearing without one runs no speaker model and answers no
+  `speaker`. The speaker is judged in the engine's own process while the node hears, so the hearing takes no longer than
+  the slower of the two. `speaker` is `{key, unknown, score, voices}`: `key`, the key of the registered person
+  (「Voice prints」) whose print the voice is above the policy's `threshold` and `margin` against; else `unknown`, the
+  number from 1 of an unknown voice within the talk, which the talk holds in memory only and forgets once it goes
+  unused for the policy's `talk_forget_minutes`; `score`, the best score against the registered people, null where
+  nobody is registered; and `voices`, how many different voices the talk has heard so far. A sound that is not a 16 kHz
+  mono 16-bit WAV, or runs less than the policy's `min_seconds`, is not judged: `key`, `unknown` and `score` are null and
+  it counts for no voice. Where the speaker cannot be told apart at all, the print key is missing or the model is not
+  installed, the hearing is answered without `speaker` and `timings.speakerFailed` says why; otherwise `timings.speakerMs`
+  is what judging took. Telling a voice apart grants nothing, and the engine answers a key and never a name.
 - **A turn end** is judged by the turn model, which the service runs itself, on the last eight seconds of the sound; it
   asks for no card, node or database. `ended` is a `probability` above one half. Any other sound, or an empty one, is
   400 `bad-request`; where the model is not installed (`install.toml`, `turn-model`) it is 500 `failed`.

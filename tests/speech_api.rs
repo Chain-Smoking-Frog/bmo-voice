@@ -53,7 +53,7 @@ async fn serve(router: Router) -> SocketAddr {
 /// never answers the voice `slow`. The voice `pieces` sends the first half of the sound and the rest once the test
 /// lets it; `cut` sends the first half and breaks off.
 #[derive(Default)]
-struct Server {
+pub(crate) struct Server {
   asked: Mutex<Vec<(Option<String>, Value)>>,
   release: tokio::sync::Notify,
   /// Set once a sound sent in halves is let go of.
@@ -184,7 +184,7 @@ async fn installed() -> Json<Value> {
   Json(json!({ "voices": ["voice-y", "voice-x"] }))
 }
 
-async fn speech_server(server: Arc<Server>) -> SocketAddr {
+pub(crate) async fn speech_server(server: Arc<Server>) -> SocketAddr {
   serve(
     Router::new()
       .route("/v1/audio/speech", post(speech))
@@ -294,7 +294,7 @@ async fn a_request_the_speech_api_does_not_take_is_refused_and_nothing_taken_in(
 
 /// A stand-in hub whose nodes run every command in a real shell, their home a folder of the test's own, keeping each
 /// command, the node it was for and what was handed to it. The node `node-down` is not attached to it.
-struct ShellNode {
+pub(crate) struct ShellNode {
   home: PathBuf,
   commands: Mutex<Vec<(String, String)>>,
   inputs: Mutex<Vec<Vec<u8>>>,
@@ -383,7 +383,7 @@ fn left_on(node: &ShellNode) -> Vec<std::ffi::OsString> {
 
 /// The engine with the speech server at `at` standing on its voice nodes, the node list `nodes`, each node keeping
 /// its own copy of the token, and the master at `master` where one is named.
-async fn served_on_nodes(
+pub(crate) async fn served_on_nodes(
   scratch: &Scratch,
   at: SocketAddr,
   master: Option<SocketAddr>,
@@ -811,7 +811,7 @@ async fn a_line_asked_of_a_node_as_pcm_comes_as_bare_samples_where_opus_must_be_
 }
 
 /// `POST` of `body` under the service's token: the answer as it starts.
-async fn posted(engine: &Router, path: &str, kind: &str, body: Vec<u8>) -> Response {
+pub(crate) async fn posted(engine: &Router, path: &str, kind: &str, body: Vec<u8>) -> Response {
   let request = Request::builder()
     .method("POST")
     .uri(path)
@@ -823,7 +823,7 @@ async fn posted(engine: &Router, path: &str, kind: &str, body: Vec<u8>) -> Respo
   engine.clone().oneshot(request).await.expect("an answer")
 }
 
-async fn body_of(answer: Response) -> Vec<u8> {
+pub(crate) async fn body_of(answer: Response) -> Vec<u8> {
   axum::body::to_bytes(answer.into_body(), 1 << 20).await.expect("a body").to_vec()
 }
 

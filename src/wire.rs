@@ -275,6 +275,23 @@ pub struct Hearing {
   pub seconds: f64,
   /// What the hearing took, stage by stage.
   pub timings: Value,
+  /// Who spoke, where the hearing named a talk and the speaker could be told apart; absent otherwise.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub speaker: Option<Speaker>,
+}
+
+/// Who spoke a sound in a talk (`POST /hearings`). Recognising a voice grants nothing.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Speaker {
+  /// The key of the registered person the voice is, null where it is nobody's or the sound was not judged.
+  pub key: Option<String>,
+  /// The number of the unknown voice within the talk, from 1, null where the voice is a registered person's or the
+  /// sound was not judged.
+  pub unknown: Option<u32>,
+  /// The best score against the registered people, null where nobody is registered or the sound was not judged.
+  pub score: Option<f32>,
+  /// How many different voices the talk has heard so far.
+  pub voices: u32,
 }
 
 /// One person's voice print as it is kept: who, how long they spoke to make it, and when they consented. The print itself

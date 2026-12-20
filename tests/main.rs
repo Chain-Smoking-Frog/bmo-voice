@@ -18,6 +18,7 @@ mod script_convert;
 mod script_figures;
 mod service_token;
 mod sounding;
+mod speaker_hearing;
 mod speaker_match;
 mod speech_api;
 mod speech_check;
