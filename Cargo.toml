@@ -86,6 +86,8 @@ scraper = "0.25.0"
 libc = "0.2.191"
 # An asset named by the hash of its path, and a studio session token kept as its hash.
 sha2 = "0.10.9"
+# A voice print sealed in the store.
+aes-gcm = "0.10.3"
 # The provided subtitles, read as WebVTT is written.
 subtp = "0.2.0"
 # How many words a subtitle cue's words differ from a line's by.

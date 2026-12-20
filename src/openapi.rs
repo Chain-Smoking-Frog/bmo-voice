@@ -14,7 +14,7 @@ use crate::wire::{
   Briefing, BriefingLine, BriefingQuery, BriefingStop, Encoding, Event, EventQuery, Health, Hearing,
   ModelList, NewBriefing, NewEncoding, NewScriptReading, NewSpeech, NewSpeechStream, NewSpokenConversion,
   NewSynthesis, NewTranscription, NewVoiceName, Page, ScriptReading, SpokenConversion, Synthesis,
-  Transcription, TurnEnd, Voice, VoiceName, VoiceServer, WireError,
+  Transcription, TurnEnd, Voice, VoiceName, VoicePrint, VoiceServer, WireError,
 };
 
 /// Where the schemas the routes refer to stand in the document.
@@ -79,6 +79,17 @@ fn written_key() -> Value {
     "in": "path",
     "required": true,
     "description": "The spelling of a voice name table row, matched whatever its case.",
+    "schema": { "type": "string" },
+  })
+}
+
+/// The path's voice print key.
+fn print_key() -> Value {
+  json!({
+    "name": "key",
+    "in": "path",
+    "required": true,
+    "description": "The key a person's voice print is kept under: 1 to 64 letters, digits and `-_.:`.",
     "schema": { "type": "string" },
   })
 }
@@ -603,6 +614,66 @@ pub fn openapi() -> Value {
     "content": { "audio/wav": { "schema": { "type": "string", "contentEncoding": "binary" } } },
   });
   path("/turn-ends", "post", turn_end);
+
+  let mut enrol = operation(
+    "putVoicePrint",
+    "speech",
+    "Keep the voice print of a person who consented, made from a 16 kHz mono 16-bit WAV of their voice and sealed.",
+    Asked {
+      parameters: vec![
+        print_key(),
+        json!({
+          "name": "consent",
+          "in": "query",
+          "required": true,
+          "description": "The version of the consent text the person was shown and agreed to; 1 to 64 characters.",
+          "schema": { "type": "string" },
+        }),
+      ],
+      body: None,
+    },
+    200,
+    json_answer::<VoicePrint>(&mut generator),
+    &["unauthorized", "bad-request", "failed"],
+  );
+
+  enrol["requestBody"] = json!({
+    "required": true,
+    "content": { "audio/wav": { "schema": { "type": "string", "contentEncoding": "binary" } } },
+  });
+  path("/voiceprints/{key}", "put", enrol);
+  path(
+    "/voiceprints/{key}",
+    "get",
+    operation(
+      "readVoicePrint",
+      "speech",
+      "Whether a person is registered by voice, and when they consented; the print itself is never answered.",
+      Asked {
+        parameters: vec![print_key()],
+        body: None,
+      },
+      200,
+      json_answer::<VoicePrint>(&mut generator),
+      &["unauthorized", "not-found"],
+    ),
+  );
+  path(
+    "/voiceprints/{key}",
+    "delete",
+    operation(
+      "deleteVoicePrint",
+      "speech",
+      "Delete a person's voice print, its copy in memory with it.",
+      Asked {
+        parameters: vec![print_key()],
+        body: None,
+      },
+      204,
+      json!({}),
+      &["unauthorized", "not-found"],
+    ),
+  );
   path(
     "/speech-streams",
     "post",

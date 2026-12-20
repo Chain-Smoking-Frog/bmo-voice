@@ -277,6 +277,21 @@ pub struct Hearing {
   pub timings: Value,
 }
 
+/// One person's voice print as it is kept: who, how long they spoke to make it, and when they consented. The print itself
+/// is never answered.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct VoicePrint {
+  /// The key the person is kept under.
+  pub key: String,
+  /// The speaker model the print was made with.
+  pub model: String,
+  /// How long the sound the print was made from runs, in seconds.
+  pub seconds: f64,
+  /// When they consented, in epoch milliseconds.
+  pub consented_at: i64,
+}
+
 /// Whether a speaker is done (`POST /turn-ends`).
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct TurnEnd {

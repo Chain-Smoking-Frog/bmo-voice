@@ -1215,6 +1215,140 @@
         }
       }
     },
+    "/voiceprints/{key}": {
+      "put": {
+        "operationId": "putVoicePrint",
+        "tags": [
+          "speech"
+        ],
+        "summary": "Keep the voice print of a person who consented, made from a 16 kHz mono 16-bit WAV of their voice and sealed.",
+        "responses": {
+          "200": {
+            "description": "Keep the voice print of a person who consented, made from a 16 kHz mono 16-bit WAV of their voice and sealed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VoicePrint"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "x-codes": [
+          "unauthorized",
+          "bad-request",
+          "failed",
+          "forbidden",
+          "access-unchecked"
+        ],
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "description": "The key a person's voice print is kept under: 1 to 64 letters, digits and `-_.:`.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "consent",
+            "in": "query",
+            "required": true,
+            "description": "The version of the consent text the person was shown and agreed to; 1 to 64 characters.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "audio/wav": {
+              "schema": {
+                "type": "string",
+                "contentEncoding": "binary"
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "operationId": "readVoicePrint",
+        "tags": [
+          "speech"
+        ],
+        "summary": "Whether a person is registered by voice, and when they consented; the print itself is never answered.",
+        "responses": {
+          "200": {
+            "description": "Whether a person is registered by voice, and when they consented; the print itself is never answered.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VoicePrint"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "x-codes": [
+          "unauthorized",
+          "not-found",
+          "forbidden",
+          "access-unchecked"
+        ],
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "description": "The key a person's voice print is kept under: 1 to 64 letters, digits and `-_.:`.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "delete": {
+        "operationId": "deleteVoicePrint",
+        "tags": [
+          "speech"
+        ],
+        "summary": "Delete a person's voice print, its copy in memory with it.",
+        "responses": {
+          "204": {
+            "description": "Delete a person's voice print, its copy in memory with it.",
+            "content": {}
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "x-codes": [
+          "unauthorized",
+          "not-found",
+          "forbidden",
+          "access-unchecked"
+        ],
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "description": "The key a person's voice print is kept under: 1 to 64 letters, digits and `-_.:`.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
     "/speech-streams": {
       "post": {
         "operationId": "createSpeechStream",
@@ -2856,6 +2990,36 @@
           "ms"
         ],
         "description": "Whether a speaker is done (`POST /turn-ends`)."
+      },
+      "VoicePrint": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "The key the person is kept under."
+          },
+          "model": {
+            "type": "string",
+            "description": "The speaker model the print was made with."
+          },
+          "seconds": {
+            "type": "number",
+            "format": "double",
+            "description": "How long the sound the print was made from runs, in seconds."
+          },
+          "consentedAt": {
+            "type": "integer",
+            "format": "int64",
+            "description": "When they consented, in epoch milliseconds."
+          }
+        },
+        "required": [
+          "key",
+          "model",
+          "seconds",
+          "consentedAt"
+        ],
+        "description": "One person's voice print as it is kept: who, how long they spoke to make it, and when they consented. The print itself\nis never answered."
       },
       "NewSpeechStream": {
         "type": "object",

@@ -6,6 +6,7 @@ mod m20261124_000001_baseline;
 mod m20261203_000001_stages;
 mod m20261218_000001_name_seeds;
 mod m20261219_000001_sounding;
+mod m20261221_000001_voice_prints;
 
 use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, Statement, TransactionTrait};
 use sea_orm_migration::prelude::*;
@@ -14,7 +15,7 @@ use sea_orm_migration::prelude::*;
 pub const MIGRATIONS_TABLE: &str = "voice_migrations";
 
 /// Every table the store's migrations make, beside the record of what ran.
-pub const OWN_TABLES: [&str; 9] = [
+pub const OWN_TABLES: [&str; 10] = [
   "voices",
   "voice_names",
   "voice_name_seeds",
@@ -24,6 +25,7 @@ pub const OWN_TABLES: [&str; 9] = [
   "voice_transcriptions",
   "voice_encodings",
   "voice_events",
+  "voice_prints",
 ];
 
 /// The migration that makes the schema whole.
@@ -37,6 +39,9 @@ pub const NAME_SEEDS: &str = m20261218_000001_name_seeds::NAME;
 
 /// The migration that keeps when a synthesis's first sound stood and what its stages took.
 pub const SOUNDING: &str = m20261219_000001_sounding::NAME;
+
+/// The migration that keeps the sealed voice prints of the people who consented.
+pub const VOICE_PRINTS: &str = m20261221_000001_voice_prints::NAME;
 
 /// The record an install from before 1.0.0 holds once every migration of its last release ran. Its schema
 /// is the baseline's.
@@ -62,6 +67,7 @@ impl MigratorTrait for Migrator {
       Box::new(m20261203_000001_stages::Migration),
       Box::new(m20261218_000001_name_seeds::Migration),
       Box::new(m20261219_000001_sounding::Migration),
+      Box::new(m20261221_000001_voice_prints::Migration),
     ]
   }
 

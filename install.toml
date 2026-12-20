@@ -48,6 +48,12 @@ number = 3214
 name = "voice.service"
 file = "env/voice.token"
 
+# The key the voice prints are sealed under, named by the settings' `print_key_file`. Making it anew leaves every print
+# sealed under the old one unopened, which reads as no registration.
+[[token]]
+name = "voice.print-key"
+file = "env/voice-print.key"
+
 [[database]]
 name = "bmo_voice"
 
@@ -76,6 +82,7 @@ text = """
 listen = "127.0.0.1:{{port.voice.server}}"
 address = "http://127.0.0.1:{{port.voice.server}}"
 token_file = "voice.token"
+print_key_file = "voice-print.key"
 database = "postgres:///bmo_voice?host={{postgres.host}}&port={{postgres.port}}"
 data_root = "{{data_root}}"
 

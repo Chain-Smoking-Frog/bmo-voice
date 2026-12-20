@@ -44,11 +44,15 @@ use crate::wire::{
 
 mod live_speech;
 mod speech_api;
+mod voiceprints;
 
 /// The most a WAV to be heard holds, the speech server's own bound.
 const MOST_SOUND: usize = 10 * 1024 * 1024;
 /// The most a WAV whose turn end is judged holds: half a minute of 16 kHz mono sound.
 const MOST_TURN_SOUND: usize = 1024 * 1024;
+
+/// The most a voice print's sound may run to: 60 seconds of 16 kHz 16-bit samples with room for the header.
+const MOST_PRINT_SOUND: usize = 4 * 1024 * 1024;
 
 /// How often an idle event stream says it is still there.
 const KEEP_ALIVE: Duration = Duration::from_secs(15);
@@ -178,6 +182,13 @@ pub fn router(served: Served) -> Router {
     .route("/hearings", post(live_speech::hearings).layer(DefaultBodyLimit::max(MOST_SOUND)))
     .route("/turn-ends", post(live_speech::turn_ends).layer(DefaultBodyLimit::max(MOST_TURN_SOUND)))
     .route("/speech-streams", post(live_speech::speech_streams))
+    .route(
+      "/voiceprints/{key}",
+      put(voiceprints::enrol)
+        .get(voiceprints::read)
+        .delete(voiceprints::delete)
+        .layer(DefaultBodyLimit::max(MOST_PRINT_SOUND)),
+    )
     .route("/v1/audio/speech", post(speech_api::speech))
     .route("/v1/models", get(speech_api::models))
     .fallback(no_route)

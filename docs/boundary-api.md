@@ -490,6 +490,30 @@ written line as it is made.
   Nothing of it is kept. An unknown voice is 404 `not-found`; a text with nothing to say is 400 `bad-request`. A
   caller that goes away closes the call of the speech API.
 
+## Voice prints
+
+A person who consented has a print made from their voice, so a talk can tell who spoke. Recognising a voice grants
+nothing: the engine keeps keys and prints and no permission, and a key is its caller's to read.
+
+| Route | Body | Answer |
+|---|---|---|
+| `PUT /voiceprints/{key}?consent=<version>` | a 16 kHz mono 16-bit WAV of at most 4 MiB | 200, `{key, model, seconds, consentedAt}` |
+| `GET /voiceprints/{key}` | none | 200, the same four members |
+| `DELETE /voiceprints/{key}` | none | 204 |
+
+- **A print is kept only with a consent.** `consent` names the version of the consent text the person was shown and
+  agreed to, 1 to 64 characters; a request without it, with a sound of fewer or more seconds than the policy's
+  `enrol_min_seconds` and `enrol_max_seconds`, a sound that is not a 16 kHz mono 16-bit WAV or a key of anything but 1 to
+  64 letters, digits and `-_.:` is 400 `bad-request`, and nothing is kept.
+- **The print is the speaker model's embedding of the sound,** which the engine runs itself (「The policy」), sealed with
+  AES-256-GCM under the SHA-256 of the token in the file the settings' `print_key_file` names (`docs/store.md`,
+  `voice_prints`). The sound is not kept. Registering a key again replaces its print and its consent. Where no key is
+  named or the file holds none, or the model is not installed, `PUT` is 500 `failed` and keeps nothing.
+- **No answer holds a print.** `GET` says that a person is registered and when they consented; a key with no row, or
+  with one made by another model than the policy's, is 404 `not-found`.
+- **`DELETE` deletes the row and the print held in memory at once,** whatever model made it; a key with no row is 404
+  `not-found`. A deleted person is told apart by no talk from then on.
+
 ## Transcriptions
 
 | Route | Body | Answer |
@@ -870,6 +894,7 @@ tool」).
 | `[units.web]` | `address` and `token_file?` of the account service the script studio signs in against |
 | `[speech_server]` | optional, the speech server on every voice node, which the speech API forwards every model to: `address`, its base address on each node's loopback (「The speech API」) |
 | `[units.artifact]` | optional, `address` and `token_file?` of the archive a narration is attached to; `brief-attach` is refused while none is named |
+| `print_key_file` | optional, the file under the data root's `env/` whose token the voice prints are sealed under (「Voice prints」); where none is named, no print is kept |
 | `[narration]` | optional, `voice`, the voice `brief-attach` speaks in where its caller names none |
 | `[studio]` | optional, the script studio's deployment values (`docs/script-studio.md`, 「Access and service」) |
 
@@ -888,6 +913,8 @@ compares the whole value or checks only that the file is private and not empty.
 - **The speech server's token,** `voice/speech.token` under the data root (`docs/voice-plan.md`, 「The speech
   server」), is rotated by removing that file and running `bun scripts/voice-speech.ts push` from the deployment's
   tree: the push makes it anew and carries it to every voice node, restarting each server.
+- **The print key,** the installer's token `voice.print-key` (`env/voice-print.key`), seals the voice prints. Making it
+  anew leaves every print sealed under the old one unopened, which reads as no registration: the people register again.
 - **A studio session's token** (`docs/script-studio.md`, 「Sign-in and sessions」) needs nothing: one opened before
   keeps working until it ends.
 

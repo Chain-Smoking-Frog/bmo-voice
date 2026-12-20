@@ -175,6 +175,27 @@ One row per recording encoded into a sound.
 | `sound_path` | where the encoded sound was written; null before |
 | `created_at` | when it was taken in, in epoch milliseconds |
 
+### `voice_prints`
+
+One row per person who consented to be told apart by voice (`docs/boundary-api.md`, 「Voice prints」). The print, the
+person's speaker embedding, is held only as AES-256-GCM ciphertext.
+
+| Column | What it holds |
+|---|---|
+| `key` | the key the person is kept under, the key; the voice knows no name |
+| `model` | the speaker model the print was made with; a row made with another model than the policy's is read as no registration |
+| `nonce` | the 12 random bytes the print was sealed under, new for every write |
+| `sealed` | the print's little-endian float32 values, sealed under the print key with the key and the model as associated data, so a row moved to another key or model does not open |
+| `seconds` | how long the sound the print was made from runs |
+| `consent` | the version of the consent text the person was shown and agreed to |
+| `consented_at` | when they consented, in epoch milliseconds; a registration again replaces it |
+| `created_at` | when the row was first made, in epoch milliseconds |
+
+- **The print key** is the SHA-256 of the token in the file the settings' `print_key_file` names. A row that does not
+  open under it is read as no registration; deleting a row needs no key.
+- **A row is the person's to delete,** through `DELETE /voiceprints/{key}`, whatever model made it; the print held in
+  memory goes with it.
+
 ### `voice_events`
 
 The events the service publishes, for a reader resuming.

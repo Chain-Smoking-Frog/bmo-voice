@@ -196,7 +196,7 @@ fn opened(file: &Path) -> Result<Session, String> {
   }
 
   let session = || -> ort::Result<Session> {
-    let environment = ort::init().build()?;
+    let environment = super::runtime::environment()?;
 
     Session::builder(&environment)?
       .with_optimization_level(GraphOptimizationLevel::All)?

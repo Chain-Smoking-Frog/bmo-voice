@@ -1,4 +1,4 @@
-//! The voice's store (`docs/store.md`): its four tables in a database of its own, the migrations that make them,
+//! The voice's store (`docs/store.md`): its tables in a database of its own, the migrations that make them,
 //! the connection every reader opens, and the reads and writes the voice makes of them.
 
 pub mod briefings;
@@ -7,6 +7,7 @@ pub mod events;
 pub mod migration;
 pub mod syntheses;
 pub mod transcriptions;
+pub mod voiceprints;
 pub mod voices;
 
 use std::str::FromStr;

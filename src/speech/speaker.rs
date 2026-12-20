@@ -3,7 +3,7 @@
 //! above the threshold and ahead of the next person, else an unknown voice, numbered within the talk the sound was
 //! spoken in and kept in memory only until the talk goes quiet.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -11,9 +11,11 @@ use std::time::{Duration, Instant};
 use ort::session::Session;
 use ort::session::builder::GraphOptimizationLevel;
 use ort::value::Tensor;
+use sea_orm::DatabaseConnection;
 
 use super::turn::SAMPLE_RATE;
 use crate::policy::POLICY;
+use crate::store::voiceprints::{self, Seal};
 
 const INTRA_THREADS: usize = 4;
 
@@ -150,12 +152,25 @@ impl Talk {
   }
 }
 
-/// The speaker model's session, opened from its file on the first sound embedded and kept for the process, and the
-/// talks the voices heard in are told apart in; a file that did not open is tried again on the next sound.
+/// The speaker model's session, opened from its file on the first sound embedded and kept for the process, the
+/// talks the voices heard in are told apart in, and the registered people's prints opened from the store once and
+/// kept in memory until a person is registered again or deleted; a file that did not open is tried again on the next
+/// sound.
 #[derive(Clone, Debug, Default)]
 pub struct Speakers {
   model: Arc<Mutex<Option<Session>>>,
   talks: Arc<Mutex<HashMap<String, Talk>>>,
+  prints: Arc<Prints>,
+}
+
+// The registered people's opened prints, none until they are first read; never shown, not even by `Debug`.
+#[derive(Default)]
+struct Prints(tokio::sync::Mutex<Option<BTreeMap<String, Vec<f32>>>>);
+
+impl std::fmt::Debug for Prints {
+  fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    f.write_str("Prints(..)")
+  }
 }
 
 impl Speakers {
@@ -176,6 +191,59 @@ impl Speakers {
     })
     .await
     .map_err(|why| format!("the speaker model did not run: {why}"))?
+  }
+
+  /// The registered people of `model`, their prints opened with `seal`: from memory where they stand there, else read
+  /// from the store and kept. A row that does not open under the seal is read as no registration.
+  pub async fn enrolled(
+    &self,
+    db: &DatabaseConnection,
+    seal: &Seal,
+    model: &str,
+  ) -> Result<Vec<Enrolled>, String> {
+    let mut held = self.prints.0.lock().await;
+
+    if held.is_none() {
+      let rows = voiceprints::of_model(db, model).await.map_err(|why| why.to_string())?;
+
+      *held = Some(
+        rows
+          .iter()
+          .filter_map(|row| seal.open(row).ok().map(|print| (row.key.clone(), print)))
+          .collect(),
+      );
+    }
+
+    Ok(
+      held
+        .iter()
+        .flatten()
+        .map(|(key, print)| Enrolled {
+          key: key.clone(),
+          print: print.clone(),
+        })
+        .collect(),
+    )
+  }
+
+  /// A person's print, taken into memory where the registered people are held there.
+  pub async fn enrol(&self, key: &str, print: Vec<f32>) {
+    if let Some(held) = &mut *self.prints.0.lock().await {
+      held.insert(key.to_owned(), print);
+    }
+  }
+
+  /// A person's print, dropped from memory at once, and the person from every talk that heard them.
+  pub async fn forget(&self, key: &str) {
+    if let Some(held) = &mut *self.prints.0.lock().await {
+      held.remove(key);
+    }
+
+    let mut talks = self.talks.lock().unwrap_or_else(PoisonError::into_inner);
+
+    talks.values_mut().for_each(|talk| {
+      talk.keys.remove(key);
+    });
   }
 
   /// Who spoke the sound whose unit embedding this is, in the talk `talk`, against the registered people.
@@ -201,7 +269,7 @@ fn opened(file: &Path) -> Result<Session, String> {
   }
 
   let session = || -> ort::Result<Session> {
-    let environment = ort::init().build()?;
+    let environment = super::runtime::environment()?;
 
     Session::builder(&environment)?
       .with_optimization_level(GraphOptimizationLevel::All)?

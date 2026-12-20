@@ -59,6 +59,10 @@ pub struct Settings {
   /// stands in.
   pub synth: Option<PathBuf>,
   pub units: Units,
+  /// The file under the data root's `env/` whose token the voice prints are sealed under; none where the deployment
+  /// names none, and no print is then kept or read.
+  #[serde(default)]
+  pub print_key_file: Option<String>,
   /// The speech server behind the speech API; none where the deployment names none.
   #[serde(default)]
   pub speech_server: Option<SpeechServer>,
@@ -211,6 +215,14 @@ impl Settings {
   /// The token a file under `env/` holds, trimmed; none where it holds none.
   pub fn token(&self, name: &str) -> Result<Option<String>, Unread> {
     token_in(&self.env_file(name))
+  }
+
+  /// The token the voice prints are sealed under; none where no file is named or the file holds none.
+  pub fn print_key(&self) -> Result<Option<String>, Unread> {
+    match &self.print_key_file {
+      Some(name) => self.token(name),
+      None => Ok(None),
+    }
   }
 
   /// The token a unit is called with, where it names a file.

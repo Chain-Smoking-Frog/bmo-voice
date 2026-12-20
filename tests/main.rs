@@ -35,3 +35,4 @@ mod synthesis_record;
 mod transcriber_card;
 mod turn_model;
 mod voice_names;
+mod voiceprints;

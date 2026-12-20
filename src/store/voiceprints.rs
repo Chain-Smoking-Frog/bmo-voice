@@ -1,0 +1,159 @@
+//! The voice prints table (`docs/store.md`, `voice_prints`): one row for each person who consented to be told apart by
+//! voice, the print held only as AES-256-GCM ciphertext under a key the service keeps in its own file.
+
+use aes_gcm::aead::{Aead, KeyInit, OsRng, Payload};
+use aes_gcm::{AeadCore, Aes256Gcm, Nonce};
+use sea_orm::{DatabaseConnection, QueryResult};
+use sha2::{Digest, Sha256};
+
+use super::{StoreError, all, one, run};
+
+/// One row as the table keeps it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Row {
+  pub key: String,
+  pub model: String,
+  pub nonce: Vec<u8>,
+  pub sealed: Vec<u8>,
+  pub seconds: f64,
+  pub consent: String,
+  pub consented_at: i64,
+  pub created_at: i64,
+}
+
+fn row_of(row: &QueryResult) -> Result<Row, StoreError> {
+  Ok(Row {
+    key: row.try_get("", "key")?,
+    model: row.try_get("", "model")?,
+    nonce: row.try_get("", "nonce")?,
+    sealed: row.try_get("", "sealed")?,
+    seconds: row.try_get("", "seconds")?,
+    consent: row.try_get("", "consent")?,
+    consented_at: row.try_get("", "consented_at")?,
+    created_at: row.try_get("", "created_at")?,
+  })
+}
+
+const COLUMNS: &str =
+  r#""key", "model", "nonce", "sealed", "seconds", "consent", "consented_at", "created_at""#;
+
+/// A person's print, written: made where they have none, replaced where they do, which keeps when their row was first
+/// made.
+pub async fn put(db: &DatabaseConnection, row: &Row) -> Result<(), StoreError> {
+  run(
+    db,
+    &format!(
+      r#"INSERT INTO "voice_prints" ({COLUMNS}) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+         ON CONFLICT ("key") DO UPDATE SET "model" = $2, "nonce" = $3, "sealed" = $4, "seconds" = $5,
+           "consent" = $6, "consented_at" = $7"#
+    ),
+    vec![
+      row.key.clone().into(),
+      row.model.clone().into(),
+      row.nonce.clone().into(),
+      row.sealed.clone().into(),
+      row.seconds.into(),
+      row.consent.clone().into(),
+      row.consented_at.into(),
+      row.created_at.into(),
+    ],
+  )
+  .await?;
+
+  Ok(())
+}
+
+/// A person's row, or none where they have none.
+pub async fn get(db: &DatabaseConnection, key: &str) -> Result<Option<Row>, StoreError> {
+  one(
+    db,
+    &format!(r#"SELECT {COLUMNS} FROM "voice_prints" WHERE "key" = $1"#),
+    vec![key.into()],
+  )
+  .await?
+  .as_ref()
+  .map(row_of)
+  .transpose()
+}
+
+/// Every row made with `model`, by key: the people the recogniser of that model tells apart.
+pub async fn of_model(db: &DatabaseConnection, model: &str) -> Result<Vec<Row>, StoreError> {
+  all(
+    db,
+    &format!(r#"SELECT {COLUMNS} FROM "voice_prints" WHERE "model" = $1 ORDER BY "key""#),
+    vec![model.into()],
+  )
+  .await?
+  .iter()
+  .map(row_of)
+  .collect()
+}
+
+/// A person's row taken off; whether they had one.
+pub async fn delete(db: &DatabaseConnection, key: &str) -> Result<bool, StoreError> {
+  Ok(run(db, r#"DELETE FROM "voice_prints" WHERE "key" = $1"#, vec![key.into()]).await? > 0)
+}
+
+/// The key prints are sealed under: the SHA-256 of the print key file's token.
+#[derive(Clone)]
+pub struct Seal(Aes256Gcm);
+
+impl std::fmt::Debug for Seal {
+  fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    f.write_str("Seal(..)")
+  }
+}
+
+// What a sealed print is bound to, so a row moved to another key or model opens as nothing.
+fn bound(key: &str, model: &str) -> Vec<u8> {
+  format!("{key}\n{model}").into_bytes()
+}
+
+impl Seal {
+  /// The seal a token makes.
+  pub fn new(token: &str) -> Self {
+    let digest = Sha256::digest(token.as_bytes());
+
+    Self(Aes256Gcm::new(&digest))
+  }
+
+  /// A print sealed under a nonce of its own, as the row keeps it: the nonce and the ciphertext.
+  pub fn seal(&self, key: &str, model: &str, print: &[f32]) -> Result<(Vec<u8>, Vec<u8>), String> {
+    let nonce = Aes256Gcm::generate_nonce(&mut OsRng);
+    let plain: Vec<u8> = print.iter().flat_map(|value| value.to_le_bytes()).collect();
+    let sealed = self
+      .0
+      .encrypt(
+        &nonce,
+        Payload {
+          msg: &plain,
+          aad: &bound(key, model),
+        },
+      )
+      .map_err(|_| "the voice print was not sealed".to_owned())?;
+
+    Ok((nonce.to_vec(), sealed))
+  }
+
+  /// The print a row holds, opened with this seal.
+  pub fn open(&self, row: &Row) -> Result<Vec<f32>, String> {
+    let unopened = || format!("the voice print of {} does not open under the print key", row.key);
+
+    if row.nonce.len() != 12 {
+      return Err(unopened());
+    }
+
+    let plain = self
+      .0
+      .decrypt(
+        Nonce::from_slice(&row.nonce),
+        Payload {
+          msg: &row.sealed,
+          aad: &bound(&row.key, &row.model),
+        },
+      )
+      .map_err(|_| unopened())?;
+
+    Ok(plain.as_chunks::<4>().0.iter().map(|bytes| f32::from_le_bytes(*bytes)).collect())
+  }
+}

@@ -61,6 +61,13 @@ relation = "editor"
 object = "voice/route:turn-ends"
 why = "The console has a spoken turn's end judged from its sound."
 
+# The console has a person's voice print kept, read and deleted.
+[[relation]]
+subject = "service:web"
+relation = "editor"
+object = "voice/route:voiceprints"
+why = "The console keeps the voice print of a person who consented, reads that they are registered and deletes it."
+
 # The console has a talk's answer said.
 [[relation]]
 subject = "service:web"
