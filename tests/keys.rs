@@ -94,6 +94,7 @@ async fn engine(scratch: &Scratch) -> (Router, Arc<Stand>) {
     cards: Default::default(),
     sounds: Default::default(),
     turns: Default::default(),
+    speakers: Default::default(),
   };
   let served = Served {
     context: Arc::new(context),

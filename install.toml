@@ -173,6 +173,30 @@ mv "$BMO_DATA_DIR/voice/turn/turn-model.onnx.writing" "$BMO_DATA_DIR/voice/turn/
 '''
 done = 'test -f "$BMO_DATA_DIR/voice/turn/turn-model.onnx"'
 
+# The speaker model the service tells speakers apart with (docs/boundary-api.md, 「The policy」): the CAM++
+# checkpoint and the 3D-Speaker source it is built from, both at a pinned content, exported to one ONNX graph by
+# synth/speaker-export.py in a throwaway environment, which checks the graph against the maker's pipeline.
+[[after]]
+id = "speaker-model"
+run = '''
+set -eu
+from="$(mktemp -d)"
+trap 'rm -rf "$from"' EXIT
+curl --fail --silent --show-error --location --output "$from/campplus.bin" https://modelscope.cn/models/iic/speech_campplus_sv_zh-cn_16k-common/resolve/master/campplus_cn_common.bin
+echo "3388cf5fd3493c9ac9c69851d8e7a8badcfb4f3dc631020c4961371646d5ada8  $from/campplus.bin" | sha256sum --check --quiet
+git init --quiet "$from/source"
+git -C "$from/source" fetch --quiet --depth 1 https://github.com/modelscope/3D-Speaker.git 065629c313eaf1a01c65c640c46d77e61e9607b4
+git -C "$from/source" checkout --quiet FETCH_HEAD
+uv venv --quiet --python 3.12 "$from/env"
+uv pip install --quiet --python "$from/env/bin/python" --index-url https://download.pytorch.org/whl/cpu torch==2.5.1 torchaudio==2.5.1
+uv pip install --quiet --python "$from/env/bin/python" onnx onnxruntime numpy
+"$from/env/bin/python" synth/speaker-export.py --source "$from/source" --checkpoint "$from/campplus.bin" --output "$from/speaker-model.onnx"
+mkdir -p "$BMO_DATA_DIR/voice/speaker"
+cp "$from/speaker-model.onnx" "$BMO_DATA_DIR/voice/speaker/speaker-model.onnx.writing"
+mv "$BMO_DATA_DIR/voice/speaker/speaker-model.onnx.writing" "$BMO_DATA_DIR/voice/speaker/speaker-model.onnx"
+'''
+done = 'test -f "$BMO_DATA_DIR/voice/speaker/speaker-model.onnx"'
+
 # The machine the person gave, listed in the node service as an ssh node through its registry route, at the
 # address the voice's own settings name: under the voice's key, and with their token file where that is refused.
 [[after]]

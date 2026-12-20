@@ -1,0 +1,167 @@
+//! Who a speaker is judged to be (`src/speech/speaker.rs`), from synthetic embeddings: a registered person only
+//! above the threshold and ahead of the next one, else an unknown voice numbered within its talk and forgotten with it.
+
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+use bmo_voice::policy::POLICY;
+use bmo_voice::speech::speaker::{Enrolled, Judged, Rules, Speakers, Who, long_enough, unit};
+
+const RULES: Rules = Rules {
+  threshold: 0.8,
+  margin: 0.05,
+  forget: Duration::from_secs(30 * 60),
+};
+
+/// A unit vector in the plane of the first two axes at `degrees` from the first, so that two of them score the
+/// cosine of the angle between them.
+fn at(degrees: f32) -> Vec<f32> {
+  let angle = degrees.to_radians();
+
+  vec![angle.cos(), angle.sin(), 0.0, 0.0]
+}
+
+/// A unit vector on the third axis, a voice nothing else resembles.
+fn elsewhere() -> Vec<f32> {
+  vec![0.0, 0.0, 1.0, 0.0]
+}
+
+fn person(key: &str, print: Vec<f32>) -> Enrolled {
+  Enrolled {
+    key: key.to_owned(),
+    print,
+  }
+}
+
+fn judge(speakers: &Speakers, talk: &str, enrolled: &[Enrolled], heard: &[f32], now: Instant) -> Judged {
+  speakers.judge(talk, enrolled, heard, RULES, now)
+}
+
+#[test]
+fn a_score_over_the_threshold_and_the_margin_is_that_person() {
+  let enrolled = [person("7", at(0.0)), person("9", at(90.0))];
+  let judged = judge(&Speakers::default(), "talk", &enrolled, &at(10.0), Instant::now());
+
+  assert_eq!(judged.who, Who::Known("7".to_owned()));
+  assert!((judged.score.expect("a score") - 10.0_f32.to_radians().cos()).abs() < 1e-6);
+  assert_eq!(judged.voices, 1);
+}
+
+#[test]
+fn a_score_under_the_threshold_is_an_unknown_voice_however_far_ahead() {
+  // 45 degrees scores 0.71 against the only person, and nobody stands second.
+  let enrolled = [person("7", at(0.0))];
+  let judged = judge(&Speakers::default(), "talk", &enrolled, &at(45.0), Instant::now());
+
+  assert_eq!(judged.who, Who::Unknown(1));
+  assert!(judged.score.expect("a score") < RULES.threshold);
+}
+
+#[test]
+fn a_gap_to_the_next_person_under_the_margin_is_an_unknown_voice() {
+  // Both people score above the threshold, 0.985 and 0.966, a gap of 0.019.
+  let enrolled = [person("7", at(0.0)), person("9", at(30.0))];
+  let judged = judge(&Speakers::default(), "talk", &enrolled, &at(10.0), Instant::now());
+
+  assert_eq!(judged.who, Who::Unknown(1));
+  assert!(judged.score.expect("a score") > RULES.threshold);
+}
+
+#[test]
+fn nobody_registered_leaves_every_voice_unknown_with_no_score() {
+  let judged = judge(&Speakers::default(), "talk", &[], &at(0.0), Instant::now());
+
+  assert_eq!(
+    judged,
+    Judged {
+      who: Who::Unknown(1),
+      score: None,
+      voices: 1
+    }
+  );
+}
+
+#[test]
+fn an_unknown_voice_keeps_its_number_in_a_talk_and_a_new_one_gets_the_next() {
+  let speakers = Speakers::default();
+  let now = Instant::now();
+  let enrolled = [person("7", at(0.0))];
+  let first = judge(&speakers, "talk", &enrolled, &at(90.0), now);
+  let again = judge(&speakers, "talk", &enrolled, &at(100.0), now);
+  let other = judge(&speakers, "talk", &enrolled, &elsewhere(), now);
+  let first_again = judge(&speakers, "talk", &enrolled, &at(95.0), now);
+
+  assert_eq!(first.who, Who::Unknown(1));
+  assert_eq!(again.who, Who::Unknown(1));
+  assert_eq!(other.who, Who::Unknown(2));
+  assert_eq!(first_again.who, Who::Unknown(1));
+  assert_eq!((first.voices, again.voices, other.voices, first_again.voices), (1, 1, 2, 2));
+}
+
+#[test]
+fn the_voices_of_a_talk_count_the_registered_people_heard_and_the_unknown_ones() {
+  let speakers = Speakers::default();
+  let now = Instant::now();
+  let enrolled = [person("7", at(0.0)), person("9", at(90.0))];
+
+  assert_eq!(judge(&speakers, "talk", &enrolled, &at(5.0), now).voices, 1);
+  assert_eq!(judge(&speakers, "talk", &enrolled, &at(3.0), now).voices, 1);
+  assert_eq!(judge(&speakers, "talk", &enrolled, &elsewhere(), now).voices, 2);
+  assert_eq!(judge(&speakers, "talk", &enrolled, &at(85.0), now).voices, 3);
+}
+
+#[test]
+fn talks_do_not_share_their_unknown_voices() {
+  let speakers = Speakers::default();
+  let now = Instant::now();
+
+  assert_eq!(judge(&speakers, "one", &[], &at(0.0), now).who, Who::Unknown(1));
+  assert_eq!(judge(&speakers, "one", &[], &elsewhere(), now).who, Who::Unknown(2));
+  assert_eq!(judge(&speakers, "two", &[], &elsewhere(), now).who, Who::Unknown(1));
+}
+
+#[test]
+fn a_talk_nobody_spoke_in_is_forgotten_and_its_numbers_start_again() {
+  let speakers = Speakers::default();
+  let start = Instant::now();
+
+  judge(&speakers, "talk", &[], &at(0.0), start);
+
+  let quiet = start + RULES.forget - Duration::from_secs(1);
+
+  assert_eq!(judge(&speakers, "talk", &[], &elsewhere(), quiet).who, Who::Unknown(2));
+  // The second sound renewed the talk, so a span after the first sound alone has not ended it.
+  assert_eq!(
+    judge(&speakers, "talk", &[], &at(0.0), start + RULES.forget + Duration::from_secs(1)).who,
+    Who::Unknown(1)
+  );
+
+  let gone = start + RULES.forget * 3;
+
+  assert_eq!(judge(&speakers, "talk", &[], &elsewhere(), gone).who, Who::Unknown(1));
+}
+
+#[test]
+fn an_embedding_is_made_a_unit_vector() {
+  let made = unit(vec![3.0, 4.0]);
+
+  assert!((made[0] - 0.6).abs() < 1e-6 && (made[1] - 0.8).abs() < 1e-6);
+  assert_eq!(unit(vec![0.0, 0.0]), vec![0.0, 0.0]);
+}
+
+#[test]
+fn a_sound_is_long_enough_from_the_policys_minimum() {
+  let minimum = POLICY.speakers.min_seconds;
+
+  assert!(long_enough((minimum * 16_000.0) as usize, minimum));
+  assert!(!long_enough((minimum * 16_000.0) as usize - 1, minimum));
+}
+
+#[test]
+fn a_model_that_is_not_installed_is_said_so() {
+  let said = tokio::runtime::Builder::new_current_thread().build().expect("a runtime").block_on(
+    Speakers::default().embed(PathBuf::from("/nonexistent/speaker-model.onnx"), vec![0.0; 16_000]),
+  );
+
+  assert!(said.expect_err("no model").contains("not installed"));
+}

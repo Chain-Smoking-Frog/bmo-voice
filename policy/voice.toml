@@ -41,3 +41,22 @@ processor_first_sound_ms = 3000
 short = 1000
 medium = 1500
 long = 1500
+
+# How the service tells speakers apart (docs/boundary-api.md, 「The policy」), measured on Korean speech: a
+# score is the cosine of two speaker embeddings, and a speaker is taken for a registered person only above `threshold`
+# and ahead of the next person by `margin`; anyone else is an unknown voice.
+[speakers]
+# The model the embeddings come from; a registration made with another model is read as none.
+model = "campplus-zh-cn-16k-common"
+# The score a sound's best registered person must reach, which kept strangers taken for a registered person at or
+# below 1% in every length from 2 s up.
+threshold = 0.80
+# How far the best score must stand over the next person's.
+margin = 0.05
+# A sound shorter than this, in seconds, is judged by no one.
+min_seconds = 1.5
+# The shortest and the longest recording, in seconds, a registration takes.
+enrol_min_seconds = 10.0
+enrol_max_seconds = 60.0
+# A talk nobody spoke in for this many minutes is forgotten with its unknown voices.
+talk_forget_minutes = 30

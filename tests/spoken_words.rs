@@ -113,6 +113,7 @@ address = "http://[::1]:9"
     cards: Default::default(),
     sounds: Default::default(),
     turns: Default::default(),
+    speakers: Default::default(),
   };
 
   Served {

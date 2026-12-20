@@ -838,8 +838,18 @@ asked to speak with; `engines`, the engines a served voice may belong to (`opena
 spans of the clocks that end a synthesis (「Syntheses」, 「The clocks」) and of each call to a voice node: `caller_gone_seconds`,
 `node_answer_seconds`,
 `speech_answer_seconds`, and the name table's `names_first_wait_seconds`, `names_longest_wait_seconds` and
-`names_tries`. No route serves them; the voices list the emotions, and a synthesis
+`names_tries`; and `speakers`, how speakers are told apart: the `model` the embeddings come from, the cosine `threshold` and
+`margin` a speaker must clear to be taken for a registered person, `min_seconds`, the shortest sound that is judged,
+`enrol_min_seconds` and `enrol_max_seconds`, the length a registration recording may have, and `talk_forget_minutes`, how
+long a talk nobody spoke in is kept. No route serves them; the voices list the emotions, and a synthesis
 outside them is refused.
+
+The speaker model is the CAM++ model of 3D-Speaker, run by the service in its own process on the processor, as the turn model
+is. `install.toml` (`speaker-model`) exports it with `synth/speaker-export.py`, front end included, to the one ONNX file
+`voice/speaker/speaker-model.onnx` under the data root (`weights/checkpoints.toml`), checked against the maker's pipeline.
+A sound's speaker is a registered person where the best cosine score reaches the `threshold` and stands `margin` over
+the next person's; any other is an unknown voice, numbered within its talk from 1, joined to an earlier unknown voice of the
+talk where it reaches the `threshold` against it. Unknown voices are held in memory only and forgotten with their talk.
 
 ## Settings
 

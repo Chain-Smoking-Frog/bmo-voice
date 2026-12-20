@@ -11,6 +11,10 @@ voices = "voice/voices"
 # (docs/boundary-api.md, 「Spoken talk」).
 turn_model = "voice/turn/turn-model.onnx"
 
+# Under the same root: the speaker model that tells speakers apart, which the service runs itself, exported from the CAM++
+# checkpoint by `synth/speaker-export.py` (`install.toml`, `speaker-model`).
+speaker_model = "voice/speaker/speaker-model.onnx"
+
 # Under the same root: the retired VoxCPM2 voices' reference clips, one `<key>.wav` each.
 references = "voice/voices/reference"
 

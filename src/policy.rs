@@ -19,6 +19,28 @@ pub struct VoicePolicy {
   pub clocks: ClockSpans,
   /// What `bmo-voice speech-check` holds a voice's speech to.
   pub speech_check: SpeechTargets,
+  /// How speakers are told apart.
+  pub speakers: SpeakerPolicy,
+}
+
+/// The values speakers are told apart by (`docs/boundary-api.md`, 「The policy」).
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct SpeakerPolicy {
+  /// The model the embeddings come from.
+  pub model: String,
+  /// The score a sound's best registered person must reach.
+  pub threshold: f32,
+  /// How far the best score must stand over the next person's.
+  pub margin: f32,
+  /// The shortest sound, in seconds, that is judged.
+  pub min_seconds: f64,
+  /// The shortest recording, in seconds, a registration takes.
+  pub enrol_min_seconds: f64,
+  /// The longest recording, in seconds, a registration takes.
+  pub enrol_max_seconds: f64,
+  /// How many minutes a talk nobody spoke in is kept.
+  pub talk_forget_minutes: u64,
 }
 
 /// The targets of the speech check (`docs/boundary-api.md`, 「The speech check」).
