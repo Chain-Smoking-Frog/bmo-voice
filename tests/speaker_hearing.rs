@@ -81,7 +81,7 @@ async fn a_hearing_names_the_registered_person_and_numbers_the_voices_it_does_no
   );
 
   // A sound too short, of another rate or that is no WAV is not judged and counts for no voice.
-  for sound in [sound(1.0, 16_000).0, sound(3.0, 24_000).0, vec![7; 100]] {
+  for sound in [sound(0.8, 16_000).0, sound(3.0, 24_000).0, vec![7; 100]] {
     let said = heard(&engine, "room-1", sound).await;
 
     assert_eq!(

@@ -54,7 +54,7 @@ threshold = 0.80
 # How far the best score must stand over the next person's.
 margin = 0.05
 # A sound shorter than this, in seconds, is judged by no one.
-min_seconds = 1.5
+min_seconds = 1.0
 # The shortest and the longest recording, in seconds, a registration takes.
 enrol_min_seconds = 10.0
 enrol_max_seconds = 60.0
