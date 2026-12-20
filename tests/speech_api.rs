@@ -900,6 +900,45 @@ async fn a_caller_that_goes_while_its_sound_is_heard_gives_the_card_back_and_end
   until("the call outlived its caller", async || left_on(&node).is_empty()).await;
 }
 
+/// A WAV of a tenth of a second of silence at `rate`.
+fn wav(rate: u32) -> Vec<u8> {
+  let spec = hound::WavSpec {
+    channels: 1,
+    sample_rate: rate,
+    bits_per_sample: 16,
+    sample_format: hound::SampleFormat::Int,
+  };
+  let mut sound = std::io::Cursor::new(Vec::new());
+  let mut writer = hound::WavWriter::new(&mut sound, spec).expect("a WAV");
+
+  for _ in 0..rate / 10 {
+    writer.write_sample(0_i16).expect("a sample");
+  }
+
+  writer.finalize().expect("the WAV ends");
+  sound.into_inner()
+}
+
+#[tokio::test]
+async fn a_turn_end_takes_a_16_khz_wav_and_fails_without_its_model() {
+  let scratch = Scratch::new().await;
+  let engine = router(served_with(&scratch, None, None, Clocks::default()).await);
+
+  for (sound, status, code) in [
+    (Vec::new(), StatusCode::BAD_REQUEST, "bad-request"),
+    (vec![7; 100], StatusCode::BAD_REQUEST, "bad-request"),
+    (wav(24_000), StatusCode::BAD_REQUEST, "bad-request"),
+    (wav(16_000), StatusCode::INTERNAL_SERVER_ERROR, "failed"),
+  ] {
+    let answer = posted(&engine, "/turn-ends", "audio/wav", sound).await;
+    let answered = answer.status();
+    let body = String::from_utf8_lossy(&body_of(answer).await).into_owned();
+
+    assert_eq!(answered, status, "{body}");
+    assert!(body.contains(code), "{body}");
+  }
+}
+
 #[tokio::test]
 async fn a_line_is_said_by_its_voices_name_as_spoken_words_from_its_first_sound_on() {
   let scratch = Scratch::new().await;

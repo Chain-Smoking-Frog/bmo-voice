@@ -1,6 +1,7 @@
 //! Where a line becomes sound (`docs/voice-plan.md`): a speech API asked for a line over HTTP, the card of a voice
 //! node the arbiter's master grants a forwarded line, the speech server on that node reached through the node's own
-//! shell, and the voice's tool entry on this machine.
+//! shell, the voice's tool entry on this machine, and the turn model that judges whether a speaker
+//! is done.
 
 pub mod api;
 pub mod card;
@@ -8,6 +9,7 @@ pub mod growing;
 pub mod node;
 pub mod spoken;
 pub mod synth;
+pub mod turn;
 
 /// A path or a word as one word of a POSIX shell line: as it stands where it holds nothing a shell reads, quoted
 /// otherwise.

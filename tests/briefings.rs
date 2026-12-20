@@ -157,6 +157,7 @@ address = "http://[::1]:9"
     stops: Default::default(),
     cards: Default::default(),
     sounds: Default::default(),
+    turns: Default::default(),
   };
 
   Served {

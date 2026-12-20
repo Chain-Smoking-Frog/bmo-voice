@@ -1,6 +1,7 @@
-//! The two routes a spoken talk stands on (`docs/boundary-api.md`, 「Spoken talk」): an utterance heard by the speech
-//! server on the voice node of a card the arbiter's master grants, and a line said in a voice by name, its written
-//! words made spoken words first, as bare samples from its first sound on.
+//! The three routes a spoken talk stands on (`docs/boundary-api.md`, 「Spoken talk」): an utterance heard by the speech
+//! server on the voice node of a card the arbiter's master grants, whether a speaker is done judged in this process,
+//! and a line said in a voice by name, its written words made spoken words first, as bare samples from its first sound
+//! on.
 
 use axum::Json;
 use axum::body::{Body, Bytes};
@@ -17,8 +18,9 @@ use crate::context::Context;
 use crate::script::spoken;
 use crate::speech::api::{self, SoundFormat};
 use crate::speech::spoken::NotConverted;
+use crate::speech::turn;
 use crate::store::voices;
-use crate::wire::{Hearing, NewSpeechStream};
+use crate::wire::{Hearing, NewSpeechStream, TurnEnd};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -67,6 +69,28 @@ pub(super) async fn hearings(
   }
 
   Ok(Json(heard))
+}
+
+/// `POST /turn-ends`: whether the speaker of a 16 kHz mono 16-bit WAV is done, asking for no card and no node.
+pub(super) async fn turn_ends(
+  State(served): State<Served>,
+  sound: Result<Bytes, BytesRejection>,
+) -> Result<Json<TurnEnd>, Refused> {
+  let sound = sound.map_err(|why| Refused::bad_request(format!("the sound was not taken: {why}")))?;
+  let called = std::time::Instant::now();
+  let samples = turn::samples(&sound).map_err(Refused::bad_request)?;
+  let context = &served.context;
+  let judged = context
+    .turns
+    .judge(context.settings.turn_model_file(), samples)
+    .await
+    .map_err(Refused::failed)?;
+
+  Ok(Json(TurnEnd {
+    ended: judged.ended,
+    probability: judged.probability,
+    ms: called.elapsed().as_millis() as u64,
+  }))
 }
 
 /// `POST /speech-streams`: a written line said by a voice's speech API as 24 kHz mono 16-bit samples, answered from

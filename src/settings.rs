@@ -183,6 +183,11 @@ impl Settings {
     self.voice_folder().join("voices")
   }
 
+  /// The turn model (`weights/checkpoints.toml`).
+  pub fn turn_model_file(&self) -> PathBuf {
+    self.voice_folder().join("turn/turn-model.onnx")
+  }
+
   /// The ledger of the demands of the arbiter's master the service holds, one file each.
   pub fn demands_folder(&self) -> PathBuf {
     self.voice_folder().join("demands")

@@ -157,6 +157,22 @@ bun scripts/voice-install.ts --add bmo --checkpoint "$from/speech"
 '''
 done = 'test -f "$BMO_DATA_DIR/voice/speech-voices/bmo/model.pth" && test -f "$BMO_DATA_DIR/voice/voices/bmo/voice.toml"'
 
+# The turn model the service judges a speaker's turn end with (docs/boundary-api.md, 「Spoken talk」), at a pinned
+# revision, its bytes checked before it stands.
+[[after]]
+id = "turn-model"
+run = '''
+set -eu
+from="$(mktemp -d)"
+trap 'rm -rf "$from"' EXIT
+uvx --from huggingface_hub hf download pipecat-ai/smart-turn-v3 smart-turn-v3.2-cpu.onnx --revision f766f81d3cfdf7737ac64aad813d91bbfd56bf93 --local-dir "$from" >/dev/null
+echo "2bb026316b14a660486a75b1733cd3fbab8c2fd0314dc9af7be49f8cca967e4f  $from/smart-turn-v3.2-cpu.onnx" | sha256sum --check --quiet
+mkdir -p "$BMO_DATA_DIR/voice/turn"
+cp "$from/smart-turn-v3.2-cpu.onnx" "$BMO_DATA_DIR/voice/turn/turn-model.onnx.writing"
+mv "$BMO_DATA_DIR/voice/turn/turn-model.onnx.writing" "$BMO_DATA_DIR/voice/turn/turn-model.onnx"
+'''
+done = 'test -f "$BMO_DATA_DIR/voice/turn/turn-model.onnx"'
+
 # The machine the person gave, listed in the node service as an ssh node through its registry route, at the
 # address the voice's own settings name: under the voice's key, and with their token file where that is refused.
 [[after]]

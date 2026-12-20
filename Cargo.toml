@@ -72,6 +72,10 @@ csv = "1.4.0"
 http-range-header = "0.4.2"
 # The type of a file of the studio's generated screen.
 mime_guess = "2.0.5"
+# The turn model (`POST /turn-ends`): its ONNX session, the WAV it is asked about and the spectrum it is fed.
+ort = "2.0.0-rc.15"
+hound = "3.5.1"
+rustfft = "6.4.1"
 # A kept sound's Ogg pages read for its length.
 ogg = "0.9.2"
 # A screen path's encoded parts read back.

@@ -11,7 +11,7 @@ use serde_json::{Map, Value, json};
 use crate::events::KINDS;
 use crate::mcp::{ENTRY, MCP, PLUGIN, generator, tools};
 use crate::wire::{
-  Briefing, BriefingLine, BriefingQuery, BriefingStop, Encoding, Event, EventQuery, Health, Hearing,
+  Briefing, BriefingLine, BriefingQuery, BriefingStop, Encoding, Event, EventQuery, Health, Hearing, TurnEnd,
   ModelList, NewBriefing, NewEncoding, NewScriptReading, NewSpeech, NewSpeechStream, NewSpokenConversion,
   NewSynthesis, NewTranscription, NewVoiceName, Page, ScriptReading, SpokenConversion, Synthesis,
   Transcription, Voice, VoiceName, VoiceServer, WireError,
@@ -584,6 +584,25 @@ pub fn openapi() -> Value {
     "content": { "audio/wav": { "schema": { "type": "string", "contentEncoding": "binary" } } },
   });
   path("/hearings", "post", hearing);
+
+  let mut turn_end = operation(
+    "createTurnEnd",
+    "speech",
+    "Whether the speaker of a 16 kHz mono 16-bit WAV is done, judged from its sound.",
+    Asked {
+      parameters: Vec::new(),
+      body: None,
+    },
+    200,
+    json_answer::<TurnEnd>(&mut generator),
+    &["unauthorized", "bad-request", "failed"],
+  );
+
+  turn_end["requestBody"] = json!({
+    "required": true,
+    "content": { "audio/wav": { "schema": { "type": "string", "contentEncoding": "binary" } } },
+  });
+  path("/turn-ends", "post", turn_end);
   path(
     "/speech-streams",
     "post",

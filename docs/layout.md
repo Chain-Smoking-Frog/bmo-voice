@@ -13,7 +13,7 @@ How the repository is laid out, what each part is, and where it runs. Read this 
 | `policy/` | The engine's own policy values, `policy/voice.toml` |
 | `prompts/` | What the engine's own model runs are told: the training lines' writer. English only |
 | `scripts/` | The node scripts, a Bun project of its own: the speech server's setup, push, sync, health, voice install and card adapter on the voice nodes, a voice installed and checked, the voice names, the training lines written |
-| `src/` | The crate: the settings, the store, the event log, the service's client, the MCP server, the OpenAPI document, the script rules, synthesis and the voice nodes, the routes, a document's narration, the script studio's server, and the `voice-server`, `bmo-voice` and `script-studio` binaries |
+| `src/` | The crate: the settings, the store, the event log, the service's client, the MCP server, the OpenAPI document, the script rules, synthesis and the voice nodes, the turn model, the routes, a document's narration, the script studio's server, and the `voice-server`, `bmo-voice` and `script-studio` binaries |
 | `studio/` | The script studio's screen (`studio/client/`, a Nuxt project) and its media tools (`studio/lib/` and `studio/scripts/`, Bun and Python), with their records' shared fixtures |
 | `synth/` | What speaks: the speech server and its pinned environment (`speech.toml`), the encoder, the transcriber, the tool entries and their schemas, and the frozen package list of the voice environment |
 | `tests/` | Every test of the repository's crate and of its node scripts, whatever its language |

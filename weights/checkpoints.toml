@@ -7,6 +7,10 @@
 # keep their weights, settings and clips there, never served.
 voices = "voice/voices"
 
+# Under the same root: the turn model that judges whether a speaker is done, which the service runs itself
+# (docs/boundary-api.md, 「Spoken talk」).
+turn_model = "voice/turn/turn-model.onnx"
+
 # Under the same root: the retired VoxCPM2 voices' reference clips, one `<key>.wav` each.
 references = "voice/voices/reference"
 

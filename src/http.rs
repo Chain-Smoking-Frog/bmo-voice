@@ -47,6 +47,8 @@ mod speech_api;
 
 /// The most a WAV to be heard holds, the speech server's own bound.
 const MOST_SOUND: usize = 10 * 1024 * 1024;
+/// The most a WAV whose turn end is judged holds: half a minute of 16 kHz mono sound.
+const MOST_TURN_SOUND: usize = 1024 * 1024;
 
 /// How often an idle event stream says it is still there.
 const KEEP_ALIVE: Duration = Duration::from_secs(15);
@@ -174,6 +176,7 @@ pub fn router(served: Served) -> Router {
     .route("/voice-names/{written}", put(set_voice_name).delete(remove_voice_name))
     .route("/voice-servers", get(list_voice_servers))
     .route("/hearings", post(live_speech::hearings).layer(DefaultBodyLimit::max(MOST_SOUND)))
+    .route("/turn-ends", post(live_speech::turn_ends).layer(DefaultBodyLimit::max(MOST_TURN_SOUND)))
     .route("/speech-streams", post(live_speech::speech_streams))
     .route("/v1/audio/speech", post(speech_api::speech))
     .route("/v1/models", get(speech_api::models))

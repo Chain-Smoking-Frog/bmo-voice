@@ -93,6 +93,7 @@ async fn engine(scratch: &Scratch) -> (Router, Arc<Stand>) {
     stops: Default::default(),
     cards: Default::default(),
     sounds: Default::default(),
+    turns: Default::default(),
   };
   let served = Served {
     context: Arc::new(context),
@@ -149,7 +150,7 @@ async fn each_unit_reaches_the_routes_its_lines_name_and_no_other() {
   let scratch = Scratch::new().await;
   keep_key(&scratch.root, "voice", "key-voice");
   let (engine, stand) = engine(&scratch).await;
-  let table: [(&str, &str, &[&str]); 14] = [
+  let table: [(&str, &str, &[&str]); 15] = [
     ("GET", "/voices", &["agency", "research"]),
     ("POST", "/syntheses", &["agency", "research"]),
     ("POST", "/briefings", &["receiver"]),
@@ -157,6 +158,7 @@ async fn each_unit_reaches_the_routes_its_lines_name_and_no_other() {
     ("POST", "/transcriptions", &[]),
     ("POST", "/hearings", &["receiver"]),
     ("POST", "/speech-streams", &["web"]),
+    ("POST", "/turn-ends", &["web"]),
     ("POST", "/encodings", &[]),
     ("POST", "/script-readings", &[]),
     ("POST", "/spoken-conversions", &["agency", "receiver"]),

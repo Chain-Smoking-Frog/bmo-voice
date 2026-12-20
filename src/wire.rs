@@ -277,6 +277,17 @@ pub struct Hearing {
   pub timings: Value,
 }
 
+/// Whether a speaker is done (`POST /turn-ends`).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct TurnEnd {
+  /// Whether the turn has ended: its probability is above one half.
+  pub ended: bool,
+  /// How probable the model holds it that the turn has ended.
+  pub probability: f32,
+  /// What judging took, in milliseconds.
+  pub ms: u64,
+}
+
 /// A line to be said as it is made (`POST /speech-streams`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]

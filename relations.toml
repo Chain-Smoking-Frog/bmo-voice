@@ -54,6 +54,13 @@ relation = "editor"
 object = "voice/route:hearings"
 why = "The receiver has a spoken turn of a talk heard."
 
+# The console asks whether a person talking is done.
+[[relation]]
+subject = "service:web"
+relation = "editor"
+object = "voice/route:turn-ends"
+why = "The console has a spoken turn's end judged from its sound."
+
 # The console has a talk's answer said.
 [[relation]]
 subject = "service:web"

@@ -1173,6 +1173,48 @@
         }
       }
     },
+    "/turn-ends": {
+      "post": {
+        "operationId": "createTurnEnd",
+        "tags": [
+          "speech"
+        ],
+        "summary": "Whether the speaker of a 16 kHz mono 16-bit WAV is done, judged from its sound.",
+        "responses": {
+          "200": {
+            "description": "Whether the speaker of a 16 kHz mono 16-bit WAV is done, judged from its sound.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TurnEnd"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "x-codes": [
+          "unauthorized",
+          "bad-request",
+          "failed",
+          "forbidden",
+          "access-unchecked"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "audio/wav": {
+              "schema": {
+                "type": "string",
+                "contentEncoding": "binary"
+              }
+            }
+          }
+        }
+      }
+    },
     "/speech-streams": {
       "post": {
         "operationId": "createSpeechStream",
@@ -2788,6 +2830,32 @@
           "timings"
         ],
         "description": "What was heard in a sound (`POST /hearings`)."
+      },
+      "TurnEnd": {
+        "type": "object",
+        "properties": {
+          "ended": {
+            "type": "boolean",
+            "description": "Whether the turn has ended: its probability is above one half."
+          },
+          "probability": {
+            "type": "number",
+            "format": "float",
+            "description": "How probable the model holds it that the turn has ended."
+          },
+          "ms": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0,
+            "description": "What judging took, in milliseconds."
+          }
+        },
+        "required": [
+          "ended",
+          "probability",
+          "ms"
+        ],
+        "description": "Whether a speaker is done (`POST /turn-ends`)."
       },
       "NewSpeechStream": {
         "type": "object",

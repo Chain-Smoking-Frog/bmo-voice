@@ -31,6 +31,7 @@ pub struct Context {
   pub stops: Stops,
   pub cards: crate::speech::card::Shared,
   pub sounds: crate::speech::growing::Growing,
+  pub turns: crate::speech::turn::TurnModel,
 }
 
 /// What a synthesis waits on as its speaking tells it: its kind and an English sentence saying it.
@@ -293,6 +294,7 @@ impl Context {
       stops: Stops::default(),
       cards: crate::speech::card::Shared::default(),
       sounds: Default::default(),
+      turns: Default::default(),
     })
   }
 }

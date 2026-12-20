@@ -467,11 +467,13 @@ API's own, and its failures are this engine's (`code` and `error`).
 
 ## Spoken talk
 
-A talk said aloud stands on two routes: one hears what a person said, one says a written line as it is made.
+A talk said aloud stands on three routes: one hears what a person said, one judges whether they are done, one says a
+written line as it is made.
 
 | Route | Body | Answer |
 |---|---|---|
 | `POST /hearings?language=<code>` | a WAV of at most 10 MiB | 200, `{text, seconds, timings}`: what was heard, the sound's length, and the stages of the hearing |
+| `POST /turn-ends` | a 16 kHz mono 16-bit WAV of at most 1 MiB | 200, `{ended, probability, ms}`: whether the speaker is done, how probable that is, and what judging took |
 | `POST /speech-streams` | `voiceName`, `text`, `language?` | 200, `audio/pcm` (24 kHz mono 16-bit little-endian) from the line's first sound on, the stages up to it in the `Speech-Timing` header |
 
 - **A hearing** is heard by the speech server on the node of a card the master grants it, as a forwarded line holds
@@ -479,6 +481,9 @@ A talk said aloud stands on two routes: one hears what a person said, one says a
   three letter code, detected where absent. `text` is empty where the sound holds nothing to hear. `timings` carries
   the server's `hearMs` and `device` with `cardWaitMs`, `nodeMs` and `node`. A sound the node's command cannot
   carry goes up to a hub node as a file. A refusal of the server's is 400 `bad-request`.
+- **A turn end** is judged by the turn model, which the service runs itself, on the last eight seconds of the sound; it
+  asks for no card, node or database. `ended` is a `probability` above one half. Any other sound, or an empty one, is
+  400 `bad-request`; where the model is not installed (`install.toml`, `turn-model`) it is 500 `failed`.
 - **A speech stream** says `text` in the voice of the table `voiceName` names, by the speech API its `voice.toml`
   names, asked for `pcm`. The written words are made a script for the ear and converted as a synthesis's words are
   (「How the engine derives the spoken words」), in `language`, else the one they are written in, else the voice's.
