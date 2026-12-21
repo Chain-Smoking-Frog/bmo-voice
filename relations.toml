@@ -67,6 +67,13 @@ relation = "editor"
 object = "voice/route:voiceprints"
 why = "The receiver learns the voice print of a person who consented from a talk, reads it and deletes it."
 
+# The receiver records a word a person corrects in a talk.
+[[relation]]
+subject = "service:receiver"
+relation = "editor"
+object = "voice/route:hearing-corrections"
+why = "The receiver writes what the transcriber mishears, as a person corrects it in a talk."
+
 # The console asks whether a person talking is done.
 [[relation]]
 subject = "service:web"

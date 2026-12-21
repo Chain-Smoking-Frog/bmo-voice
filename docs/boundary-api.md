@@ -603,6 +603,8 @@ It asks no model, takes no card turn and keeps nothing. A language other than `k
   `heard` matched whatever its case. Both sides are taken with their words parted by single spaces; one that is
   empty or longer than 64 characters, or a `meant` equal to `heard`, is answered 400 `bad-request`.
 - **`DELETE` takes the row off,** 404 `not-found` where none stands.
+- **Its callers** are the console, the hosted tool under agency's key, and the receiver, which writes the row of a
+  word a person corrects in a talk.
 
 ## Voice servers
 
