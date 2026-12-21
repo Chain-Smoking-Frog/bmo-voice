@@ -57,10 +57,10 @@ async fn the_routes_write_list_write_over_and_remove_a_row() {
   assert_eq!((&row["hitCount"], &row["lastHitAt"]), (&json!(0), &Value::Null));
 
   put("beta", "better").await;
-  put("Beta", "Beta").await;
+  put("Beta", "bettor").await;
 
   let (_, page) = call(&engine, "GET", "/hearing-corrections?limit=1", None).await;
-  assert_eq!((said(&page), &page["more"]), (vec![("beta", "Beta")], &json!(true)));
+  assert_eq!((said(&page), &page["more"]), (vec![("beta", "bettor")], &json!(true)));
 
   let (_, page) = call(&engine, "GET", "/hearing-corrections?after=BETA", None).await;
   assert_eq!((said(&page), &page["more"]), (vec![("ice cream", "I scream")], &json!(false)));
