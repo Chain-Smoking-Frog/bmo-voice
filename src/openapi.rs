@@ -12,9 +12,9 @@ use crate::events::KINDS;
 use crate::mcp::{ENTRY, MCP, PLUGIN, generator, tools};
 use crate::wire::{
   Briefing, BriefingLine, BriefingQuery, BriefingStop, Encoding, Event, EventQuery, Health, Hearing,
-  ModelList, NewBriefing, NewEncoding, NewScriptReading, NewSpeech, NewSpeechStream, NewSpokenConversion,
-  NewSynthesis, NewTranscription, NewVoiceName, Page, ScriptReading, SpokenConversion, Synthesis,
-  Transcription, TurnEnd, Voice, VoiceName, VoicePrint, VoiceServer, WireError,
+  ModelList, NewBriefing, NewEncoding, NewLearning, NewScriptReading, NewSpeech, NewSpeechStream,
+  NewSpokenConversion, NewSynthesis, NewTranscription, NewVoiceName, Page, ScriptReading, SpokenConversion,
+  Synthesis, Transcription, TurnEnd, Voice, VoiceName, VoicePrint, VoiceServer, WireError,
 };
 
 /// Where the schemas the routes refer to stand in the document.
@@ -624,33 +624,22 @@ pub fn openapi() -> Value {
   });
   path("/turn-ends", "post", turn_end);
 
-  let mut enrol = operation(
-    "putVoicePrint",
-    "speech",
-    "Keep the voice print of a person who consented, made from a 16 kHz mono 16-bit WAV of their voice and sealed.",
-    Asked {
-      parameters: vec![
-        print_key(),
-        json!({
-          "name": "consent",
-          "in": "query",
-          "required": true,
-          "description": "The version of the consent text the person was shown and agreed to; 1 to 64 characters.",
-          "schema": { "type": "string" },
-        }),
-      ],
-      body: None,
-    },
-    200,
-    json_answer::<VoicePrint>(&mut generator),
-    &["unauthorized", "bad-request", "failed"],
+  path(
+    "/voiceprints/{key}/learnings",
+    "post",
+    operation(
+      "createVoicePrintLearning",
+      "speech",
+      "Take utterances a talk keeps into a person's voice print, made with their consent where none is kept.",
+      Asked {
+        parameters: vec![print_key()],
+        body: Some(generator.subschema_for::<NewLearning>().to_value()),
+      },
+      200,
+      json_answer::<VoicePrint>(&mut generator),
+      &["unauthorized", "bad-request", "not-found", "conflict", "failed"],
+    ),
   );
-
-  enrol["requestBody"] = json!({
-    "required": true,
-    "content": { "audio/wav": { "schema": { "type": "string", "contentEncoding": "binary" } } },
-  });
-  path("/voiceprints/{key}", "put", enrol);
   path(
     "/voiceprints/{key}",
     "get",

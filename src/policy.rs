@@ -35,12 +35,10 @@ pub struct SpeakerPolicy {
   pub margin: f32,
   /// The shortest sound, in seconds, that is judged.
   pub min_seconds: f64,
-  /// The shortest recording, in seconds, a registration takes.
-  pub enrol_min_seconds: f64,
-  /// The longest recording, in seconds, a registration takes.
-  pub enrol_max_seconds: f64,
   /// How many minutes a talk nobody spoke in is kept.
   pub talk_forget_minutes: u64,
+  /// The most utterances a talk keeps to learn a print from.
+  pub talk_utterances_most: usize,
 }
 
 /// The targets of the speech check (`docs/boundary-api.md`, 「The speech check」).

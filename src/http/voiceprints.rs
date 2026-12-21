@@ -1,28 +1,23 @@
-//! The voice print routes (`docs/boundary-api.md`, 「Voice prints」): a person who consented has a print made from their
-//! voice and sealed in the store, reads that they are registered, and deletes the print whenever they like.
+//! The voice print routes (`docs/boundary-api.md`, 「Voice prints」): the print of a person who consented is learned
+//! from what they said in a talk and sealed in the store, read as a registration, and deleted whenever they like.
+
+use std::collections::BTreeSet;
+use std::time::Instant;
 
 use axum::Json;
-use axum::body::Bytes;
-use axum::extract::rejection::{BytesRejection, QueryRejection};
-use axum::extract::{Path, Query, State};
+use axum::extract::rejection::JsonRejection;
+use axum::extract::{Path, State};
 use axum::http::StatusCode;
-use serde::Deserialize;
 
-use super::{Refused, Served, query_of};
+use super::live_speech::MOST_TALK;
+use super::{Refused, Served, body_of};
 use crate::policy::POLICY;
-use crate::speech::speaker::long_enough;
-use crate::speech::turn::{self, SAMPLE_RATE};
-use crate::store::voiceprints::{self, Row, Seal};
-use crate::wire::VoicePrint;
+use crate::speech::speaker::{Rules, Unlearnable, unit};
+use crate::store::voiceprints::{self, AddError, Row, Seal};
+use crate::wire::{NewLearning, VoicePrint};
 
 /// The most a print's key, and the consent version beside it, may run to.
 const MOST_CHARACTERS: usize = 64;
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct EnrolQuery {
-  consent: Option<String>,
-}
 
 fn print_of(row: &Row) -> VoicePrint {
   VoicePrint {
@@ -49,27 +44,19 @@ fn seal_of(served: &Served) -> Result<Seal, Refused> {
   }
 }
 
-/// `PUT /voiceprints/{key}?consent=<version>`: the print of a person who consented, made from a 16 kHz mono 16-bit WAV
-/// of their voice, sealed and kept in place of any they had. The sound is not kept.
-pub(super) async fn enrol(
+/// `POST /voiceprints/{key}/learnings`: utterances a talk still keeps, taken into the person's print. A print not yet
+/// kept is made with the consent the person gave; an utterance of another person's voice is taken into none.
+pub(super) async fn learn(
   State(served): State<Served>,
   Path(key): Path<String>,
-  query: Result<Query<EnrolQuery>, QueryRejection>,
-  sound: Result<Bytes, BytesRejection>,
+  asked: Result<Json<NewLearning>, JsonRejection>,
 ) -> Result<Json<VoicePrint>, Refused> {
-  let EnrolQuery { consent } = query_of(query)?;
-  let consent =
-    consent.as_deref().map(str::trim).filter(|consent| !consent.is_empty()).ok_or_else(|| {
-      Refused::bad_request(
-        "a voice print is kept only with the consent the person gave: name its version in `consent`",
-      )
-    })?;
-
-  if consent.chars().count() > MOST_CHARACTERS {
-    return Err(Refused::bad_request(format!(
-      "a consent version is at most {MOST_CHARACTERS} characters"
-    )));
-  }
+  let NewLearning {
+    talk,
+    utterances,
+    consent,
+  } = body_of(asked)?;
+  let consent = consent.as_deref().map(str::trim).filter(|consent| !consent.is_empty());
 
   if !valid_key(&key) {
     return Err(Refused::bad_request(format!(
@@ -77,40 +64,54 @@ pub(super) async fn enrol(
     )));
   }
 
-  let sound = sound.map_err(|why| Refused::bad_request(format!("the sound was not taken: {why}")))?;
-  let samples = turn::samples(&sound).map_err(Refused::bad_request)?;
-  let speakers = &POLICY.speakers;
-  let seconds = samples.len() as f64 / f64::from(SAMPLE_RATE);
+  if !(1..=MOST_TALK).contains(&talk.chars().count()) {
+    return Err(Refused::bad_request(format!("a talk is named by 1 to {MOST_TALK} characters")));
+  }
 
-  if !long_enough(samples.len(), speakers.enrol_min_seconds) || seconds > speakers.enrol_max_seconds {
+  if utterances.is_empty() {
+    return Err(Refused::bad_request("a learning names at least one utterance"));
+  }
+
+  if consent.is_some_and(|consent| consent.chars().count() > MOST_CHARACTERS) {
     return Err(Refused::bad_request(format!(
-      "a voice print is made from {} to {} seconds of a voice; this sound runs {seconds:.1}",
-      speakers.enrol_min_seconds, speakers.enrol_max_seconds
+      "a consent version is at most {MOST_CHARACTERS} characters"
     )));
   }
 
   let context = &served.context;
+  let speakers = &context.speakers;
+  let model = &POLICY.speakers.model;
   let seal = seal_of(&served)?;
-  let print = context
-    .speakers
-    .embed(context.settings.speaker_model_file(), samples)
-    .await
-    .map_err(Refused::failed)?;
-  let (nonce, sealed) = seal.seal(&key, &speakers.model, &print).map_err(Refused::failed)?;
-  let now = crate::now_ms();
-  let row = Row {
-    key: key.clone(),
-    model: speakers.model.clone(),
-    nonce,
-    sealed,
-    seconds,
-    consent: consent.to_owned(),
-    consented_at: now,
-    created_at: now,
-  };
+  let numbers: BTreeSet<u32> = utterances.into_iter().collect();
+  let _writing = speakers.writing().await;
+  let addition = speakers.learnable(&talk, &key, &numbers, Rules::policy(), Instant::now()).map_err(
+    |why| match why {
+      Unlearnable::Gone(number) => Refused::not_found(format!("the talk keeps no utterance {number}")),
+      Unlearnable::Others(number) => Refused::new(
+        StatusCode::CONFLICT,
+        "conflict",
+        format!("utterance {number} is another person's voice"),
+      ),
+    },
+  )?;
 
-  voiceprints::put(&context.db, &row).await?;
-  context.speakers.enrol(&key, print).await;
+  // Every utterance named was learned before: the print stands as it is.
+  if addition.count == 0 {
+    return read(State(served.clone()), Path(key)).await;
+  }
+
+  let (row, sum) = voiceprints::add(&context.db, &seal, &key, model, addition, consent).await.map_err(
+    |why| match why {
+      AddError::Unconsented => Refused::bad_request(
+        "a voice print is made only with the consent the person gave: name its version in `consent`",
+      ),
+      AddError::Unsealed(why) => Refused::failed(why),
+      AddError::Store(why) => why.into(),
+    },
+  )?;
+
+  speakers.enrol(&key, unit(sum)).await;
+  speakers.learned(&talk, &key, &numbers, Instant::now());
 
   Ok(Json(print_of(&row)))
 }
@@ -134,6 +135,7 @@ pub(super) async fn delete(
   Path(key): Path<String>,
 ) -> Result<StatusCode, Refused> {
   let context = &served.context;
+  let _writing = context.speakers.writing().await;
 
   if voiceprints::delete(&context.db, &key).await? {
     context.speakers.forget(&key).await;

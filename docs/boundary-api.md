@@ -486,12 +486,15 @@ written line as it is made.
 - **A hearing names its speaker only where `talk` is given,** a name its caller chooses for the talk, 1 to 64
   characters, which the engine reads into nothing; a hearing without one runs no speaker model and answers no
   `speaker`. The speaker is judged in the engine's own process while the node hears, so the hearing takes no longer than
-  the slower of the two. `speaker` is `{key, unknown, score, voices}`: `key`, the key of the registered person
-  (「Voice prints」) whose print the voice is above the policy's `threshold` and `margin` against; else `unknown`, the
+  the slower of the two. `speaker` is `{key, unknown, score, voices, utterance}`: `key`, the key of the registered person
+  (「Voice prints」) whose print the voice is above the policy's `threshold` and `margin` against, or whose voice the
+  talk already holds it to be (「The policy」); else `unknown`, the
   number from 1 of an unknown voice within the talk, which the talk holds in memory only and forgets once it goes
   unused for the policy's `talk_forget_minutes`; `score`, the best score against the registered people, null where
-  nobody is registered; and `voices`, how many different voices the talk has heard so far. A sound that is not a 16 kHz
-  mono 16-bit WAV, or runs less than the policy's `min_seconds`, is not judged: `key`, `unknown` and `score` are null and
+  nobody is registered; `voices`, how many different voices the talk has heard so far; and `utterance`, the number the
+  utterance is learned by, never given twice while the service runs. A sound that is not a 16 kHz
+  mono 16-bit WAV, or runs less than the policy's `min_seconds`, is not judged: `key`, `unknown`, `score` and
+  `utterance` are null and
   it counts for no voice. Where the speaker cannot be told apart at all, the print key is missing or the model is not
   installed, the hearing is answered without `speaker` and `timings.speakerFailed` says why; otherwise `timings.speakerMs`
   is what judging took. Telling a voice apart grants nothing, and the engine answers a key and never a name.
@@ -506,27 +509,30 @@ written line as it is made.
 
 ## Voice prints
 
-A person who consented has a print made from their voice, so a talk can tell who spoke. Recognising a voice grants
-nothing: the engine keeps keys and prints and no permission, and a key is its caller's to read.
+A person who consented has a print learned from what they said in a talk, so a talk can tell who spoke. Recognising a
+voice grants nothing: the engine keeps keys and prints and no permission, and a key is its caller's to read.
 
 | Route | Body | Answer |
 |---|---|---|
-| `PUT /voiceprints/{key}?consent=<version>` | a 16 kHz mono 16-bit WAV of at most 4 MiB | 200, `{key, model, seconds, consentedAt}` |
+| `POST /voiceprints/{key}/learnings` | `{talk, utterances, consent?}`: the talk, the `utterance` numbers its hearings answered, the consent's version | 200, `{key, model, seconds, consentedAt}` |
 | `GET /voiceprints/{key}` | none | 200, the same four members |
 | `DELETE /voiceprints/{key}` | none | 204 |
 
-- **A print is kept only with a consent.** `consent` names the version of the consent text the person was shown and
-  agreed to, 1 to 64 characters; a request without it, with a sound of fewer or more seconds than the policy's
-  `enrol_min_seconds` and `enrol_max_seconds`, a sound that is not a 16 kHz mono 16-bit WAV or a key of anything but 1 to
-  64 letters, digits and `-_.:` is 400 `bad-request`, and nothing is kept.
-- **The print is the speaker model's embedding of the sound,** which the engine runs itself (「The policy」), sealed with
-  AES-256-GCM under the SHA-256 of the token in the file the settings' `print_key_file` names (`docs/store.md`,
-  `voice_prints`). The sound is not kept. Registering a key again replaces its print and its consent. Where no key is
-  named or the file holds none, or the model is not installed, `PUT` is 500 `failed` and keeps nothing.
+- **A print is made only with a consent.** `consent` names the version of the consent the person gave, 1 to 64
+  characters; a learning for a key with no print of the policy's model that names none is 400 `bad-request`. A print
+  that is added to keeps the consent it was made with.
+- **A learning takes in the utterances named,** each the speaker model's embedding the talk keeps of it (「The
+  policy」); one already learned adds nothing. An utterance the talk no longer keeps is 404 `not-found`, one of a
+  voice that is another key's is 409 `conflict`, and either way nothing is learned. A `talk` of other than 1 to 64
+  characters, no utterance or a key of anything but 1 to 64 letters, digits and `-_.:` is 400 `bad-request`. From then
+  on the talk answers those voices with the key.
+- **The print is the sum of those embeddings,** sealed with AES-256-GCM under the SHA-256 of the token in the file the
+  settings' `print_key_file` names (`docs/store.md`, `voice_prints`). No sound is kept. Where no key is named or the
+  file holds none, a learning is 500 `failed` and keeps nothing.
 - **No answer holds a print.** `GET` says that a person is registered and when they consented; a key with no row, or
   with one made by another model than the policy's, is 404 `not-found`.
-- **`DELETE` deletes the row and the print held in memory at once,** whatever model made it; a key with no row is 404
-  `not-found`. A deleted person is told apart by no talk from then on.
+- **`DELETE` deletes the row and the print held in memory at once,** whatever model made it, with what every talk keeps
+  of that person's voice; a key with no row is 404 `not-found`. A deleted person is told apart by no talk from then on.
 
 ## Transcriptions
 
@@ -878,16 +884,19 @@ spans of the clocks that end a synthesis (「Syntheses」, 「The clocks」) and
 `speech_answer_seconds`, and the name table's `names_first_wait_seconds`, `names_longest_wait_seconds` and
 `names_tries`; and `speakers`, how speakers are told apart: the `model` the embeddings come from, the cosine `threshold` and
 `margin` a speaker must clear to be taken for a registered person, `min_seconds`, the shortest sound that is judged,
-`enrol_min_seconds` and `enrol_max_seconds`, the length a registration recording may have, and `talk_forget_minutes`, how
-long a talk nobody spoke in is kept. No route serves them; the voices list the emotions, and a synthesis
+`talk_forget_minutes`, how long a talk nobody spoke in is kept, and `talk_utterances_most`, the most utterances a talk
+keeps to learn from. No route serves them; the voices list the emotions, and a synthesis
 outside them is refused.
 
 The speaker model is the CAM++ model of 3D-Speaker, run by the service in its own process on the processor, as the turn model
 is. `install.toml` (`speaker-model`) exports it with `synth/speaker-export.py`, front end included, to the one ONNX file
 `voice/speaker/speaker-model.onnx` under the data root (`weights/checkpoints.toml`), checked against the maker's pipeline.
 A sound's speaker is a registered person where the best cosine score reaches the `threshold` and stands `margin` over
-the next person's; any other is an unknown voice, numbered within its talk from 1, joined to an earlier unknown voice of the
-talk where it reaches the `threshold` against it. Unknown voices are held in memory only and forgotten with their talk.
+the next person's. Each judged utterance joins the voice of its talk it reaches the `threshold` against, else begins one.
+A voice an utterance of which was judged or learned as a person's is that person's for the rest of the talk, so a later
+utterance of it is theirs below the `threshold` too; any other is an unknown voice, numbered within its talk from 1, its
+number never given to another. A talk keeps the embeddings of its latest `talk_utterances_most` utterances, the oldest
+let go first. Voices and utterances are held in memory only and forgotten with their talk.
 
 ## Settings
 

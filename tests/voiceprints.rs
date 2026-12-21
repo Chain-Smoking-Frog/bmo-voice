@@ -1,8 +1,9 @@
-//! The voice print routes and the store behind them (`docs/boundary-api.md`, 「Voice prints」): a print is kept only
-//! with a consent, sealed so that its bytes are not the embedding's, read back as the fact of the registration alone,
-//! and gone from the store and from memory once deleted.
+//! The voice print routes and the store behind them (`docs/boundary-api.md`, 「Voice prints」): a print is learned from
+//! what a talk heard, made only with a consent, sealed so that its bytes are not the embeddings', read back as the fact
+//! of the registration alone, and gone from the store and from memory once deleted.
 
 use std::sync::Arc;
+use std::time::Instant;
 
 use axum::Router;
 use axum::body::Body;
@@ -10,10 +11,10 @@ use axum::http::{Request, StatusCode};
 use bmo_voice::context::{Clocks, Context};
 use bmo_voice::http::{Served, router};
 use bmo_voice::policy::POLICY;
-use bmo_voice::speech::speaker::unit;
-use bmo_voice::store::voiceprints::{self, Row, Seal};
+use bmo_voice::speech::speaker::{Rules, unit};
+use bmo_voice::store::voiceprints::{self, AddError, Addition, Row, Seal};
 use sea_orm::ConnectionTrait;
-use serde_json::Value;
+use serde_json::{Value, json};
 use tower::ServiceExt;
 
 use super::briefings::{TOKEN, served_with};
@@ -107,6 +108,35 @@ pub(crate) async fn send(engine: &Router, method: &str, uri: &str, body: Vec<u8>
   (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
 }
 
+// A learning sent as its JSON body.
+pub(crate) async fn learn(engine: &Router, key: &str, body: Value) -> (StatusCode, Value) {
+  let request = Request::builder()
+    .method("POST")
+    .uri(format!("/voiceprints/{key}/learnings"))
+    .header("authorization", format!("Bearer {TOKEN}"))
+    .header("content-type", "application/json")
+    .body(Body::from(body.to_string()))
+    .expect("a request");
+  let answer = engine.clone().oneshot(request).await.expect("an answer");
+  let status = answer.status();
+  let bytes = axum::body::to_bytes(answer.into_body(), 1 << 20).await.expect("a body");
+
+  (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+}
+
+// An utterance of `seconds` judged into `talk`, its embedding the unit vector on `axis`; its number.
+fn said(stand: &Stand, talk: &str, axis: usize, seconds: f64) -> u32 {
+  let mut embedding = vec![0.0; 4];
+
+  embedding[axis] = 1.0;
+
+  stand
+    .context
+    .speakers
+    .judge(talk, &[], &embedding, seconds, Rules::policy(), Instant::now())
+    .utterance
+}
+
 async fn rows(stand: &Stand) -> usize {
   voiceprints::of_model(&stand.context.db, &POLICY.speakers.model)
     .await
@@ -115,35 +145,50 @@ async fn rows(stand: &Stand) -> usize {
 }
 
 #[tokio::test]
-async fn a_person_who_consented_is_registered_read_as_registered_and_deleted() {
+async fn a_print_is_made_from_what_a_talk_heard_added_to_and_deleted() {
   let scratch = Scratch::new().await;
-  let stand = stand(&scratch, Some(KEY), true).await;
-  let (wav, heard) = sound(12.0, 16_000);
-  let (status, put) = send(&stand.engine, "PUT", "/voiceprints/tester?consent=v1", wav).await;
+  let stand = stand(&scratch, Some(KEY), false).await;
+  let (first, second) = (said(&stand, "talk", 0, 2.0), said(&stand, "talk", 0, 3.0));
+  let body = json!({ "talk": "talk", "utterances": [first, first], "consent": "spoken-v1" });
+  let (status, made) = learn(&stand.engine, "tester", body).await;
 
-  assert_eq!(status, StatusCode::OK, "{put}");
+  assert_eq!(status, StatusCode::OK, "{made}");
   assert_eq!(
-    (put["key"].as_str(), put["model"].as_str()),
-    (Some("tester"), Some(POLICY.speakers.model.as_str()))
+    (made["key"].as_str(), made["model"].as_str(), made["seconds"].as_f64()),
+    (Some("tester"), Some(POLICY.speakers.model.as_str()), Some(2.0))
   );
-  assert!((put["seconds"].as_f64().expect("seconds") - 12.0).abs() < 0.01);
-  assert!(put["consentedAt"].as_i64().expect("consentedAt") > 0);
-  assert_eq!(put.as_object().expect("an object").len(), 4, "nothing of the print is answered: {put}");
+  assert!(made["consentedAt"].as_i64().expect("consentedAt") > 0);
+  assert_eq!(
+    made.as_object().expect("an object").len(),
+    4,
+    "nothing of the print is answered: {made}"
+  );
+  assert_eq!(
+    send(&stand.engine, "GET", "/voiceprints/tester", Vec::new()).await,
+    (StatusCode::OK, made)
+  );
 
-  let (status, read) = send(&stand.engine, "GET", "/voiceprints/tester", Vec::new()).await;
-
-  assert_eq!((status, &read), (StatusCode::OK, &put));
-
-  // The row holds the ciphertext of the print, never the print.
   let row = voiceprints::get(&stand.context.db, "tester").await.unwrap().expect("the row");
-  let print = unit(heard[..192].to_vec());
-  let plain: Vec<u8> = print.iter().flat_map(|value| value.to_le_bytes()).collect();
 
-  assert_eq!(row.consent, "v1");
-  assert_eq!(row.sealed.len(), plain.len() + 16);
-  assert_ne!(&row.sealed[..plain.len()], plain.as_slice());
-  assert!(!row.sealed.windows(16).any(|part| plain.windows(16).any(|plain| plain == part)));
-  assert_eq!(Seal::new(KEY).open(&row).unwrap(), print);
+  // An utterance already learned adds nothing; a new one is added with no consent named again.
+  let body = json!({ "talk": "talk", "utterances": [first, second] });
+  let (status, added) = learn(&stand.engine, "tester", body.clone()).await;
+
+  assert_eq!((status, added["seconds"].as_f64()), (StatusCode::OK, Some(5.0)), "{added}");
+  assert_eq!(learn(&stand.engine, "tester", body).await, (StatusCode::OK, added));
+
+  let again = voiceprints::get(&stand.context.db, "tester").await.unwrap().expect("the row");
+
+  assert_eq!((again.count, again.consent.as_str()), (2, "spoken-v1"));
+  assert_eq!((again.consented_at, again.created_at), (row.consented_at, row.created_at));
+  assert_ne!(again.nonce, row.nonce);
+  assert_eq!(Seal::new(KEY).open(&again).unwrap(), [2.0, 0.0, 0.0, 0.0]);
+
+  // The row holds the ciphertext of the sum, never the sum.
+  let plain: Vec<u8> = [2.0_f32, 0.0, 0.0, 0.0].iter().flat_map(|value| value.to_le_bytes()).collect();
+
+  assert_eq!(again.sealed.len(), plain.len() + 16);
+  assert_ne!(&again.sealed[..plain.len()], plain.as_slice());
 
   assert_eq!(
     send(&stand.engine, "DELETE", "/voiceprints/tester", Vec::new()).await.0,
@@ -158,30 +203,38 @@ async fn a_person_who_consented_is_registered_read_as_registered_and_deleted() {
     StatusCode::NOT_FOUND
   );
   assert_eq!(rows(&stand).await, 0);
+
+  // What the talk heard of a deleted person is gone with them.
+  let body = json!({ "talk": "talk", "utterances": [second], "consent": "spoken-v1" });
+
+  assert_eq!(learn(&stand.engine, "tester", body).await.0, StatusCode::NOT_FOUND);
 }
 
 #[tokio::test]
-async fn a_print_is_kept_only_with_a_consent_a_key_and_a_sound_of_the_right_length() {
+async fn a_learning_is_refused_without_a_consent_an_utterance_kept_or_of_anothers_voice() {
   let scratch = Scratch::new().await;
-  let stand = stand(&scratch, Some(KEY), true).await;
-  let long_consent = "v".repeat(65);
+  let stand = stand(&scratch, Some(KEY), false).await;
+  let (own, other) = (said(&stand, "talk", 0, 2.0), said(&stand, "talk", 1, 2.0));
+  let named = |utterances: Value| json!({ "talk": "talk", "utterances": utterances, "consent": "v1" });
   let cases = [
-    ("no consent", "/voiceprints/tester".to_owned(), sound(12.0, 16_000).0),
-    ("an empty consent", "/voiceprints/tester?consent=%20".to_owned(), sound(12.0, 16_000).0),
+    ("no consent", "tester", json!({ "talk": "talk", "utterances": [own] })),
+    (
+      "an empty consent",
+      "tester",
+      json!({ "talk": "talk", "utterances": [own], "consent": " " }),
+    ),
     (
       "a long consent",
-      format!("/voiceprints/tester?consent={long_consent}"),
-      sound(12.0, 16_000).0,
+      "tester",
+      json!({ "talk": "talk", "utterances": [own], "consent": "v".repeat(65) }),
     ),
-    ("a key with a slash", "/voiceprints/a%2Fb?consent=v1".to_owned(), sound(12.0, 16_000).0),
-    ("a sound too short", "/voiceprints/tester?consent=v1".to_owned(), sound(5.0, 16_000).0),
-    ("a sound too long", "/voiceprints/tester?consent=v1".to_owned(), sound(61.0, 16_000).0),
-    ("another rate", "/voiceprints/tester?consent=v1".to_owned(), sound(12.0, 24_000).0),
-    ("no sound", "/voiceprints/tester?consent=v1".to_owned(), Vec::new()),
+    ("no utterance", "tester", named(json!([]))),
+    ("no talk", "tester", json!({ "talk": "", "utterances": [own], "consent": "v1" })),
+    ("a key with a slash", "a%2Fb", named(json!([own]))),
   ];
 
-  for (what, uri, body) in cases {
-    let (status, answer) = send(&stand.engine, "PUT", &uri, body).await;
+  for (what, key, body) in cases {
+    let (status, answer) = learn(&stand.engine, key, body).await;
 
     assert_eq!(
       (status, answer["code"].as_str()),
@@ -190,17 +243,31 @@ async fn a_print_is_kept_only_with_a_consent_a_key_and_a_sound_of_the_right_leng
     );
   }
 
+  let (status, answer) = learn(&stand.engine, "tester", named(json!([own, 99]))).await;
+
+  assert_eq!(
+    (status, answer["code"].as_str()),
+    (StatusCode::NOT_FOUND, Some("not-found")),
+    "{answer}"
+  );
   assert_eq!(rows(&stand).await, 0);
+
+  assert_eq!(learn(&stand.engine, "tester", named(json!([own]))).await.0, StatusCode::OK);
+
+  let (status, answer) = learn(&stand.engine, "sender:9", named(json!([other, own]))).await;
+
+  assert_eq!((status, answer["code"].as_str()), (StatusCode::CONFLICT, Some("conflict")), "{answer}");
+  assert_eq!(rows(&stand).await, 1);
 }
 
 #[tokio::test]
-async fn without_a_print_key_or_a_model_nothing_is_kept_and_a_print_is_still_deleted() {
-  let uri = "/voiceprints/tester?consent=v1";
-
-  for (key, model) in [(None, true), (Some(""), true), (Some(KEY), false)] {
+async fn without_a_print_key_nothing_is_kept_and_a_print_is_still_deleted() {
+  for key in [None, Some("")] {
     let scratch = Scratch::new().await;
-    let stand = stand(&scratch, key, model).await;
-    let (status, answer) = send(&stand.engine, "PUT", uri, sound(12.0, 16_000).0).await;
+    let stand = stand(&scratch, key, false).await;
+    let number = said(&stand, "talk", 0, 2.0);
+    let body = json!({ "talk": "talk", "utterances": [number], "consent": "v1" });
+    let (status, answer) = learn(&stand.engine, "tester", body).await;
 
     assert_eq!(
       (status, answer["code"].as_str()),
@@ -208,66 +275,77 @@ async fn without_a_print_key_or_a_model_nothing_is_kept_and_a_print_is_still_del
       "{answer}"
     );
     assert_eq!(rows(&stand).await, 0);
+
+    stand
+      .context
+      .db
+      .execute_unprepared(
+        "INSERT INTO voice_prints (key, model, nonce, sealed, seconds, consent, consented_at, created_at) \
+         VALUES ('tester', 'm', '\\x00', '\\x00', 1, 'v1', 1, 1)",
+      )
+      .await
+      .unwrap();
+
+    assert_eq!(
+      send(&stand.engine, "DELETE", "/voiceprints/tester", Vec::new()).await.0,
+      StatusCode::NO_CONTENT
+    );
   }
+}
 
-  let scratch = Scratch::new().await;
-  let stand = stand(&scratch, None, false).await;
-
-  stand
-    .context
-    .db
-    .execute_unprepared("INSERT INTO voice_prints VALUES ('tester', 'm', '\\x00', '\\x00', 1, 'v1', 1, 1)")
-    .await
-    .unwrap();
-
-  assert_eq!(
-    send(&stand.engine, "DELETE", "/voiceprints/tester", Vec::new()).await.0,
-    StatusCode::NO_CONTENT
-  );
+fn one(value: f32) -> Addition {
+  Addition {
+    sum: vec![value, 0.0],
+    count: 1,
+    seconds: 1.0,
+  }
 }
 
 #[tokio::test]
-async fn registering_again_replaces_the_print_and_a_print_of_another_model_is_no_registration() {
+async fn a_print_of_another_model_is_no_registration_and_is_made_anew_with_a_consent() {
   let scratch = Scratch::new().await;
-  let stand = stand(&scratch, Some(KEY), true).await;
-  let uri = "/voiceprints/tester?consent=v1";
+  let stand = stand(&scratch, Some(KEY), false).await;
+  let (db, seal, model) = (&stand.context.db, Seal::new(KEY), POLICY.speakers.model.as_str());
 
-  send(&stand.engine, "PUT", uri, sound(12.0, 16_000).0).await;
-
-  let first = voiceprints::get(&stand.context.db, "tester").await.unwrap().expect("the row");
-
-  stand
-    .context
-    .db
-    .execute_unprepared("UPDATE voice_prints SET consented_at = 1, created_at = 1")
+  voiceprints::add(db, &seal, "tester", "another-model", one(1.0), Some("v1"))
     .await
     .unwrap();
-  send(&stand.engine, "PUT", "/voiceprints/tester?consent=v2", sound(20.0, 16_000).0).await;
-
-  let again = voiceprints::get(&stand.context.db, "tester").await.unwrap().expect("the row");
-
-  assert_eq!(rows(&stand).await, 1);
-  assert_eq!((again.consent.as_str(), again.created_at), ("v2", 1));
-  assert!(again.consented_at > 1 && (again.seconds - 20.0).abs() < 0.01);
-  assert_ne!(again.nonce, first.nonce);
-
-  let other = Row {
-    key: "other".into(),
-    model: "another-model".into(),
-    ..again
-  };
-
-  voiceprints::put(&stand.context.db, &other).await.unwrap();
+  db.execute_unprepared("UPDATE voice_prints SET consented_at = 1, created_at = 1")
+    .await
+    .unwrap();
 
   assert_eq!(
-    send(&stand.engine, "GET", "/voiceprints/other", Vec::new()).await.0,
+    send(&stand.engine, "GET", "/voiceprints/tester", Vec::new()).await.0,
     StatusCode::NOT_FOUND
   );
+  assert!(matches!(
+    voiceprints::add(db, &seal, "tester", model, one(0.5), None).await,
+    Err(AddError::Unconsented)
+  ));
+
+  let (row, sum) = voiceprints::add(db, &seal, "tester", model, one(0.5), Some("v2")).await.unwrap();
+
+  assert_eq!((row.consent.as_str(), row.count, row.created_at), ("v2", 1, 1));
+  assert!(row.consented_at > 1);
+  assert_eq!(sum, [0.5, 0.0]);
   assert_eq!(rows(&stand).await, 1);
-  assert_eq!(
-    send(&stand.engine, "DELETE", "/voiceprints/other", Vec::new()).await.0,
-    StatusCode::NO_CONTENT
-  );
+}
+
+#[tokio::test]
+async fn two_additions_at_once_are_both_kept() {
+  let scratch = Scratch::new().await;
+  let stand = stand(&scratch, Some(KEY), false).await;
+  let (db, seal) = (&stand.context.db, Seal::new(KEY));
+  let add = || voiceprints::add(db, &seal, "tester", "m", one(1.0), Some("v1"));
+  let (first, second) = tokio::join!(add(), add());
+
+  first.unwrap();
+  second.unwrap();
+
+  let row = voiceprints::get(db, "tester").await.unwrap().expect("the row");
+
+  assert_eq!((row.count, row.seconds), (2, 2.0));
+  assert_eq!(seal.open(&row).unwrap(), [2.0, 0.0]);
 }
 
 #[test]
@@ -281,6 +359,7 @@ fn a_print_opens_only_under_its_key_for_its_person_and_its_model() {
     nonce,
     sealed,
     seconds: 1.0,
+    count: 1,
     consent: "v1".into(),
     consented_at: 1,
     created_at: 1,
@@ -335,32 +414,27 @@ async fn the_registered_people_are_read_once_kept_in_memory_and_dropped_at_a_del
   for (key, model, sealed_under) in
     [("a", model, KEY), ("b", "another-model", KEY), ("c", model, "another key")]
   {
-    let (nonce, sealed) = Seal::new(sealed_under).seal(key, model, &[1.0]).unwrap();
-    let row = Row {
-      key: key.into(),
-      model: model.into(),
-      nonce,
-      sealed,
-      seconds: 1.0,
-      consent: "v1".into(),
-      consented_at: 1,
-      created_at: 1,
-    };
-
-    voiceprints::put(&stand.context.db, &row).await.unwrap();
+    voiceprints::add(&stand.context.db, &Seal::new(sealed_under), key, model, one(3.0), Some("v1"))
+      .await
+      .unwrap();
   }
 
   assert_eq!(keys().await, ["a"], "another model's print and one that does not open are read as none");
+
+  // A print is compared as the unit vector of its sum.
+  let held = stand.context.speakers.enrolled(&stand.context.db, &seal, model).await.unwrap();
+
+  assert_eq!(held[0].print, unit(vec![3.0, 0.0]));
 
   // Held in memory now: a row written behind its back is not read until the route that writes it says so.
   stand.context.db.execute_unprepared("DELETE FROM voice_prints").await.unwrap();
   assert_eq!(keys().await, ["a"]);
 
-  let (wav, _) = sound(12.0, 16_000);
+  let number = said(&stand, "talk", 0, 2.0);
+  let body = json!({ "talk": "talk", "utterances": [number], "consent": "v1" });
+  let (status, made) = learn(&stand.engine, "tester", body).await;
 
-  let (status, put) = send(&stand.engine, "PUT", "/voiceprints/tester?consent=v1", wav).await;
-
-  assert_eq!(status, StatusCode::OK, "{put}");
+  assert_eq!(status, StatusCode::OK, "{made}");
   assert_eq!(keys().await, ["a", "tester"]);
 
   send(&stand.engine, "DELETE", "/voiceprints/tester", Vec::new()).await;

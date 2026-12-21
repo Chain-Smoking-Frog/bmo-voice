@@ -1224,16 +1224,16 @@
         }
       }
     },
-    "/voiceprints/{key}": {
-      "put": {
-        "operationId": "putVoicePrint",
+    "/voiceprints/{key}/learnings": {
+      "post": {
+        "operationId": "createVoicePrintLearning",
         "tags": [
           "speech"
         ],
-        "summary": "Keep the voice print of a person who consented, made from a 16 kHz mono 16-bit WAV of their voice and sealed.",
+        "summary": "Take utterances a talk keeps into a person's voice print, made with their consent where none is kept.",
         "responses": {
           "200": {
-            "description": "Keep the voice print of a person who consented, made from a 16 kHz mono 16-bit WAV of their voice and sealed.",
+            "description": "Take utterances a talk keeps into a person's voice print, made with their consent where none is kept.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1249,6 +1249,8 @@
         "x-codes": [
           "unauthorized",
           "bad-request",
+          "not-found",
+          "conflict",
           "failed",
           "forbidden",
           "access-unchecked"
@@ -1262,29 +1264,21 @@
             "schema": {
               "type": "string"
             }
-          },
-          {
-            "name": "consent",
-            "in": "query",
-            "required": true,
-            "description": "The version of the consent text the person was shown and agreed to; 1 to 64 characters.",
-            "schema": {
-              "type": "string"
-            }
           }
         ],
         "requestBody": {
           "required": true,
           "content": {
-            "audio/wav": {
+            "application/json": {
               "schema": {
-                "type": "string",
-                "contentEncoding": "binary"
+                "$ref": "#/components/schemas/NewLearning"
               }
             }
           }
         }
-      },
+      }
+    },
+    "/voiceprints/{key}": {
       "get": {
         "operationId": "readVoicePrint",
         "tags": [
@@ -3017,6 +3011,15 @@
             "format": "uint32",
             "minimum": 0,
             "description": "How many different voices the talk has heard so far."
+          },
+          "utterance": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint32",
+            "minimum": 0,
+            "description": "The number the utterance is learned by (`POST /voiceprints/{key}/learnings`), null where the sound was not judged."
           }
         },
         "required": [
@@ -3049,6 +3052,37 @@
           "ms"
         ],
         "description": "Whether a speaker is done (`POST /turn-ends`)."
+      },
+      "NewLearning": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "talk": {
+            "type": "string",
+            "description": "The talk the utterances were heard in."
+          },
+          "utterances": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            },
+            "description": "The numbers the hearings answered for them."
+          },
+          "consent": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The version of the consent the person gave, which a print not yet kept is made with."
+          }
+        },
+        "required": [
+          "talk",
+          "utterances"
+        ],
+        "description": "What a person said in a talk, to be taken into their voice print."
       },
       "VoicePrint": {
         "type": "object",

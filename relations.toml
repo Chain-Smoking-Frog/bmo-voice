@@ -54,19 +54,19 @@ relation = "editor"
 object = "voice/route:hearings"
 why = "The receiver has a spoken turn of a talk heard."
 
+# The receiver has a person's voice print learned from a talk, read and deleted.
+[[relation]]
+subject = "service:receiver"
+relation = "editor"
+object = "voice/route:voiceprints"
+why = "The receiver learns the voice print of a person who consented from a talk, reads it and deletes it."
+
 # The console asks whether a person talking is done.
 [[relation]]
 subject = "service:web"
 relation = "editor"
 object = "voice/route:turn-ends"
 why = "The console has a spoken turn's end judged from its sound."
-
-# The console has a person's voice print kept, read and deleted.
-[[relation]]
-subject = "service:web"
-relation = "editor"
-object = "voice/route:voiceprints"
-why = "The console keeps the voice print of a person who consented, reads that they are registered and deletes it."
 
 # The console has a talk's answer said.
 [[relation]]

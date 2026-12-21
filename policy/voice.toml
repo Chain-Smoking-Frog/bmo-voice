@@ -55,8 +55,7 @@ threshold = 0.80
 margin = 0.05
 # A sound shorter than this, in seconds, is judged by no one.
 min_seconds = 1.0
-# The shortest and the longest recording, in seconds, a registration takes.
-enrol_min_seconds = 10.0
-enrol_max_seconds = 60.0
 # A talk nobody spoke in for this many minutes is forgotten with its unknown voices.
 talk_forget_minutes = 30
+# The most utterances a talk keeps the embeddings of, to learn a person's print from; the oldest is let go first.
+talk_utterances_most = 200

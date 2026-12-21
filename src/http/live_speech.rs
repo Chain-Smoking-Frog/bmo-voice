@@ -20,13 +20,13 @@ use crate::script::spoken;
 use crate::speech::api::{self, SoundFormat};
 use crate::speech::speaker::{Rules, Who, long_enough};
 use crate::speech::spoken::NotConverted;
-use crate::speech::turn;
+use crate::speech::turn::{self, SAMPLE_RATE};
 use crate::store::voiceprints::Seal;
 use crate::store::voices;
 use crate::wire::{Hearing, NewSpeechStream, Speaker, TurnEnd};
 
 /// The most characters a talk's name may run to.
-const MOST_TALK: usize = 64;
+pub(super) const MOST_TALK: usize = 64;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -128,11 +128,10 @@ async fn speaker_of(context: &Context, talk: &str, sound: &[u8]) -> (Result<Opti
     }
 
     let enrolled = context.speakers.enrolled(&context.db, &seal, &speakers.model).await?;
+    let seconds = samples.len() as f64 / f64::from(SAMPLE_RATE);
     let embedding = context.speakers.embed(context.settings.speaker_model_file(), samples).await?;
-    let judged =
-      context
-        .speakers
-        .judge(talk, &enrolled, &embedding, Rules::policy(), std::time::Instant::now());
+    let now = std::time::Instant::now();
+    let judged = context.speakers.judge(talk, &enrolled, &embedding, seconds, Rules::policy(), now);
     let (key, unknown) = match judged.who {
       Who::Known(key) => (Some(key), None),
       Who::Unknown(number) => (None, Some(number)),
@@ -143,6 +142,7 @@ async fn speaker_of(context: &Context, talk: &str, sound: &[u8]) -> (Result<Opti
       unknown,
       score: judged.score,
       voices: judged.voices as u32,
+      utterance: Some(judged.utterance),
     }))
   };
 
@@ -155,6 +155,7 @@ fn not_judged(context: &Context, talk: &str) -> Option<Speaker> {
     unknown: None,
     score: None,
     voices: context.speakers.voices(talk) as u32,
+    utterance: None,
   })
 }
 

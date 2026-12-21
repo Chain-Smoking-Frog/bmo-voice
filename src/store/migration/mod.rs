@@ -7,6 +7,7 @@ mod m20261203_000001_stages;
 mod m20261218_000001_name_seeds;
 mod m20261219_000001_sounding;
 mod m20261221_000001_voice_prints;
+mod m20261221_000002_print_counts;
 
 use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, Statement, TransactionTrait};
 use sea_orm_migration::prelude::*;
@@ -43,6 +44,9 @@ pub const SOUNDING: &str = m20261219_000001_sounding::NAME;
 /// The migration that keeps the sealed voice prints of the people who consented.
 pub const VOICE_PRINTS: &str = m20261221_000001_voice_prints::NAME;
 
+/// The migration that keeps how many utterances a voice print is the sum of.
+pub const PRINT_COUNTS: &str = m20261221_000002_print_counts::NAME;
+
 /// The record an install from before 1.0.0 holds once every migration of its last release ran. Its schema
 /// is the baseline's.
 pub const BEFORE: [&str; 9] = [
@@ -68,6 +72,7 @@ impl MigratorTrait for Migrator {
       Box::new(m20261218_000001_name_seeds::Migration),
       Box::new(m20261219_000001_sounding::Migration),
       Box::new(m20261221_000001_voice_prints::Migration),
+      Box::new(m20261221_000002_print_counts::Migration),
     ]
   }
 

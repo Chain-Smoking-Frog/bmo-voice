@@ -1,10 +1,12 @@
 //! The speaker model: who spoke a sound, judged from a speaker embedding made by an ONNX model run in this process
 //! (`docs/boundary-api.md`, 「The policy」). A sound's speaker is a registered person where the embedding scores
 //! above the threshold and ahead of the next person, else an unknown voice, numbered within the talk the sound was
-//! spoken in and kept in memory only until the talk goes quiet.
+//! spoken in and kept in memory only until the talk goes quiet. A talk keeps each utterance's embedding, so that a
+//! person's print can be learned from what they said in it.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -15,7 +17,7 @@ use sea_orm::DatabaseConnection;
 
 use super::turn::SAMPLE_RATE;
 use crate::policy::POLICY;
-use crate::store::voiceprints::{self, Seal};
+use crate::store::voiceprints::{self, Addition, Seal};
 
 const INTRA_THREADS: usize = 4;
 
@@ -28,6 +30,8 @@ pub struct Rules {
   pub margin: f32,
   /// How long a talk nobody spoke in is kept.
   pub forget: Duration,
+  /// The most utterances a talk keeps the embeddings of, the oldest let go first.
+  pub utterances_most: usize,
 }
 
 impl Rules {
@@ -39,6 +43,7 @@ impl Rules {
       threshold: speakers.threshold,
       margin: speakers.margin,
       forget: Duration::from_secs(speakers.talk_forget_minutes * 60),
+      utterances_most: speakers.talk_utterances_most,
     }
   }
 }
@@ -67,6 +72,17 @@ pub struct Judged {
   pub score: Option<f32>,
   /// How many different voices the talk has heard so far, this one included.
   pub voices: usize,
+  /// The number the utterance is kept under, never given twice while the process runs.
+  pub utterance: u32,
+}
+
+/// Why utterances cannot be learned.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Unlearnable {
+  /// The talk does not keep the utterance of this number.
+  Gone(u32),
+  /// The utterance of this number is another person's.
+  Others(u32),
 }
 
 /// Whether a sound of `samples` 16 kHz samples is long enough to be judged.
@@ -89,16 +105,45 @@ fn dot(a: &[f32], b: &[f32]) -> f32 {
   a.iter().zip(b).map(|(a, b)| a * b).sum()
 }
 
-// What a talk has heard: the registered people, and one running sum of embeddings for each unknown voice.
+// One voice a talk has heard: the running sum of its embeddings, the key it is bound to once an utterance of it was
+// judged or learned as a person's, and its number while it was nobody's.
+#[derive(Debug)]
+struct Voice {
+  id: u32,
+  sum: Vec<f32>,
+  key: Option<String>,
+  unknown: Option<u32>,
+}
+
+#[derive(Debug)]
+struct Utterance {
+  number: u32,
+  voice: u32,
+  embedding: Vec<f32>,
+  seconds: f64,
+  learned: bool,
+}
+
+// What a talk has heard: its voices and its latest utterances.
 #[derive(Debug, Default)]
 struct Talk {
   used: Option<Instant>,
-  keys: BTreeSet<String>,
-  unknowns: Vec<Vec<f32>>,
+  voices: Vec<Voice>,
+  utterances: VecDeque<Utterance>,
+  voices_made: u32,
+  unknowns_made: u32,
 }
 
 impl Talk {
-  fn judge(&mut self, enrolled: &[Enrolled], embedding: &[f32], rules: Rules, now: Instant) -> Judged {
+  fn judge(
+    &mut self,
+    enrolled: &[Enrolled],
+    embedding: &[f32],
+    seconds: f64,
+    number: u32,
+    rules: Rules,
+    now: Instant,
+  ) -> Judged {
     self.used = Some(now);
 
     let mut scores: Vec<(f32, &str)> =
@@ -107,48 +152,140 @@ impl Talk {
     scores.sort_by(|a, b| b.0.total_cmp(&a.0));
 
     let best = scores.first().map(|(score, _)| *score);
-
-    if let Some(&(score, key)) = scores.first() {
+    let printed = scores.first().and_then(|&(score, key)| {
       let ahead = scores.get(1).map_or(f32::INFINITY, |(next, _)| score - next);
 
-      if score >= rules.threshold && ahead >= rules.margin {
-        self.keys.insert(key.to_owned());
+      (score >= rules.threshold && ahead >= rules.margin).then_some(key)
+    });
+    let heard = match printed {
+      Some(key) => self
+        .nearest(embedding, rules.threshold, |voice| voice.key.as_deref().is_none_or(|held| held == key))
+        .or_else(|| self.voices.iter().position(|voice| voice.key.as_deref() == Some(key))),
+      None => self.nearest(embedding, rules.threshold, |_| true),
+    };
+    let at = heard.unwrap_or_else(|| {
+      self.voices_made += 1;
+      self.voices.push(Voice {
+        id: self.voices_made,
+        sum: vec![0.0; embedding.len()],
+        key: None,
+        unknown: None,
+      });
+      self.voices.len() - 1
+    });
+    let voice = &mut self.voices[at];
 
-        return Judged {
-          who: Who::Known(key.to_owned()),
-          score: best,
-          voices: self.keys.len() + self.unknowns.len(),
-        };
-      }
+    voice.sum.iter_mut().zip(embedding).for_each(|(sum, value)| *sum += value);
+
+    if let Some(key) = printed {
+      voice.key = Some(key.to_owned());
     }
 
-    let number = match self.nearest_unknown(embedding, rules.threshold) {
-      Some(at) => at,
-      None => {
-        self.unknowns.push(vec![0.0; embedding.len()]);
-        self.unknowns.len() - 1
-      }
+    let who = match &voice.key {
+      Some(key) => Who::Known(key.clone()),
+      None => Who::Unknown(*voice.unknown.get_or_insert_with(|| {
+        self.unknowns_made += 1;
+        self.unknowns_made
+      })),
     };
 
-    self.unknowns[number].iter_mut().zip(embedding).for_each(|(sum, value)| *sum += value);
+    self.utterances.push_back(Utterance {
+      number,
+      voice: voice.id,
+      embedding: embedding.to_vec(),
+      seconds,
+      learned: false,
+    });
+
+    while self.utterances.len() > rules.utterances_most {
+      self.utterances.pop_front();
+    }
 
     Judged {
-      who: Who::Unknown(number as u32 + 1),
+      who,
       score: best,
-      voices: self.keys.len() + self.unknowns.len(),
+      voices: self.count(),
+      utterance: number,
     }
   }
 
-  // The unknown voice the embedding is nearest to, where it reaches the threshold.
-  fn nearest_unknown(&self, embedding: &[f32], threshold: f32) -> Option<usize> {
+  // The voice the embedding is nearest to among those `of` admits, where it reaches the threshold.
+  fn nearest(&self, embedding: &[f32], threshold: f32, of: impl Fn(&Voice) -> bool) -> Option<usize> {
     self
-      .unknowns
+      .voices
       .iter()
       .enumerate()
-      .map(|(at, sum)| (at, dot(sum, embedding) / dot(sum, sum).sqrt().max(f32::MIN_POSITIVE)))
+      .filter(|(_, voice)| of(voice))
+      .map(|(at, voice)| {
+        let length = dot(&voice.sum, &voice.sum).sqrt().max(f32::MIN_POSITIVE);
+
+        (at, dot(&voice.sum, embedding) / length)
+      })
       .filter(|(_, score)| *score >= threshold)
       .max_by(|a, b| a.1.total_cmp(&b.1))
       .map(|(at, _)| at)
+  }
+
+  // A person counts once however many voices are bound to them.
+  fn count(&self) -> usize {
+    let people: BTreeSet<&str> = self.voices.iter().filter_map(|voice| voice.key.as_deref()).collect();
+
+    people.len() + self.voices.iter().filter(|voice| voice.key.is_none()).count()
+  }
+
+  fn voice_of(&self, utterance: &Utterance) -> Option<&Voice> {
+    self.voices.iter().find(|voice| voice.id == utterance.voice)
+  }
+
+  fn learnable(&self, key: &str, numbers: &BTreeSet<u32>) -> Result<Addition, Unlearnable> {
+    let mut addition = Addition {
+      sum: Vec::new(),
+      count: 0,
+      seconds: 0.0,
+    };
+
+    for &number in numbers {
+      let utterance = self
+        .utterances
+        .iter()
+        .find(|one| one.number == number)
+        .ok_or(Unlearnable::Gone(number))?;
+      let held = self.voice_of(utterance).and_then(|voice| voice.key.as_deref());
+
+      if held.is_some_and(|held| held != key) {
+        return Err(Unlearnable::Others(number));
+      }
+
+      if utterance.learned {
+        continue;
+      }
+
+      addition.sum.resize(utterance.embedding.len(), 0.0);
+      addition.sum.iter_mut().zip(&utterance.embedding).for_each(|(sum, value)| *sum += value);
+      addition.count += 1;
+      addition.seconds += utterance.seconds;
+    }
+
+    Ok(addition)
+  }
+
+  fn learned(&mut self, key: &str, numbers: &BTreeSet<u32>) {
+    for utterance in self.utterances.iter_mut().filter(|one| numbers.contains(&one.number)) {
+      utterance.learned = true;
+
+      if let Some(voice) = self.voices.iter_mut().find(|voice| voice.id == utterance.voice) {
+        voice.key.get_or_insert_with(|| key.to_owned());
+      }
+    }
+  }
+
+  // Everything bound to a person, dropped.
+  fn forget(&mut self, key: &str) {
+    self.voices.retain(|voice| voice.key.as_deref() != Some(key));
+
+    let voices = &self.voices;
+
+    self.utterances.retain(|one| voices.iter().any(|voice| voice.id == one.voice));
   }
 }
 
@@ -160,7 +297,9 @@ impl Talk {
 pub struct Speakers {
   model: Arc<Mutex<Option<Session>>>,
   talks: Arc<Mutex<HashMap<String, Talk>>>,
+  utterances_made: Arc<AtomicU32>,
   prints: Arc<Prints>,
+  writing: Arc<tokio::sync::Mutex<()>>,
 }
 
 // The registered people's opened prints, none until they are first read; never shown, not even by `Debug`.
@@ -209,7 +348,7 @@ impl Speakers {
       *held = Some(
         rows
           .iter()
-          .filter_map(|row| seal.open(row).ok().map(|print| (row.key.clone(), print)))
+          .filter_map(|row| seal.open(row).ok().map(|sum| (row.key.clone(), unit(sum))))
           .collect(),
       );
     }
@@ -233,6 +372,11 @@ impl Speakers {
     }
   }
 
+  /// Held while a print is written or deleted, so that memory follows the store in the store's order.
+  pub async fn writing(&self) -> tokio::sync::MutexGuard<'_, ()> {
+    self.writing.lock().await
+  }
+
   /// A person's print, dropped from memory at once, and the person from every talk that heard them.
   pub async fn forget(&self, key: &str) {
     if let Some(held) = &mut *self.prints.0.lock().await {
@@ -241,32 +385,67 @@ impl Speakers {
 
     let mut talks = self.talks.lock().unwrap_or_else(PoisonError::into_inner);
 
-    talks.values_mut().for_each(|talk| {
-      talk.keys.remove(key);
-    });
+    talks.values_mut().for_each(|talk| talk.forget(key));
   }
 
   /// How many different voices the talk `talk` has heard so far.
   pub fn voices(&self, talk: &str) -> usize {
     let talks = self.talks.lock().unwrap_or_else(PoisonError::into_inner);
 
-    talks.get(talk).map_or(0, |held| held.keys.len() + held.unknowns.len())
+    talks.get(talk).map_or(0, Talk::count)
   }
 
-  /// Who spoke the sound whose unit embedding this is, in the talk `talk`, against the registered people.
+  /// Who spoke the sound of `seconds` whose unit embedding this is, in the talk `talk`, against the registered people.
   pub fn judge(
     &self,
     talk: &str,
     enrolled: &[Enrolled],
     embedding: &[f32],
+    seconds: f64,
     rules: Rules,
     now: Instant,
   ) -> Judged {
+    let mut talks = self.talks(rules, now);
+    let number = self.utterances_made.fetch_add(1, Ordering::Relaxed) + 1;
+
+    talks
+      .entry(talk.to_owned())
+      .or_default()
+      .judge(enrolled, embedding, seconds, number, rules, now)
+  }
+
+  /// What the utterances of these numbers would add to the print of `key`, those already learned adding nothing.
+  pub fn learnable(
+    &self,
+    talk: &str,
+    key: &str,
+    numbers: &BTreeSet<u32>,
+    rules: Rules,
+    now: Instant,
+  ) -> Result<Addition, Unlearnable> {
+    match (self.talks(rules, now).get(talk), numbers.first()) {
+      (Some(held), _) => held.learnable(key, numbers),
+      (None, first) => Err(Unlearnable::Gone(first.copied().unwrap_or_default())),
+    }
+  }
+
+  /// The utterances marked as learned into the print of `key`, their voices bound to it.
+  pub fn learned(&self, talk: &str, key: &str, numbers: &BTreeSet<u32>, now: Instant) {
+    let mut talks = self.talks.lock().unwrap_or_else(PoisonError::into_inner);
+
+    if let Some(held) = talks.get_mut(talk) {
+      held.used = Some(now);
+      held.learned(key, numbers);
+    }
+  }
+
+  // The talks still kept at `now`.
+  fn talks(&self, rules: Rules, now: Instant) -> std::sync::MutexGuard<'_, HashMap<String, Talk>> {
     let mut talks = self.talks.lock().unwrap_or_else(PoisonError::into_inner);
 
     talks
       .retain(|_, held| held.used.is_some_and(|used| now.saturating_duration_since(used) < rules.forget));
-    talks.entry(talk.to_owned()).or_default().judge(enrolled, embedding, rules, now)
+    talks
   }
 }
 

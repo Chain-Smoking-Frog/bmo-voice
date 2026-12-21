@@ -1,16 +1,18 @@
 //! Who a speaker is judged to be (`src/speech/speaker.rs`), from synthetic embeddings: a registered person only
 //! above the threshold and ahead of the next one, else an unknown voice numbered within its talk and forgotten with it.
 
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use bmo_voice::policy::POLICY;
-use bmo_voice::speech::speaker::{Enrolled, Judged, Rules, Speakers, Who, long_enough, unit};
+use bmo_voice::speech::speaker::{Enrolled, Judged, Rules, Speakers, Unlearnable, Who, long_enough, unit};
 
 const RULES: Rules = Rules {
   threshold: 0.8,
   margin: 0.05,
   forget: Duration::from_secs(30 * 60),
+  utterances_most: 3,
 };
 
 /// A unit vector in the plane of the first two axes at `degrees` from the first, so that two of them score the
@@ -34,7 +36,7 @@ fn person(key: &str, print: Vec<f32>) -> Enrolled {
 }
 
 fn judge(speakers: &Speakers, talk: &str, enrolled: &[Enrolled], heard: &[f32], now: Instant) -> Judged {
-  speakers.judge(talk, enrolled, heard, RULES, now)
+  speakers.judge(talk, enrolled, heard, 2.0, RULES, now)
 }
 
 #[test]
@@ -76,7 +78,8 @@ fn nobody_registered_leaves_every_voice_unknown_with_no_score() {
     Judged {
       who: Who::Unknown(1),
       score: None,
-      voices: 1
+      voices: 1,
+      utterance: 1
     }
   );
 }
@@ -139,6 +142,70 @@ fn a_talk_nobody_spoke_in_is_forgotten_and_its_numbers_start_again() {
   let gone = start + RULES.forget * 3;
 
   assert_eq!(judge(&speakers, "talk", &[], &elsewhere(), gone).who, Who::Unknown(1));
+}
+
+fn numbers(of: &[u32]) -> BTreeSet<u32> {
+  of.iter().copied().collect()
+}
+
+#[test]
+fn a_voice_judged_a_person_stays_theirs_for_the_rest_of_the_talk() {
+  let speakers = Speakers::default();
+  let now = Instant::now();
+  let enrolled = [person("7", at(0.0))];
+  let below = judge(&speakers, "talk", &enrolled, &at(50.0), now);
+  let over = judge(&speakers, "talk", &enrolled, &at(25.0), now);
+  let after = judge(&speakers, "talk", &enrolled, &at(50.0), now);
+
+  assert_eq!(below.who, Who::Unknown(1));
+  assert_eq!((over.who, over.voices), (Who::Known("7".to_owned()), 1));
+  // 50 degrees from the print scores under the threshold, and the voice it joins is that person's.
+  assert_eq!(after.who, Who::Known("7".to_owned()));
+  assert!(after.score.expect("a score") < RULES.threshold);
+  assert_eq!([below.utterance, over.utterance, after.utterance], [1, 2, 3]);
+  assert_eq!(judge(&speakers, "talk", &enrolled, &elsewhere(), now).who, Who::Unknown(2));
+}
+
+#[test]
+fn a_learned_voice_is_answered_by_its_key_and_learned_once() {
+  let speakers = Speakers::default();
+  let now = Instant::now();
+  let first = judge(&speakers, "talk", &[], &at(0.0), now).utterance;
+  let second = judge(&speakers, "talk", &[], &at(20.0), now).utterance;
+  let addition = speakers.learnable("talk", "7", &numbers(&[first, second]), RULES, now).expect("kept");
+
+  assert_eq!((addition.count, addition.seconds), (2, 4.0));
+  assert!((addition.sum[0] - (1.0 + 20.0_f32.to_radians().cos())).abs() < 1e-6);
+
+  speakers.learned("talk", "7", &numbers(&[first, second]), now);
+
+  assert_eq!(judge(&speakers, "talk", &[], &at(10.0), now).who, Who::Known("7".to_owned()));
+  assert_eq!(speakers.learnable("talk", "7", &numbers(&[first]), RULES, now).expect("kept").count, 0);
+  assert_eq!(
+    speakers.learnable("talk", "9", &numbers(&[first]), RULES, now),
+    Err(Unlearnable::Others(first))
+  );
+  // A number once given to an unknown voice is not given again.
+  assert_eq!(judge(&speakers, "talk", &[], &elsewhere(), now).who, Who::Unknown(2));
+}
+
+#[test]
+fn an_utterance_a_talk_no_longer_keeps_cannot_be_learned() {
+  let speakers = Speakers::default();
+  let start = Instant::now();
+  let made: Vec<u32> = (0..4).map(|_| judge(&speakers, "talk", &[], &at(0.0), start).utterance).collect();
+  let learnable = |talk: &str, number: u32, now: Instant| {
+    speakers
+      .learnable(talk, "7", &numbers(&[number]), RULES, now)
+      .map(|addition| addition.count)
+  };
+
+  assert_eq!(learnable("talk", made[0], start), Err(Unlearnable::Gone(made[0])));
+  assert_eq!(learnable("talk", made[1], start), Ok(1));
+  assert_eq!(learnable("another", made[1], start), Err(Unlearnable::Gone(made[1])));
+  assert_eq!(learnable("talk", made[1], start + RULES.forget), Err(Unlearnable::Gone(made[1])));
+  // A talk begun again under the same name gives no number the forgotten one gave.
+  assert!(judge(&speakers, "talk", &[], &at(0.0), start + RULES.forget).utterance > made[3]);
 }
 
 #[test]

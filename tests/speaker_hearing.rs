@@ -9,12 +9,12 @@ use axum::Router;
 use axum::http::StatusCode;
 use bmo_voice::context::Context;
 use bmo_voice::http::router;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use super::demands::{self, Answer};
 use super::scratch::Scratch;
 use super::speech_api::{Server, served_on_nodes, speech_server};
-use super::voiceprints::{KEY, keyed, send, sound, sound_of};
+use super::voiceprints::{KEY, keyed, learn, send, sound, sound_of};
 
 struct Hearing {
   engine: Router,
@@ -50,15 +50,21 @@ async fn a_hearing_names_the_registered_person_and_numbers_the_voices_it_does_no
   let Hearing { engine, .. } = engine(&scratch, Some(KEY), true).await;
   let (own, _) = sound(12.0, 16_000);
   let (other, _) = sound_of(3.0, 16_000, 0.5, 0.9);
-  let register = send(&engine, "PUT", "/voiceprints/tester?consent=v1", own.clone()).await;
+  let first = heard(&engine, "room-0", own.clone()).await;
+  let body = json!({ "talk": "room-0", "utterances": [first["speaker"]["utterance"]], "consent": "v1" });
+  let register = learn(&engine, "tester", body).await;
 
   assert_eq!(register.0, StatusCode::OK, "{}", register.1);
+
+  // The talk the person was learned in names them from then on.
+  assert_eq!(heard(&engine, "room-0", own.clone()).await["speaker"]["key"], "tester");
 
   let said = heard(&engine, "room-1", own.clone()).await;
 
   assert_eq!((&said["speaker"]["key"], &said["speaker"]["unknown"]), (&"tester".into(), &Value::Null));
   assert!(said["speaker"]["score"].as_f64().unwrap() > 0.99, "{said}");
   assert_eq!(said["speaker"]["voices"], 1);
+  assert!(said["speaker"]["utterance"].as_u64().unwrap() > 0, "{said}");
   assert!(said["timings"]["speakerMs"].is_u64() && said["timings"]["hearMs"].is_u64(), "{said}");
 
   // A voice nobody registered is an unknown voice, numbered within the talk and the same number every time.
@@ -90,6 +96,7 @@ async fn a_hearing_names_the_registered_person_and_numbers_the_voices_it_does_no
       "{said}"
     );
     assert_eq!(said["speaker"]["voices"], 2);
+    assert_eq!(said["speaker"]["utterance"], Value::Null);
   }
 
   // A deleted person is never named again.
@@ -97,6 +104,9 @@ async fn a_hearing_names_the_registered_person_and_numbers_the_voices_it_does_no
     send(&engine, "DELETE", "/voiceprints/tester", Vec::new()).await.0,
     StatusCode::NO_CONTENT
   );
+
+  // Nor in the talk that had heard them as theirs.
+  assert_eq!(heard(&engine, "room-1", own.clone()).await["speaker"]["key"], Value::Null);
 
   let gone = heard(&engine, "room-3", own).await;
 
