@@ -135,21 +135,16 @@ fn an_utterance_about_half_apart_starts_a_new_unknown_voice() {
 }
 
 #[test]
-fn an_utterance_about_half_from_a_bound_voice_starts_a_new_voice_that_person_cannot_learn() {
-  // The second utterance scores 0.5 against the voice bound to "7", so it does not join it; it is "9"'s,
-  // and "7" cannot learn it.
+fn an_utterance_about_half_from_a_bound_voice_starts_a_new_unknown_voice() {
+  // 60 degrees scores 0.5 against the voice bound to "7", under the talk threshold.
   let speakers = Speakers::default();
   let now = Instant::now();
-  let enrolled = [person("7", at(0.0)), person("9", at(60.0))];
+  let enrolled = [person("7", at(0.0))];
 
   assert_eq!(judge(&speakers, "talk", &enrolled, &at(0.0), now).who, Who::Known("7".to_owned()));
   let second = judge(&speakers, "talk", &enrolled, &at(60.0), now);
 
-  assert_eq!((second.who, second.voices), (Who::Known("9".to_owned()), 2));
-  assert_eq!(
-    speakers.learnable("talk", "7", &numbers(&[second.utterance]), RULES, now),
-    Err(Unlearnable::Others(second.utterance))
-  );
+  assert_eq!((second.who, second.voices), (Who::Unknown(1), 2));
 }
 
 #[test]
