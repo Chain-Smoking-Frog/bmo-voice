@@ -34,12 +34,13 @@ use crate::script::{spoken, unconverted};
 use crate::speech::growing::Sounding;
 use crate::speech::{api, node, synth};
 use crate::store::syntheses::{Record, SpokenFrom};
-use crate::store::{self, StoreError, voices};
+use crate::store::{self, StoreError, hearing_corrections, voices};
 use crate::wire::{
   Briefing, BriefingLine, BriefingQuery, BriefingStop, BriefingsStopped, Encoding, Event, EventQuery,
-  Health, NewBriefing, NewEncoding, NewScriptReading, NewSpokenConversion, NewSynthesis, NewTranscription,
-  NewVoiceName, Page, PageQuery, ScriptReading, SoundTimings, SpokenConversion, Synthesis, SynthesisState,
-  Transcription, Voice, VoiceName, VoiceServer, WireError,
+  Health, HearingCorrection, NewBriefing, NewEncoding, NewHearingCorrection, NewScriptReading,
+  NewSpokenConversion, NewSynthesis, NewTranscription, NewVoiceName, Page, PageQuery, ScriptReading,
+  SoundTimings, SpokenConversion, Synthesis, SynthesisState, Transcription, Voice, VoiceName, VoiceServer,
+  WireError,
 };
 
 mod live_speech;
@@ -58,6 +59,9 @@ const KEEP_ALIVE: Duration = Duration::from_secs(15);
 const PAGE: usize = 100;
 /// The most a list's page holds.
 const MOST_PAGE: usize = 1_000;
+
+/// The most characters either side of a hearing correction holds.
+const MOST_CORRECTION: usize = 64;
 
 /// What every route stands on: the voice's context, its event log, and the service's token.
 #[derive(Clone)]
@@ -175,6 +179,11 @@ pub fn router(served: Served) -> Router {
     .route("/spoken-conversions", post(create_spoken_conversion))
     .route("/voice-names", get(list_voice_names))
     .route("/voice-names/{written}", put(set_voice_name).delete(remove_voice_name))
+    .route("/hearing-corrections", get(list_hearing_corrections))
+    .route(
+      "/hearing-corrections/{heard}",
+      put(set_hearing_correction).delete(remove_hearing_correction),
+    )
     .route("/voice-servers", get(list_voice_servers))
     .route("/hearings", post(live_speech::hearings).layer(DefaultBodyLimit::max(MOST_SOUND)))
     .route("/turn-ends", post(live_speech::turn_ends).layer(DefaultBodyLimit::max(MOST_TURN_SOUND)))
@@ -1712,6 +1721,67 @@ async fn remove_voice_name(
   }
 
   Err(Refused::not_found(format!("the table holds no name spelt {written}")))
+}
+
+/// `GET /hearing-corrections`.
+async fn list_hearing_corrections(
+  State(served): State<Served>,
+  read: Result<Query<PageQuery>, QueryRejection>,
+) -> Result<Json<Page<HearingCorrection>>, Refused> {
+  let query = query_of(read)?;
+  let limit = page_size(query.limit)?;
+  let mut items =
+    hearing_corrections::corrections_after(&served.context.db, query.after.as_deref(), limit as i64 + 1)
+      .await?;
+  let more = items.len() > limit;
+
+  items.truncate(limit);
+
+  Ok(Json(Page { items, more }))
+}
+
+// One side of a hearing correction: its words parted by single spaces, neither none nor past the longest kept.
+fn correction_words(side: &str, words: &str) -> Result<String, Refused> {
+  let words = words.split_whitespace().collect::<Vec<_>>().join(" ");
+
+  match words.chars().count() {
+    0 => Err(Refused::bad_request(format!("{side} is empty"))),
+    1..=MOST_CORRECTION => Ok(words),
+    _ => Err(Refused::bad_request(format!("{side} is longer than {MOST_CORRECTION} characters"))),
+  }
+}
+
+/// `PUT /hearing-corrections/{heard}`: what was said for a misheard word, its row made where it has none.
+async fn set_hearing_correction(
+  State(served): State<Served>,
+  Path(heard): Path<String>,
+  read: Result<Json<NewHearingCorrection>, JsonRejection>,
+) -> Result<Json<HearingCorrection>, Refused> {
+  let asked = body_of(read)?;
+  let heard = correction_words("heard", &heard)?;
+  let meant = correction_words("meant", &asked.meant)?;
+
+  if heard == meant {
+    return Err(Refused::bad_request("heard and meant are the same words"));
+  }
+
+  Ok(Json(
+    hearing_corrections::set_correction(&served.context.db, &heard, &meant, crate::now_ms()).await?,
+  ))
+}
+
+/// `DELETE /hearing-corrections/{heard}`.
+async fn remove_hearing_correction(
+  State(served): State<Served>,
+  Path(heard): Path<String>,
+) -> Result<StatusCode, Refused> {
+  let heard = heard.split_whitespace().collect::<Vec<_>>().join(" ");
+
+  if hearing_corrections::remove_correction(&served.context.db, &heard).await? {
+    return Ok(StatusCode::NO_CONTENT);
+  }
+
+  Err(Refused::not_found(format!("no correction is kept for {heard}")))
 }
 
 // A script's sentences: the text cut after each end mark that closes a sentence, its own marks kept. A mark

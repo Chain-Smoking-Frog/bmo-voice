@@ -12,9 +12,10 @@ use crate::events::KINDS;
 use crate::mcp::{ENTRY, MCP, PLUGIN, generator, tools};
 use crate::wire::{
   Briefing, BriefingLine, BriefingQuery, BriefingStop, Encoding, Event, EventQuery, Health, Hearing,
-  ModelList, NewBriefing, NewEncoding, NewLearning, NewScriptReading, NewSpeech, NewSpeechStream,
-  NewSpokenConversion, NewSynthesis, NewTranscription, NewVoiceName, Page, ScriptReading, SpokenConversion,
-  Synthesis, Transcription, TurnEnd, Voice, VoiceName, VoicePrint, VoiceServer, WireError,
+  HearingCorrection, ModelList, NewBriefing, NewEncoding, NewHearingCorrection, NewLearning,
+  NewScriptReading, NewSpeech, NewSpeechStream, NewSpokenConversion, NewSynthesis, NewTranscription,
+  NewVoiceName, Page, ScriptReading, SpokenConversion, Synthesis, Transcription, TurnEnd, Voice, VoiceName,
+  VoicePrint, VoiceServer, WireError,
 };
 
 /// Where the schemas the routes refer to stand in the document.
@@ -69,6 +70,17 @@ fn transcription_key() -> Value {
     "required": true,
     "description": "The transcription's id.",
     "schema": { "type": "integer", "format": "int64" },
+  })
+}
+
+/// The path's misheard words.
+fn heard_key() -> Value {
+  json!({
+    "name": "heard",
+    "in": "path",
+    "required": true,
+    "description": "The words as the transcriber writes them, matched whatever their case.",
+    "schema": { "type": "string" },
   })
 }
 
@@ -547,6 +559,54 @@ pub fn openapi() -> Value {
       "Take the row of a spelling off the table.",
       Asked {
         parameters: vec![written_key()],
+        body: None,
+      },
+      204,
+      json!({}),
+      &["unauthorized", "not-found"],
+    ),
+  );
+  path(
+    "/hearing-corrections",
+    "get",
+    operation(
+      "listHearingCorrections",
+      "hearing-corrections",
+      "The words the transcriber is known to mishear and what was said.",
+      Asked {
+        parameters: page_params("The last misheard words; the page starts past them."),
+        body: None,
+      },
+      200,
+      json_answer::<Page<HearingCorrection>>(&mut generator),
+      &["unauthorized", "bad-request"],
+    ),
+  );
+  path(
+    "/hearing-corrections/{heard}",
+    "put",
+    operation(
+      "setHearingCorrection",
+      "hearing-corrections",
+      "Write what was said for a misheard word, its row made where it has none.",
+      Asked {
+        parameters: vec![heard_key()],
+        body: Some(generator.subschema_for::<NewHearingCorrection>().to_value()),
+      },
+      200,
+      json_answer::<HearingCorrection>(&mut generator),
+      &["unauthorized", "bad-request"],
+    ),
+  );
+  path(
+    "/hearing-corrections/{heard}",
+    "delete",
+    operation(
+      "removeHearingCorrection",
+      "hearing-corrections",
+      "Take the row of a misheard word off the table.",
+      Asked {
+        parameters: vec![heard_key()],
         body: None,
       },
       204,

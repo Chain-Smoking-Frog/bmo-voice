@@ -2,7 +2,8 @@
 //! record of the last release before 1.0.0 is taken as it stands, and one holding part of it is refused.
 
 use bmo_voice::store::migration::{
-  BASELINE, BEFORE, MIGRATIONS_TABLE, NAME_SEEDS, PRINT_COUNTS, SOUNDING, STAGES, VOICE_PRINTS,
+  BASELINE, BEFORE, HEARING_CORRECTIONS, MIGRATIONS_TABLE, NAME_SEEDS, PRINT_COUNTS, SOUNDING, STAGES,
+  VOICE_PRINTS,
 };
 use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, Statement};
 
@@ -14,6 +15,7 @@ const NAME_SEEDS_SQL: &str = include_str!("../src/store/migration/name_seeds.sql
 const SOUNDING_SQL: &str = include_str!("../src/store/migration/sounding.sql");
 const VOICE_PRINTS_SQL: &str = include_str!("../src/store/migration/voice_prints.sql");
 const PRINT_COUNTS_SQL: &str = include_str!("../src/store/migration/print_counts.sql");
+const HEARING_CORRECTIONS_SQL: &str = include_str!("../src/store/migration/hearing_corrections.sql");
 
 // A database laid from the schema files the migrations run, with the scratch it stands on kept alive beside it.
 async fn laid() -> (DatabaseConnection, Scratch) {
@@ -25,6 +27,7 @@ async fn laid() -> (DatabaseConnection, Scratch) {
   db.execute_unprepared(SOUNDING_SQL).await.unwrap();
   db.execute_unprepared(VOICE_PRINTS_SQL).await.unwrap();
   db.execute_unprepared(PRINT_COUNTS_SQL).await.unwrap();
+  db.execute_unprepared(HEARING_CORRECTIONS_SQL).await.unwrap();
 
   (db, scratch)
 }
@@ -90,7 +93,7 @@ async fn a_blank_database_gets_the_baseline_whole() {
   assert_eq!(shape(&migrated).await, shape(&laid).await);
   assert_eq!(
     recorded(&migrated).await,
-    [BASELINE, STAGES, NAME_SEEDS, SOUNDING, VOICE_PRINTS, PRINT_COUNTS]
+    [BASELINE, STAGES, NAME_SEEDS, SOUNDING, VOICE_PRINTS, PRINT_COUNTS, HEARING_CORRECTIONS]
   );
 }
 
@@ -103,7 +106,7 @@ async fn an_install_at_the_last_release_before_the_baseline_only_has_its_record_
   bmo_voice::store::migration::up(&db).await.unwrap();
   assert_eq!(
     recorded(&db).await,
-    [BASELINE, STAGES, NAME_SEEDS, SOUNDING, VOICE_PRINTS, PRINT_COUNTS]
+    [BASELINE, STAGES, NAME_SEEDS, SOUNDING, VOICE_PRINTS, PRINT_COUNTS, HEARING_CORRECTIONS]
   );
   assert_eq!(shape(&db).await, shape(&whole).await);
   assert_eq!(texts(&db, "SELECT COUNT(*)::text FROM voice_events").await, ["1"]);
@@ -112,7 +115,7 @@ async fn an_install_at_the_last_release_before_the_baseline_only_has_its_record_
   bmo_voice::store::migration::up(&db).await.unwrap();
   assert_eq!(
     recorded(&db).await,
-    [BASELINE, STAGES, NAME_SEEDS, SOUNDING, VOICE_PRINTS, PRINT_COUNTS]
+    [BASELINE, STAGES, NAME_SEEDS, SOUNDING, VOICE_PRINTS, PRINT_COUNTS, HEARING_CORRECTIONS]
   );
   assert_eq!(shape(&db).await, shape(&whole).await);
 }

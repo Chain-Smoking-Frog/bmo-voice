@@ -1070,6 +1070,140 @@
         ]
       }
     },
+    "/hearing-corrections": {
+      "get": {
+        "operationId": "listHearingCorrections",
+        "tags": [
+          "hearing-corrections"
+        ],
+        "summary": "The words the transcriber is known to mishear and what was said.",
+        "responses": {
+          "200": {
+            "description": "The words the transcriber is known to mishear and what was said.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HearingCorrectionPage"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "x-codes": [
+          "unauthorized",
+          "bad-request",
+          "forbidden",
+          "access-unchecked"
+        ],
+        "parameters": [
+          {
+            "name": "after",
+            "in": "query",
+            "required": false,
+            "description": "The last misheard words; the page starts past them.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "1 to 1,000; 100 where absent.",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ]
+      }
+    },
+    "/hearing-corrections/{heard}": {
+      "put": {
+        "operationId": "setHearingCorrection",
+        "tags": [
+          "hearing-corrections"
+        ],
+        "summary": "Write what was said for a misheard word, its row made where it has none.",
+        "responses": {
+          "200": {
+            "description": "Write what was said for a misheard word, its row made where it has none.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HearingCorrection"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "x-codes": [
+          "unauthorized",
+          "bad-request",
+          "forbidden",
+          "access-unchecked"
+        ],
+        "parameters": [
+          {
+            "name": "heard",
+            "in": "path",
+            "required": true,
+            "description": "The words as the transcriber writes them, matched whatever their case.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewHearingCorrection"
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "removeHearingCorrection",
+        "tags": [
+          "hearing-corrections"
+        ],
+        "summary": "Take the row of a misheard word off the table.",
+        "responses": {
+          "204": {
+            "description": "Take the row of a misheard word off the table.",
+            "content": {}
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "x-codes": [
+          "unauthorized",
+          "not-found",
+          "forbidden",
+          "access-unchecked"
+        ],
+        "parameters": [
+          {
+            "name": "heard",
+            "in": "path",
+            "required": true,
+            "description": "The words as the transcriber writes them, matched whatever their case.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
     "/voice-servers": {
       "get": {
         "operationId": "listVoiceServers",
@@ -2899,6 +3033,76 @@
           }
         },
         "description": "The reading a caller sets for a name."
+      },
+      "HearingCorrectionPage": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HearingCorrection"
+            }
+          },
+          "more": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "items",
+          "more"
+        ],
+        "description": "One page of a list: its items, and whether anything stands past the last of them."
+      },
+      "HearingCorrection": {
+        "type": "object",
+        "properties": {
+          "heard": {
+            "type": "string",
+            "description": "The words as the transcriber writes them, matched whatever their case; the row's key."
+          },
+          "meant": {
+            "type": "string",
+            "description": "The words that were said."
+          },
+          "hitCount": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many hearings the row has corrected."
+          },
+          "createdAt": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "lastHitAt": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "When it last corrected a hearing; null until it has."
+          }
+        },
+        "required": [
+          "heard",
+          "meant",
+          "hitCount",
+          "createdAt"
+        ],
+        "description": "One word or phrase the transcriber mishears, and what was said."
+      },
+      "NewHearingCorrection": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "meant": {
+            "type": "string",
+            "description": "The words that were said, 1 to 64 characters and other than the misheard ones."
+          }
+        },
+        "required": [
+          "meant"
+        ],
+        "description": "What was said, set for a misheard word."
       },
       "VoiceServerPage": {
         "type": "object",

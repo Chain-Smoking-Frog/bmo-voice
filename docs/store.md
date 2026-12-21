@@ -198,6 +198,21 @@ unit vector of that sum.
 - **A row is the person's to delete,** through `DELETE /voiceprints/{key}`, whatever model made it; the print held in
   memory goes with it.
 
+### `voice_hearing_corrections`
+
+One row per word or phrase the transcriber is known to mishear, with what was said (`docs/boundary-api.md`,
+「Hearing corrections」). It starts empty and is filled only as the service is used.
+
+| Column | What it holds |
+|---|---|
+| `heard` | the words as the transcriber writes them, matched whatever their case, the key |
+| `meant` | the words that were said |
+| `hits` | how many hearings the row has corrected |
+| `created_at` | when the row was first made, in epoch milliseconds |
+| `last_hit_at` | when it last corrected a hearing, in epoch milliseconds; null until it has |
+
+Writing a row over changes `meant` alone: its count and its moments are kept.
+
 ### `voice_events`
 
 The events the service publishes, for a reader resuming.

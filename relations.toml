@@ -34,6 +34,12 @@ relation = "viewer"
 object = "voice/route:voice-servers"
 why = "The voice tool lists the voice servers."
 
+[[relation]]
+subject = "service:agency"
+relation = "editor"
+object = "voice/route:hearing-corrections"
+why = "The voice tool lists, writes and deletes what the transcriber mishears."
+
 # The receiver speaks the rooms' briefings.
 [[relation]]
 subject = "service:receiver"
@@ -74,6 +80,13 @@ subject = "service:web"
 relation = "editor"
 object = "voice/route:speech-streams"
 why = "The console has a talk's answer said sentence by sentence."
+
+# The console shows what the transcriber has learned.
+[[relation]]
+subject = "service:web"
+relation = "editor"
+object = "voice/route:hearing-corrections"
+why = "The console lists, writes and deletes what the transcriber mishears."
 
 # The console and the face play the briefings.
 [[relation]]

@@ -151,7 +151,7 @@ async fn each_unit_reaches_the_routes_its_lines_name_and_no_other() {
   let scratch = Scratch::new().await;
   keep_key(&scratch.root, "voice", "key-voice");
   let (engine, stand) = engine(&scratch).await;
-  let table: [(&str, &str, &[&str]); 18] = [
+  let table: [(&str, &str, &[&str]); 21] = [
     ("GET", "/voices", &["agency", "research"]),
     ("POST", "/syntheses", &["agency", "research"]),
     ("POST", "/briefings", &["receiver"]),
@@ -168,6 +168,9 @@ async fn each_unit_reaches_the_routes_its_lines_name_and_no_other() {
     ("POST", "/spoken-conversions", &["agency", "receiver"]),
     ("GET", "/voice-names", &["agency"]),
     ("PUT", "/voice-names/x", &["agency"]),
+    ("GET", "/hearing-corrections", &["agency", "web"]),
+    ("PUT", "/hearing-corrections/x", &["agency", "web"]),
+    ("DELETE", "/hearing-corrections/x", &["agency", "web"]),
     ("GET", "/voice-servers", &["agency"]),
     ("GET", "/health", &["testbed"]),
   ];

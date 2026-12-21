@@ -589,6 +589,21 @@ It asks no model, takes no card turn and keeps nothing. A language other than `k
 - **`DELETE` takes the row off,** 404 `not-found` where none stands. A seed taken off is not given again
   (`docs/store.md`, `voice_name_seeds`).
 
+## Hearing corrections
+
+| Route | Body or query | Answer |
+|---|---|---|
+| `GET /hearing-corrections` | `after`, `limit` | a page of rows, in the order of their `heard` |
+| `PUT /hearing-corrections/{heard}` | `meant` | 200, the row |
+| `DELETE /hearing-corrections/{heard}` | | 204 |
+
+- **A row** is `heard`, a word or phrase as the transcriber writes it, `meant`, the words that were said,
+  `hitCount`, `createdAt` and `lastHitAt` (`docs/store.md`, `voice_hearing_corrections`).
+- **`PUT` writes the row of the misheard words,** made where it has none and its `meant` replaced where it has,
+  `heard` matched whatever its case. Both sides are taken with their words parted by single spaces; one that is
+  empty or longer than 64 characters, or a `meant` equal to `heard`, is answered 400 `bad-request`.
+- **`DELETE` takes the row off,** 404 `not-found` where none stands.
+
 ## Voice servers
 
 `GET /voice-servers` answers a page of the speech servers on the voice nodes, in the node list's order, each asked

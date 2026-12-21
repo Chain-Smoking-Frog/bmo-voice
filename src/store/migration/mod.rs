@@ -8,6 +8,7 @@ mod m20261218_000001_name_seeds;
 mod m20261219_000001_sounding;
 mod m20261221_000001_voice_prints;
 mod m20261221_000002_print_counts;
+mod m20261222_000001_hearing_corrections;
 
 use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, Statement, TransactionTrait};
 use sea_orm_migration::prelude::*;
@@ -16,7 +17,7 @@ use sea_orm_migration::prelude::*;
 pub const MIGRATIONS_TABLE: &str = "voice_migrations";
 
 /// Every table the store's migrations make, beside the record of what ran.
-pub const OWN_TABLES: [&str; 10] = [
+pub const OWN_TABLES: [&str; 11] = [
   "voices",
   "voice_names",
   "voice_name_seeds",
@@ -27,6 +28,7 @@ pub const OWN_TABLES: [&str; 10] = [
   "voice_encodings",
   "voice_events",
   "voice_prints",
+  "voice_hearing_corrections",
 ];
 
 /// The migration that makes the schema whole.
@@ -46,6 +48,9 @@ pub const VOICE_PRINTS: &str = m20261221_000001_voice_prints::NAME;
 
 /// The migration that keeps how many utterances a voice print is the sum of.
 pub const PRINT_COUNTS: &str = m20261221_000002_print_counts::NAME;
+
+/// The migration that keeps the words the transcriber mishears and what was said.
+pub const HEARING_CORRECTIONS: &str = m20261222_000001_hearing_corrections::NAME;
 
 /// The record an install from before 1.0.0 holds once every migration of its last release ran. Its schema
 /// is the baseline's.
@@ -73,6 +78,7 @@ impl MigratorTrait for Migrator {
       Box::new(m20261219_000001_sounding::Migration),
       Box::new(m20261221_000001_voice_prints::Migration),
       Box::new(m20261221_000002_print_counts::Migration),
+      Box::new(m20261222_000001_hearing_corrections::Migration),
     ]
   }
 

@@ -11,9 +11,10 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 use crate::wire::{
-  Briefing, Encoding, Event, EventQuery, Health, NewBriefing, NewEncoding, NewScriptReading,
-  NewSpokenConversion, NewSynthesis, NewTranscription, NewVoiceName, Page, PageQuery, ScriptReading,
-  SpokenConversion, Synthesis, Transcription, Voice, VoiceName, VoiceServer, WireError,
+  Briefing, Encoding, Event, EventQuery, Health, HearingCorrection, NewBriefing, NewEncoding,
+  NewHearingCorrection, NewScriptReading, NewSpokenConversion, NewSynthesis, NewTranscription,
+  NewVoiceName, Page, PageQuery, ScriptReading, SpokenConversion, Synthesis, Transcription, Voice,
+  VoiceName, VoiceServer, WireError,
 };
 
 /// The query of a route that takes none.
@@ -255,7 +256,31 @@ impl VoiceClient {
 
   /// `DELETE /voice-names/{written}`.
   pub async fn remove_voice_name(&self, written: &str) -> Called<()> {
-    let answered = self.answered(self.request(Method::DELETE, &["voice-names", written])).await?;
+    self.delete(&["voice-names", written]).await
+  }
+
+  /// `GET /hearing-corrections`.
+  pub async fn hearing_corrections(&self, query: &PageQuery) -> Called<Page<HearingCorrection>> {
+    self.get(&["hearing-corrections"], query).await
+  }
+
+  /// `PUT /hearing-corrections/{heard}`.
+  pub async fn set_hearing_correction(
+    &self,
+    heard: &str,
+    asked: &NewHearingCorrection,
+  ) -> Called<HearingCorrection> {
+    self.send(Method::PUT, &["hearing-corrections", heard], asked).await
+  }
+
+  /// `DELETE /hearing-corrections/{heard}`.
+  pub async fn remove_hearing_correction(&self, heard: &str) -> Called<()> {
+    self.delete(&["hearing-corrections", heard]).await
+  }
+
+  // A delete, whose success has no body to read.
+  async fn delete(&self, segments: &[&str]) -> Called<()> {
+    let answered = self.answered(self.request(Method::DELETE, segments)).await?;
     let status = answered.status().as_u16();
 
     if (200..300).contains(&status) {

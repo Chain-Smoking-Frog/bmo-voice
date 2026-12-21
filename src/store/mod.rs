@@ -4,6 +4,7 @@
 pub mod briefings;
 pub mod encodings;
 pub mod events;
+pub mod hearing_corrections;
 pub mod migration;
 pub mod syntheses;
 pub mod transcriptions;

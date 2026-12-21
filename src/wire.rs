@@ -490,6 +490,29 @@ pub struct SpokenConversion {
   pub spoken: String,
 }
 
+/// One word or phrase the transcriber mishears, and what was said.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct HearingCorrection {
+  /// The words as the transcriber writes them, matched whatever their case; the row's key.
+  pub heard: String,
+  /// The words that were said.
+  pub meant: String,
+  /// How many hearings the row has corrected.
+  pub hit_count: i64,
+  pub created_at: i64,
+  /// When it last corrected a hearing; null until it has.
+  pub last_hit_at: Option<i64>,
+}
+
+/// What was said, set for a misheard word.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct NewHearingCorrection {
+  /// The words that were said, 1 to 64 characters and other than the misheard ones.
+  pub meant: String,
+}
+
 /// The reading a caller sets for a name.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
