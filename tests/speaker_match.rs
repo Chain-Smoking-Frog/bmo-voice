@@ -3,7 +3,7 @@
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use bmo_voice::policy::POLICY;
 use bmo_voice::speech::speaker::{Enrolled, Judged, Rules, Speakers, Unlearnable, Who, long_enough, unit};
@@ -79,7 +79,7 @@ fn nobody_registered_leaves_every_voice_unknown_with_no_score() {
       who: Who::Unknown(1),
       score: None,
       voices: 1,
-      utterance: 1
+      utterance: judged.utterance
     }
   );
 }
@@ -144,7 +144,7 @@ fn a_talk_nobody_spoke_in_is_forgotten_and_its_numbers_start_again() {
   assert_eq!(judge(&speakers, "talk", &[], &elsewhere(), gone).who, Who::Unknown(1));
 }
 
-fn numbers(of: &[u32]) -> BTreeSet<u32> {
+fn numbers(of: &[u64]) -> BTreeSet<u64> {
   of.iter().copied().collect()
 }
 
@@ -162,7 +162,7 @@ fn a_voice_judged_a_person_stays_theirs_for_the_rest_of_the_talk() {
   // 50 degrees from the print scores under the threshold, and the voice it joins is that person's.
   assert_eq!(after.who, Who::Known("7".to_owned()));
   assert!(after.score.expect("a score") < RULES.threshold);
-  assert_eq!([below.utterance, over.utterance, after.utterance], [1, 2, 3]);
+  assert_eq!([over.utterance, after.utterance], [below.utterance + 1, below.utterance + 2]);
   assert_eq!(judge(&speakers, "talk", &enrolled, &elsewhere(), now).who, Who::Unknown(2));
 }
 
@@ -193,8 +193,8 @@ fn a_learned_voice_is_answered_by_its_key_and_learned_once() {
 fn an_utterance_a_talk_no_longer_keeps_cannot_be_learned() {
   let speakers = Speakers::default();
   let start = Instant::now();
-  let made: Vec<u32> = (0..4).map(|_| judge(&speakers, "talk", &[], &at(0.0), start).utterance).collect();
-  let learnable = |talk: &str, number: u32, now: Instant| {
+  let made: Vec<u64> = (0..4).map(|_| judge(&speakers, "talk", &[], &at(0.0), start).utterance).collect();
+  let learnable = |talk: &str, number: u64, now: Instant| {
     speakers
       .learnable(talk, "7", &numbers(&[number]), RULES, now)
       .map(|addition| addition.count)
@@ -204,8 +204,10 @@ fn an_utterance_a_talk_no_longer_keeps_cannot_be_learned() {
   assert_eq!(learnable("talk", made[1], start), Ok(1));
   assert_eq!(learnable("another", made[1], start), Err(Unlearnable::Gone(made[1])));
   assert_eq!(learnable("talk", made[1], start + RULES.forget), Err(Unlearnable::Gone(made[1])));
-  // A talk begun again under the same name gives no number the forgotten one gave.
+  // A talk begun again under the same name, or after a restart, gives no number the forgotten one gave.
   assert!(judge(&speakers, "talk", &[], &at(0.0), start + RULES.forget).utterance > made[3]);
+  let before = SystemTime::now().duration_since(UNIX_EPOCH).expect("a clock").as_millis() as u64;
+  assert!(judge(&Speakers::default(), "talk", &[], &at(0.0), start).utterance >= before * 1000);
 }
 
 #[test]

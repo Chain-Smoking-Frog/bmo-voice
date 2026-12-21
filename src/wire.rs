@@ -293,7 +293,7 @@ pub struct Speaker {
   /// How many different voices the talk has heard so far.
   pub voices: u32,
   /// The number the utterance is learned by (`POST /voiceprints/{key}/learnings`), null where the sound was not judged.
-  pub utterance: Option<u32>,
+  pub utterance: Option<u64>,
 }
 
 /// What a person said in a talk, to be taken into their voice print.
@@ -303,7 +303,7 @@ pub struct NewLearning {
   /// The talk the utterances were heard in.
   pub talk: String,
   /// The numbers the hearings answered for them.
-  pub utterances: Vec<u32>,
+  pub utterances: Vec<u64>,
   /// The version of the consent the person gave, which a print not yet kept is made with.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub consent: Option<String>,

@@ -82,7 +82,7 @@ pub(super) async fn learn(
   let speakers = &context.speakers;
   let model = &POLICY.speakers.model;
   let seal = seal_of(&served)?;
-  let numbers: BTreeSet<u32> = utterances.into_iter().collect();
+  let numbers: BTreeSet<u64> = utterances.into_iter().collect();
   let _writing = speakers.writing().await;
   let addition = speakers.learnable(&talk, &key, &numbers, Rules::policy(), Instant::now()).map_err(
     |why| match why {

@@ -6,7 +6,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -72,17 +72,17 @@ pub struct Judged {
   pub score: Option<f32>,
   /// How many different voices the talk has heard so far, this one included.
   pub voices: usize,
-  /// The number the utterance is kept under, never given twice while the process runs.
-  pub utterance: u32,
+  /// The number the utterance is kept under, never given twice, across restarts of the process too.
+  pub utterance: u64,
 }
 
 /// Why utterances cannot be learned.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Unlearnable {
   /// The talk does not keep the utterance of this number.
-  Gone(u32),
+  Gone(u64),
   /// The utterance of this number is another person's.
-  Others(u32),
+  Others(u64),
 }
 
 /// Whether a sound of `samples` 16 kHz samples is long enough to be judged.
@@ -117,7 +117,7 @@ struct Voice {
 
 #[derive(Debug)]
 struct Utterance {
-  number: u32,
+  number: u64,
   voice: u32,
   embedding: Vec<f32>,
   seconds: f64,
@@ -140,7 +140,7 @@ impl Talk {
     enrolled: &[Enrolled],
     embedding: &[f32],
     seconds: f64,
-    number: u32,
+    number: u64,
     rules: Rules,
     now: Instant,
   ) -> Judged {
@@ -237,7 +237,7 @@ impl Talk {
     self.voices.iter().find(|voice| voice.id == utterance.voice)
   }
 
-  fn learnable(&self, key: &str, numbers: &BTreeSet<u32>) -> Result<Addition, Unlearnable> {
+  fn learnable(&self, key: &str, numbers: &BTreeSet<u64>) -> Result<Addition, Unlearnable> {
     let mut addition = Addition {
       sum: Vec::new(),
       count: 0,
@@ -269,7 +269,7 @@ impl Talk {
     Ok(addition)
   }
 
-  fn learned(&mut self, key: &str, numbers: &BTreeSet<u32>) {
+  fn learned(&mut self, key: &str, numbers: &BTreeSet<u64>) {
     for utterance in self.utterances.iter_mut().filter(|one| numbers.contains(&one.number)) {
       utterance.learned = true;
 
@@ -297,9 +297,20 @@ impl Talk {
 pub struct Speakers {
   model: Arc<Mutex<Option<Session>>>,
   talks: Arc<Mutex<HashMap<String, Talk>>>,
-  utterances_made: Arc<AtomicU32>,
+  utterances_made: Arc<Numbers>,
   prints: Arc<Prints>,
   writing: Arc<tokio::sync::Mutex<()>>,
+}
+
+// The next utterance's number. It starts from the clock, so a caller holding a number from before a restart names no
+// later utterance by it, and stays exact as a JSON number.
+#[derive(Debug)]
+struct Numbers(AtomicU64);
+
+impl Default for Numbers {
+  fn default() -> Self {
+    Self(AtomicU64::new(crate::now_ms().unsigned_abs() * 1000))
+  }
 }
 
 // The registered people's opened prints, none until they are first read; never shown, not even by `Debug`.
@@ -406,7 +417,7 @@ impl Speakers {
     now: Instant,
   ) -> Judged {
     let mut talks = self.talks(rules, now);
-    let number = self.utterances_made.fetch_add(1, Ordering::Relaxed) + 1;
+    let number = self.utterances_made.0.fetch_add(1, Ordering::Relaxed);
 
     talks
       .entry(talk.to_owned())
@@ -419,7 +430,7 @@ impl Speakers {
     &self,
     talk: &str,
     key: &str,
-    numbers: &BTreeSet<u32>,
+    numbers: &BTreeSet<u64>,
     rules: Rules,
     now: Instant,
   ) -> Result<Addition, Unlearnable> {
@@ -430,7 +441,7 @@ impl Speakers {
   }
 
   /// The utterances marked as learned into the print of `key`, their voices bound to it.
-  pub fn learned(&self, talk: &str, key: &str, numbers: &BTreeSet<u32>, now: Instant) {
+  pub fn learned(&self, talk: &str, key: &str, numbers: &BTreeSet<u64>, now: Instant) {
     let mut talks = self.talks.lock().unwrap_or_else(PoisonError::into_inner);
 
     if let Some(held) = talks.get_mut(talk) {

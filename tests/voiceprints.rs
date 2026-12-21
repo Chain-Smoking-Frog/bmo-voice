@@ -125,7 +125,7 @@ pub(crate) async fn learn(engine: &Router, key: &str, body: Value) -> (StatusCod
 }
 
 // An utterance of `seconds` judged into `talk`, its embedding the unit vector on `axis`; its number.
-fn said(stand: &Stand, talk: &str, axis: usize, seconds: f64) -> u32 {
+fn said(stand: &Stand, talk: &str, axis: usize, seconds: f64) -> u64 {
   let mut embedding = vec![0.0; 4];
 
   embedding[axis] = 1.0;

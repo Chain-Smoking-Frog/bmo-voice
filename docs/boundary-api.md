@@ -492,7 +492,7 @@ written line as it is made.
   number from 1 of an unknown voice within the talk, which the talk holds in memory only and forgets once it goes
   unused for the policy's `talk_forget_minutes`; `score`, the best score against the registered people, null where
   nobody is registered; `voices`, how many different voices the talk has heard so far; and `utterance`, the number the
-  utterance is learned by, never given twice while the service runs. A sound that is not a 16 kHz
+  utterance is learned by, never given twice, across restarts too. A sound that is not a 16 kHz
   mono 16-bit WAV, or runs less than the policy's `min_seconds`, is not judged: `key`, `unknown`, `score` and
   `utterance` are null and
   it counts for no voice. Where the speaker cannot be told apart at all, the print key is missing or the model is not

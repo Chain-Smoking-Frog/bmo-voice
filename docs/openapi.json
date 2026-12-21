@@ -3017,7 +3017,7 @@
               "integer",
               "null"
             ],
-            "format": "uint32",
+            "format": "uint64",
             "minimum": 0,
             "description": "The number the utterance is learned by (`POST /voiceprints/{key}/learnings`), null where the sound was not judged."
           }
@@ -3065,7 +3065,7 @@
             "type": "array",
             "items": {
               "type": "integer",
-              "format": "uint32",
+              "format": "uint64",
               "minimum": 0
             },
             "description": "The numbers the hearings answered for them."
