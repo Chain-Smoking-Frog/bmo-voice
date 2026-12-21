@@ -51,6 +51,9 @@ model = "campplus-zh-cn-16k-common"
 # The score a sound's best registered person must reach, which kept strangers taken for a registered person at or
 # below 1% in every length from 2 s up.
 threshold = 0.80
+# The score a judged utterance must reach against a voice of its talk to join it, apart from the registration
+# threshold above: lines of one talk are grouped looser than a person is recognised.
+talk_threshold = 0.60
 # How far the best score must stand over the next person's.
 margin = 0.05
 # A sound shorter than this, in seconds, is judged by no one.

@@ -10,6 +10,7 @@ use bmo_voice::speech::speaker::{Enrolled, Judged, Rules, Speakers, Unlearnable,
 
 const RULES: Rules = Rules {
   threshold: 0.8,
+  talk_threshold: 0.6,
   margin: 0.05,
   forget: Duration::from_secs(30 * 60),
   utterances_most: 3,
@@ -111,6 +112,44 @@ fn the_voices_of_a_talk_count_the_registered_people_heard_and_the_unknown_ones()
   assert_eq!(judge(&speakers, "talk", &enrolled, &at(3.0), now).voices, 1);
   assert_eq!(judge(&speakers, "talk", &enrolled, &elsewhere(), now).voices, 2);
   assert_eq!(judge(&speakers, "talk", &enrolled, &at(85.0), now).voices, 3);
+}
+
+#[test]
+fn utterances_about_seven_tenths_apart_are_the_same_unknown_voice() {
+  // 45 degrees scores about 0.71, under the registration threshold but over the talk one.
+  let speakers = Speakers::default();
+  let now = Instant::now();
+
+  assert_eq!(judge(&speakers, "talk", &[], &at(0.0), now).who, Who::Unknown(1));
+  assert_eq!(judge(&speakers, "talk", &[], &at(45.0), now).who, Who::Unknown(1));
+}
+
+#[test]
+fn an_utterance_about_half_apart_starts_a_new_unknown_voice() {
+  // 60 degrees scores 0.5, under the talk threshold.
+  let speakers = Speakers::default();
+  let now = Instant::now();
+
+  assert_eq!(judge(&speakers, "talk", &[], &at(0.0), now).who, Who::Unknown(1));
+  assert_eq!(judge(&speakers, "talk", &[], &at(60.0), now).who, Who::Unknown(2));
+}
+
+#[test]
+fn an_utterance_about_half_from_a_bound_voice_starts_a_new_voice_that_person_cannot_learn() {
+  // The second utterance scores 0.5 against the voice bound to "7", so it does not join it; it is "9"'s,
+  // and "7" cannot learn it.
+  let speakers = Speakers::default();
+  let now = Instant::now();
+  let enrolled = [person("7", at(0.0)), person("9", at(60.0))];
+
+  assert_eq!(judge(&speakers, "talk", &enrolled, &at(0.0), now).who, Who::Known("7".to_owned()));
+  let second = judge(&speakers, "talk", &enrolled, &at(60.0), now);
+
+  assert_eq!((second.who, second.voices), (Who::Known("9".to_owned()), 2));
+  assert_eq!(
+    speakers.learnable("talk", "7", &numbers(&[second.utterance]), RULES, now),
+    Err(Unlearnable::Others(second.utterance))
+  );
 }
 
 #[test]

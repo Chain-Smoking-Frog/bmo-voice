@@ -31,6 +31,8 @@ pub struct SpeakerPolicy {
   pub model: String,
   /// The score a sound's best registered person must reach.
   pub threshold: f32,
+  /// The score a judged utterance must reach against a voice of its talk to join it.
+  pub talk_threshold: f32,
   /// How far the best score must stand over the next person's.
   pub margin: f32,
   /// The shortest sound, in seconds, that is judged.

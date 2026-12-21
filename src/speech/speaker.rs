@@ -26,6 +26,8 @@ const INTRA_THREADS: usize = 4;
 pub struct Rules {
   /// The score the best registered person must reach.
   pub threshold: f32,
+  /// The score a judged utterance must reach against a voice of its talk to join it.
+  pub talk_threshold: f32,
   /// How far the best score must stand over the next person's.
   pub margin: f32,
   /// How long a talk nobody spoke in is kept.
@@ -41,6 +43,7 @@ impl Rules {
 
     Self {
       threshold: speakers.threshold,
+      talk_threshold: speakers.talk_threshold,
       margin: speakers.margin,
       forget: Duration::from_secs(speakers.talk_forget_minutes * 60),
       utterances_most: speakers.talk_utterances_most,
@@ -159,9 +162,11 @@ impl Talk {
     });
     let heard = match printed {
       Some(key) => self
-        .nearest(embedding, rules.threshold, |voice| voice.key.as_deref().is_none_or(|held| held == key))
+        .nearest(embedding, rules.talk_threshold, |voice| {
+          voice.key.as_deref().is_none_or(|held| held == key)
+        })
         .or_else(|| self.voices.iter().position(|voice| voice.key.as_deref() == Some(key))),
-      None => self.nearest(embedding, rules.threshold, |_| true),
+      None => self.nearest(embedding, rules.talk_threshold, |_| true),
     };
     let at = heard.unwrap_or_else(|| {
       self.voices_made += 1;

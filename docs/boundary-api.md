@@ -883,7 +883,8 @@ spans of the clocks that end a synthesis (「Syntheses」, 「The clocks」) and
 `node_answer_seconds`,
 `speech_answer_seconds`, and the name table's `names_first_wait_seconds`, `names_longest_wait_seconds` and
 `names_tries`; and `speakers`, how speakers are told apart: the `model` the embeddings come from, the cosine `threshold` and
-`margin` a speaker must clear to be taken for a registered person, `min_seconds`, the shortest sound that is judged,
+`margin` a speaker must clear to be taken for a registered person, `talk_threshold`, the cosine an utterance must
+reach against a voice of its talk to join it, `min_seconds`, the shortest sound that is judged,
 `talk_forget_minutes`, how long a talk nobody spoke in is kept, and `talk_utterances_most`, the most utterances a talk
 keeps to learn from. No route serves them; the voices list the emotions, and a synthesis
 outside them is refused.
@@ -892,7 +893,7 @@ The speaker model is the CAM++ model of 3D-Speaker, run by the service in its ow
 is. `install.toml` (`speaker-model`) exports it with `synth/speaker-export.py`, front end included, to the one ONNX file
 `voice/speaker/speaker-model.onnx` under the data root (`weights/checkpoints.toml`), checked against the maker's pipeline.
 A sound's speaker is a registered person where the best cosine score reaches the `threshold` and stands `margin` over
-the next person's. Each judged utterance joins the voice of its talk it reaches the `threshold` against, else begins one.
+the next person's. Each judged utterance joins the voice of its talk it reaches the `talk_threshold` against, else begins one.
 A voice an utterance of which was judged or learned as a person's is that person's for the rest of the talk, so a later
 utterance of it is theirs below the `threshold` too; any other is an unknown voice, numbered within its talk from 1, its
 number never given to another. A talk keeps the embeddings of its latest `talk_utterances_most` utterances, the oldest
