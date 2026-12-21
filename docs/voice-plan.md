@@ -413,9 +413,9 @@ caller does with the sound is the caller's.
 
 ## What the sound carries
 
-- **Nothing is laid over the voice:** no band filter, bit reduction, noise or imitation, on any road. The one change
-  is the rate: a sentence converted at the RVC voice's own rate is resampled to 48 kHz, band-limited, since
-  OGG/Opus is written at that rate.
+- **Nothing is laid over the voice:** no band filter, bit reduction, noise or imitation, on any road. What changes is
+  the rate and the level: a sentence converted at the RVC voice's own rate is resampled to 48 kHz, band-limited,
+  since OGG/Opus is written at that rate, and a gain and a peak limiter set the level.
 - **The speech server speaks every piece at one level** (`synth/level.py`): -16 LUFS integrated loudness
   (ITU-R BS.1770), raised by 24 dB at most, its sample peaks held at -2 dBFS by a look-ahead limiter.
 - **The encoder only lowers a level:** a recording whose peak stands over 0.95 is scaled down whole rather than
