@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 """The speech server: a speech API in the shape of OpenAI's whose one speaking model, `supertonic-rvc`, has Supertonic
 read a line and an installed RVC v2 voice give it its timbre, each piece brought to one loudness, and which
-hears a spoken utterance with Whisper
+hears a spoken utterance with Qwen3-ASR
 (docs/voice-plan.md, 「The speech server」).
 
 Every request carries the server's bearer token:
@@ -17,11 +17,11 @@ Every request carries the server's bearer token:
   stands empty.
 
 The models stand up once when the server starts and stay: Supertonic on the processor, the Applio converter's
-processor copy, and Whisper's processor copy beside its card copy in host memory. While the node's card turn is held (`synth/card_turn.py`) a card copy of the converter and Supertonic's
+processor copy, and the hearing model's processor copy beside its card copy in host memory. While the node's card turn is held (`synth/card_turn.py`) a card copy of the converter and Supertonic's
 card sessions stand on it: a piece is read and converted on the card where they stand ready and on the processor
 otherwise, a conversion alone waiting for a held card's weights to get there, and a step the card runs out of memory over is done on the processor for that
-piece alone. A card let go keeps the converter's and Whisper's card copies in host memory. An utterance is heard on
-the card where Whisper's copy stands there and on the processor otherwise. One piece is made at a time: the lines in
+piece alone. A card let go keeps the converter's and the hearing model's card copies in host memory. An utterance is heard on
+the card where the hearing model's copy stands there and on the processor otherwise. One piece is made at a time: the lines in
 hand are served in turn and a new line's first piece first, so a line's first sound waits on its own first piece.
 
 The first bytes wait until the whole line has been read through, so an unsayable line is a `400 unsayable-input` and
@@ -69,13 +69,14 @@ MODEL = "supertonic-rvc"
 RATE = 48_000
 # The rate of the bare samples a line is answered in where `pcm` is asked.
 PCM_RATE = 24_000
-# The rate Whisper hears at.
+# The rate the hearing model hears at.
 HEAR_RATE = 16_000
-# A sound none of whose 30 ms frames is louder than this (-55 dBFS) is heard as nothing, since Whisper makes up words
-# for silence.
+# A sound none of whose 30 ms frames is louder than this (-55 dBFS) is heard as nothing, since a speech model may make
+# up words for silence.
 SILENT_RMS = 10 ** (-55 / 20)
-# The most seconds Whisper takes in one window; a longer sound is read window by window.
-HEAR_WINDOW_S = 30
+# The most tokens a hearing may write: a base, and so many for each second of its sound.
+HEAR_TOKENS_BASE = 64
+HEAR_TOKENS_PER_SECOND = 8
 # A spoken utterance's WAV is bounded before it is read: five minutes at `HEAR_RATE`, 16 bit, mono.
 MOST_SOUND = 10 * 1024 * 1024
 # Where a line is cut into sentences, which are then joined into the pieces it is made in.
@@ -269,7 +270,7 @@ PAUSE = np.zeros(int(PIECE_PAUSE * RATE), dtype=np.float32)
 
 
 def heard_sound(raw: bytes):
-    """A WAV body as the samples Whisper hears: mono, at `HEAR_RATE`."""
+    """A WAV body as the samples the hearing model hears: mono, at `HEAR_RATE`."""
     try:
         with sf.SoundFile(io.BytesIO(raw)) as file:
             if file.format not in ("WAV", "WAVEX"):
@@ -292,7 +293,7 @@ def silent(sound) -> bool:
 
 
 class Hearer:
-    """Whisper, resident in two copies as the converter is: one on the processor, and one for the card that waits in
+    """Qwen3-ASR, resident in two copies as the converter is: one on the processor, and one for the card that waits in
     host memory while the card is away."""
 
     def __init__(self, card: CardTurn) -> None:
@@ -309,13 +310,17 @@ class Hearer:
         """Both copies read from the folder the setup fetched; nothing is downloaded here."""
         import torch
         from huggingface_hub import snapshot_download
-        from transformers import WhisperForConditionalGeneration, WhisperProcessor
+        from transformers import AutoModelForMultimodalLM, AutoProcessor
 
-        folder = snapshot_download(os.environ["WHISPER_MODEL"], revision=os.environ["WHISPER_MODEL_REVISION"],
-                                   cache_dir=os.environ["WHISPER_CACHE_DIR"], local_files_only=True)
-        self.features = WhisperProcessor.from_pretrained(folder)
-        self.processor_copy = WhisperForConditionalGeneration.from_pretrained(folder, dtype=torch.float32)
-        self.card_copy = WhisperForConditionalGeneration.from_pretrained(folder, dtype=torch.float16)
+        folder = snapshot_download(os.environ["HEARING_MODEL"], revision=os.environ["HEARING_MODEL_REVISION"],
+                                   cache_dir=os.environ["HEARING_CACHE_DIR"], local_files_only=True)
+        self.reader = AutoProcessor.from_pretrained(folder)
+        # The turn that carries a sound, up to where the answer starts; the same for every sound.
+        self.turn = self.reader.apply_chat_template([[{"role": "user", "content": [
+            {"type": "audio", "audio": np.zeros(HEAR_RATE, dtype=np.float32)}]}]],
+            add_generation_prompt=True, tokenize=False)[0]
+        self.processor_copy = AutoModelForMultimodalLM.from_pretrained(folder, dtype=torch.float32)
+        self.card_copy = AutoModelForMultimodalLM.from_pretrained(folder, dtype=torch.float16)
 
     def stand(self) -> None:
         """The card copy moved onto the card and warmed on a second of nothing, so no utterance pays for it."""
@@ -327,7 +332,7 @@ class Hearer:
 
             try:
                 self.card_copy.to("cuda")
-                self._take_down(self.card_copy, np.zeros(HEAR_RATE, dtype=np.float32), None)
+                self._take_down(self.card_copy, np.zeros(HEAR_RATE, dtype=np.float32), self.turn)
                 self.on_card = True
                 journal("the card hearer stands")
             except Exception as failure:
@@ -344,12 +349,20 @@ class Hearer:
 
     def hear(self, sound, language: str | None) -> tuple[str, str]:
         """The sound's words and the device they were heard on. A held card is asked to carry on first, as before a
-        piece, so a resting turn is not taken for an idle one."""
+        piece, so a resting turn is not taken for an idle one. A language given starts the answer in it, and the model
+        names one itself otherwise."""
+        prompt = self.turn
+
+        if language is not None:
+            from transformers.models.qwen3_asr.processing_qwen3_asr import resolve_language
+
+            prompt += f"language {resolve_language(language)}<asr_text>"
+
         if self.card.ready() and self.card.keep(0.0):
             with self.card_lock:
                 if self.on_card and self.card.ready():
                     try:
-                        return self._take_down(self.card_copy, sound, language), "card"
+                        return self._take_down(self.card_copy, sound, prompt), "card"
                     except Exception as failure:
                         if not out_of_card_memory(failure):
                             raise
@@ -357,20 +370,21 @@ class Hearer:
                         journal("the card has no room; this utterance is heard on the processor")
 
         with self.processor_lock:
-            return self._take_down(self.processor_copy, sound, language), "processor"
+            return self._take_down(self.processor_copy, sound, prompt), "processor"
 
-    def _take_down(self, model, sound, language: str | None) -> str:
+    def _take_down(self, model, sound, prompt: str) -> str:
         import torch
 
-        whole = {"truncation": False, "padding": "longest"} if len(sound) > HEAR_WINDOW_S * HEAR_RATE else {}
-        inputs = self.features(sound, sampling_rate=HEAR_RATE, return_tensors="pt", return_attention_mask=True,
-                               **whole).to(model.device, model.dtype)
+        inputs = self.reader(text=[prompt], audio=[sound], sampling_rate=HEAR_RATE,
+                             return_tensors="pt").to(model.device, model.dtype)
+        most = HEAR_TOKENS_BASE + HEAR_TOKENS_PER_SECOND * len(sound) // HEAR_RATE
 
         with torch.inference_mode():
-            # Timestamps are what let a sound past one window be read on.
-            heard = model.generate(**inputs, task="transcribe", language=language, return_timestamps=True)
+            heard = model.generate(**inputs, max_new_tokens=most)
 
-        return self.features.batch_decode(heard, skip_special_tokens=True)[0].strip()
+        new = heard[:, inputs["input_ids"].shape[1]:]
+
+        return self.reader.decode(new, return_format="transcription_only")[0].strip()
 
 
 class Job:

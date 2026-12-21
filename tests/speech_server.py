@@ -4,7 +4,7 @@ arbiter stood in for by a ticket server of these tests' own: a call without the 
 voice and the server's own model are spoken; a line is answered as a chunked 48 kHz OGG/Opus stream whose first
 sound arrives while a later sentence is still being made, each piece shifted to the voice's pitch and the models
 read once; a piece is read on the card once the card reader stands there, and on the processor while it loads or
-where the card has no room, and a card let go keeps nothing of either model; an utterance is heard by Whisper, stood
+where the card has no room, and a card let go keeps nothing of either model; an utterance is heard by Qwen3-ASR, stood
 in for too, on the card or on the processor, silence as nothing; a line is answered as bare samples where asked; a folder put in the voices folder is a voice from then on; the card is held through the node's turn and
 let go when the arbiter asks, the pieces going to the processor meanwhile; lines are made by turns; a caller that
 goes away stops its line; and the card may be banned and allowed again over `GET`·`POST /v1/card`.
@@ -194,9 +194,19 @@ def snapshot_download(model, revision, cache_dir, local_files_only):
     return f"{cache_dir}/{model}/{revision}"
 """
 
+QWEN3_ASR = """
+def resolve_language(code):
+    if code == "xx":
+        raise ValueError("Unsupported language: xx")
+
+    return {"ko": "Korean"}[code]
+"""
+
 TRANSFORMERS = """
 import json
 import os
+
+import numpy as np
 
 
 def said(**entry):
@@ -209,19 +219,22 @@ class Features(dict):
         return self
 
 
-class WhisperProcessor:
+class AutoProcessor:
     @classmethod
     def from_pretrained(cls, folder):
         return cls()
 
-    def __call__(self, sound, sampling_rate, return_tensors, return_attention_mask, **whole):
-        return Features(samples=len(sound), rate=sampling_rate, whole=bool(whole))
+    def apply_chat_template(self, conversations, add_generation_prompt, tokenize):
+        return ["<turn>" for _ in conversations]
 
-    def batch_decode(self, heard, skip_special_tokens):
-        return [f" heard {heard} samples "]
+    def __call__(self, text, audio, sampling_rate, return_tensors):
+        return Features(input_ids=np.zeros((1, 3), dtype=int), prompt=text[0], samples=len(audio[0]))
+
+    def decode(self, new, return_format):
+        return [f" heard {new[0][0]} samples "]
 
 
-class WhisperForConditionalGeneration:
+class AutoModelForMultimodalLM:
     def __init__(self, dtype):
         self.device, self.dtype = "cpu", dtype
 
@@ -230,19 +243,16 @@ class WhisperForConditionalGeneration:
         return cls(dtype)
 
     def to(self, device):
-        said(whisper_moved=device)
+        said(hearer_moved=device)
         self.device = device
 
-    def generate(self, samples, rate, whole, task, language, return_timestamps):
-        if language == "xx":
-            raise ValueError("Unsupported language: xx")
-
+    def generate(self, input_ids, prompt, samples, max_new_tokens):
         if self.device == "cuda" and os.path.exists("hearer-full"):
             raise RuntimeError("CUDA out of memory")
 
-        said(hearing=samples, on=self.device, dtype=self.dtype, language=language, whole=whole)
+        said(hearing=samples, on=self.device, dtype=self.dtype, prompt=prompt, most=max_new_tokens)
 
-        return samples
+        return np.array([[*input_ids[0], samples]])
 """
 
 PREDICTOR = """
@@ -881,6 +891,9 @@ class SpeechServerTest(unittest.TestCase):
         self.write("stand-in/torch/__init__.py", TORCH)
         self.write("stand-in/huggingface_hub/__init__.py", HUGGINGFACE_HUB)
         self.write("stand-in/transformers/__init__.py", TRANSFORMERS)
+        self.write("stand-in/transformers/models/__init__.py", "")
+        self.write("stand-in/transformers/models/qwen3_asr/__init__.py", "")
+        self.write("stand-in/transformers/models/qwen3_asr/processing_qwen3_asr.py", QWEN3_ASR)
         self.write("stand-in/rvc/__init__.py", "")
         self.write("stand-in/rvc/infer/__init__.py", "")
         self.write("stand-in/rvc/infer/infer.py", CONVERTER)
@@ -933,8 +946,8 @@ class SpeechServerTest(unittest.TestCase):
         env.update(PYTHONPATH=str(self.room / "stand-in"), PYTHONDONTWRITEBYTECODE="1",
                    STOOD_IN_LOG=str(self.log), STOOD_IN_LOCK=str(self.lock),
                    STOOD_IN_RELEASE=str(self.release), STOOD_IN_HOLD1=str(self.room / "hold1"),
-                   CARD_TURN_PORT=port, BMO_CARD_SERVICE="voice", WHISPER_CACHE_DIR=str(self.room / "whisper"),
-                   WHISPER_MODEL="stood-in/whisper", WHISPER_MODEL_REVISION="a-revision")
+                   CARD_TURN_PORT=port, BMO_CARD_SERVICE="voice", HEARING_CACHE_DIR=str(self.room / "hearing"),
+                   HEARING_MODEL="stood-in/hearing", HEARING_MODEL_REVISION="a-revision")
         server = subprocess.Popen(
             [sys.executable, str(SERVER), "--voices", str(self.voices), "--applio", str(self.applio),
              "--token-file", str(self.room / "speech.token"), "--listen", "127.0.0.1", "--port", "0",
@@ -1430,7 +1443,7 @@ class SpeechServerTest(unittest.TestCase):
     def hearings(self) -> list[tuple[int, str]]:
         """Every hearing but the card hearer's own warming, with the device it was made on."""
         return [(one["hearing"], one["on"]) for one in self.asked()
-                if "hearing" in one and not (one["language"] is None and one["hearing"] == 16_000)]
+                if "hearing" in one and not (one["prompt"] == "<turn>" and one["hearing"] == 16_000)]
 
     def test_an_utterance_is_heard_on_the_card(self) -> None:
         self.start()
@@ -1442,12 +1455,12 @@ class SpeechServerTest(unittest.TestCase):
         self.assertEqual(heard["timings"]["device"], "card")
         self.assertIsInstance(heard["timings"]["hearMs"], int)
         said = [one for one in self.asked() if "hearing" in one][-1]
-        self.assertEqual((said["language"], said["dtype"], said["whole"]), ("ko", "float16", False))
+        self.assertEqual((said["prompt"], said["dtype"]), ("<turn>language Korean<asr_text>", "float16"))
         self.assertTrue(any("nextWaitedMs" in call[2] for call in self.arbiter.calls), "the turn was not asked")
 
         self.hear(self.spoken(seconds=31), "")
         said = [one for one in self.asked() if "hearing" in one][-1]
-        self.assertEqual((said["language"], said["whole"]), (None, True))
+        self.assertEqual((said["prompt"], said["hearing"], said["most"]), ("<turn>", 496_000, 312))
 
     def test_an_utterance_is_heard_on_the_processor_once_the_card_is_given_up(self) -> None:
         self.start()
@@ -1455,7 +1468,7 @@ class SpeechServerTest(unittest.TestCase):
 
         self.assertEqual(self.call("/v1/card", {"use": False})[0], 200)
 
-        self.assertEqual(self.logged("whisper_moved"), ["cuda", "cpu"])
+        self.assertEqual(self.logged("hearer_moved"), ["cuda", "cpu"])
         self.assertEqual(self.hear(self.spoken())[1]["timings"]["device"], "processor")
         self.assertEqual(self.hearings(), [(24_000, "cpu")])
 

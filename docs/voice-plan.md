@@ -322,7 +322,7 @@ caller does with the sound is the caller's.
 
 - **It is a speech API in the shape of OpenAI's,** `synth/voice-speech.py`, whose one speaking model is
   `supertonic-rvc`: Supertonic 3 reads the line in one of its built-in voices and Applio's RVC v2 converter gives it an
-  installed voice's timbre. It also hears a spoken utterance with Whisper large-v3-turbo. The engine's speech API forwards every model to it (`docs/boundary-api.md`, 「The speech API」), and any
+  installed voice's timbre. It also hears a spoken utterance with Qwen3-ASR-1.7B. The engine's speech API forwards every model to it (`docs/boundary-api.md`, 「The speech API」), and any
   client of that shape may call it.
 - **It listens on the address `[speech_server]` names,** on each voice node's loopback, over plain HTTP, and is
   reached only through that node's shell: the engine and the scripts ask it from the node. Every call
@@ -359,13 +359,13 @@ caller does with the sound is the caller's.
   `f0_median_hz`. Each converted piece has its silent start and end cut, at 40 dB below its own peak, is brought to one
   level on its own (「What the sound carries」), and the pieces are joined with a pause of a quarter of a second.
 - **The models stand up once, when the server starts,** and stay: Supertonic on the processor at four threads, and
-  the Applio converter's processor copy, both warmed onto the first installed voice, and Whisper in two copies, the
+  the Applio converter's processor copy, both warmed onto the first installed voice, and the hearing model, Qwen3-ASR-1.7B, in two copies, the
   processor's and the card's, the latter waiting in host memory. While the node's card turn is held
-  a card copy of the converter, Supertonic's card sessions and Whisper's card copy stand on the card: an utterance is
-  heard there where that copy stands and on the processor otherwise, one the card has no room for among them. A piece is read and converted there
+  a card copy of the converter, Supertonic's card sessions and the hearing model's card copy stand on the card: an utterance is
+  heard there where that copy stands and on the processor otherwise, one the card has no room for among them. A language given starts the hearing's answer in that language, and the model names one itself where none is. A piece is read and converted there
   where they stand ready and on the processor otherwise, a conversion alone waiting while a held card's weights get
   there, and a step the card runs out of
-  memory over is done on the processor for that piece alone. A card let go keeps the converter's and Whisper's card copies in host
+  memory over is done on the processor for that piece alone. A card let go keeps the converter's and the hearing model's card copies in host
   memory, so they come back without being read again. One piece is made at a time: the lines in hand are served in turn and a new line's first piece
   first, so a line's first sound waits on its own first piece. The line's words are never logged; its whole time,
   piece count and devices go to the journal.
@@ -405,8 +405,8 @@ caller does with the sound is the caller's.
     process」) — while `health` answers `stopped` as long as the card stands banned; `placed` reads the list.
 - **The unit** declares the server to the node's card arbiter as `BMO_CARD_SERVICE=voice`.
 - **What it takes of a card:** the converter's copy and the card sessions take about 2.1 GB of the card together and
-  stand there only while the turn is held; Whisper's card copy adds about 1.6 GB. Whisper's two copies take about
-  5 GB of the node's memory. The card declaration (`weights/voice.card.toml`) asks 1 MiB and yields by its `process`:
+  stand there only while the turn is held; the hearing model's card copy adds about 3.9 GB. The hearing model's two copies take about
+  12 GB of the node's memory. The card declaration (`weights/voice.card.toml`) asks 1 MiB and yields by its `process`:
   the server speaks on the processor where no turn comes, so its demands are never queued behind the card's free
   memory, and the master stops and starts it through the adapter rather than unloading units it does not have.
 

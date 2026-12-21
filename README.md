@@ -34,7 +34,8 @@ The repository holds no weights. A voice node needs:
 |---|---|---|
 | Supertonic 3, which the speech server reads with | [`Supertone/supertonic-3`](https://huggingface.co/Supertone/supertonic-3) at the revision `synth/speech.toml` pins; its `setup` fetches it | OpenRAIL-M |
 | Applio, the speech server's RVC converter | [`IAHispano/Applio`](https://github.com/IAHispano/Applio) at the commit `synth/speech.toml` pins | MIT |
-| Whisper, for the speech server's hearing, the transcriber and measuring a voice | [`openai/whisper-large-v3-turbo`](https://huggingface.co/openai/whisper-large-v3-turbo) | MIT |
+| Qwen3-ASR, for the speech server's hearing | [`Qwen/Qwen3-ASR-1.7B-hf`](https://huggingface.co/Qwen/Qwen3-ASR-1.7B-hf) at the revision `synth/speech.toml` pins; its `setup` fetches it | Apache-2.0 |
+| Whisper, for the transcriber and measuring a voice | [`openai/whisper-large-v3-turbo`](https://huggingface.co/openai/whisper-large-v3-turbo) | MIT |
 | A trained voice, an RVC model | yours, or BMO's own, [`ahas-io/bmo-voice`](https://huggingface.co/ahas-io/bmo-voice), which the install fetches | as its Hugging Face page states |
 
 ## Folders
