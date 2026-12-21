@@ -18,11 +18,12 @@ use crate::context::Context;
 use crate::policy::POLICY;
 use crate::script::spoken;
 use crate::speech::api::{self, SoundFormat};
+use crate::speech::correction;
 use crate::speech::speaker::{Rules, Who, long_enough};
 use crate::speech::spoken::NotConverted;
 use crate::speech::turn::{self, SAMPLE_RATE};
 use crate::store::voiceprints::Seal;
-use crate::store::voices;
+use crate::store::{hearing_corrections, voices};
 use crate::wire::{Hearing, NewSpeechStream, Speaker, TurnEnd};
 
 /// The most characters a talk's name may run to.
@@ -35,8 +36,8 @@ pub(super) struct HearingQuery {
   talk: Option<String>,
 }
 
-/// `POST /hearings`: what the speech server hears in a WAV, and, where a talk is named, who spoke it. The server's
-/// refusal of the sound or its language keeps its status.
+/// `POST /hearings`: what the speech server hears in a WAV, put right by the hearing corrections, and, where a talk is
+/// named, who spoke it. The server's refusal of the sound or its language keeps its status.
 pub(super) async fn hearings(
   State(served): State<Served>,
   query: Result<Query<HearingQuery>, QueryRejection>,
@@ -93,6 +94,8 @@ pub(super) async fn hearings(
   });
   let mut heard = heard?;
 
+  heard.text = put_right(context, &heard.text).await?;
+
   if let Some((spoke, ms)) = spoke {
     if let Value::Object(timings) = &mut heard.timings {
       match &spoke {
@@ -105,6 +108,19 @@ pub(super) async fn hearings(
   }
 
   Ok(Json(heard))
+}
+
+// The heard text put right by the table as it stands now, each row that changed it counted once.
+async fn put_right(context: &Context, text: &str) -> Result<String, Refused> {
+  let rows = hearing_corrections::corrections(&context.db).await?;
+  let (written, hit) = correction::corrected(text, &rows)
+    .map_err(|why| Refused::failed(format!("the hearing corrections were not applied: {why}")))?;
+
+  for heard in hit {
+    hearing_corrections::count_hit(&context.db, heard, crate::now_ms()).await?;
+  }
+
+  Ok(written)
 }
 
 // Who spoke `sound` in `talk`, and what judging took in milliseconds. A sound that is not a 16 kHz mono 16-bit WAV, or

@@ -7,6 +7,7 @@
   "src/studio/review.rs": 2,
   "src/studio/subtitles.rs": 6,
   "tests/briefings.rs": 2,
+  "tests/hearing_corrections.rs": 5,
   "tests/import.rs": 2,
   "tests/script_convert.rs": 121,
   "tests/script_figures.rs": 22,

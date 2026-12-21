@@ -16,14 +16,14 @@ use super::scratch::Scratch;
 use super::speech_api::{Server, served_on_nodes, speech_server};
 use super::voiceprints::{KEY, keyed, learn, send, sound, sound_of};
 
-struct Hearing {
-  engine: Router,
+pub(crate) struct Hearing {
+  pub(crate) engine: Router,
   context: Arc<Context>,
 }
 
 // The engine with the stand-in speech server behind it, sealing under `key` where one is given and embedding with the
 // test model where `model` is.
-async fn engine(scratch: &Scratch, key: Option<&str>, model: bool) -> Hearing {
+pub(crate) async fn engine(scratch: &Scratch, key: Option<&str>, model: bool) -> Hearing {
   let at = speech_server(Arc::new(Server::default())).await;
   let (_stand, master) = demands::master(Answer::Granted, vec![]).await;
   let (served, _node) = served_on_nodes(scratch, at, Some(master), &[]).await;

@@ -480,7 +480,7 @@ written line as it is made.
 
 - **A hearing** is heard by the speech server on the node of a card the master grants it, as a forwarded line holds
   one (「The speech API」), and the card is given back as the hearing ends or its caller goes. `language` is a two or
-  three letter code, detected where absent. `text` is empty where the sound holds nothing to hear. `timings` carries
+  three letter code, detected where absent. `text` comes back put right by the hearing corrections (「Hearing corrections」), and is empty where the sound holds nothing to hear. `timings` carries
   the server's `hearMs` and `device` with `cardWaitMs`, `nodeMs` and `node`. A sound the node's command cannot
   carry goes up to a hub node as a file. A refusal of the server's is 400 `bad-request`.
 - **A hearing names its speaker only where `talk` is given,** a name its caller chooses for the talk, 1 to 64

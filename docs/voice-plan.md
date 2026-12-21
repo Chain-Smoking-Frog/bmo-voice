@@ -79,6 +79,18 @@ caller does with the sound is the caller's.
   given back, and that file and every one after it are heard on the processor. The files are answered in the order
   given either way.
 
+## A hearing is put right by what was learned
+
+A live hearing (`POST /hearings`) is corrected by the hearing corrections (`docs/store.md`,
+`voice_hearing_corrections`), read anew for each hearing, so a row written or removed takes effect on the next one.
+
+- A row matches whatever the case, only where a word begins, over any spacing between its words. What is left of the
+  word stays, a Korean particle on it fitted to the new words.
+- The longer row wins, and what is written in is not matched again.
+- A word heard right that is a row's `heard`, or begins with it, is rewritten too, until the row is removed.
+- A transcription of a file (`POST /transcriptions`) is not corrected, since it checks spoken lines against their
+  text.
+
 ## Encoding
 
 - **A voice message is OGG/Opus.** libsndfile writes it directly, so the encoder and the speech server write that
