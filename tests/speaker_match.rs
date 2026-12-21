@@ -148,6 +148,23 @@ fn an_utterance_about_half_from_a_bound_voice_starts_a_new_unknown_voice() {
 }
 
 #[test]
+fn an_utterance_about_half_from_a_bound_voice_is_not_learned_as_that_persons() {
+  // 60 degrees scores 0.5 against the voice bound to "7", so it is "9"'s and "7" cannot learn it.
+  let speakers = Speakers::default();
+  let now = Instant::now();
+  let enrolled = [person("7", at(0.0)), person("9", at(60.0))];
+
+  assert_eq!(judge(&speakers, "talk", &enrolled, &at(0.0), now).who, Who::Known("7".to_owned()));
+  let second = judge(&speakers, "talk", &enrolled, &at(60.0), now);
+
+  assert_eq!((second.who, second.voices), (Who::Known("9".to_owned()), 2));
+  assert_eq!(
+    speakers.learnable("talk", "7", &numbers(&[second.utterance]), RULES, now),
+    Err(Unlearnable::Others(second.utterance))
+  );
+}
+
+#[test]
 fn talks_do_not_share_their_unknown_voices() {
   let speakers = Speakers::default();
   let now = Instant::now();
