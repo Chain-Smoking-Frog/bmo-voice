@@ -342,7 +342,9 @@ caller does with the sound is the caller's.
   `voice-not-installed` (404), `speaking-failed` (500) and `hearing-failed` (500).
 - **A voice is installed by name,** a folder holding the RVC `model.pth`, its `model.index` and `voice.toml`:
   `engine = "supertonic-rvc"`, `base_voice` (the Supertonic voice that reads), `language` (the language Supertonic
-  reads in), `f0_median_hz` (the median pitch of the voice), `index_rate` and `protect` (RVC's own). The folders are
+  reads in), `f0_median_hz` (the median pitch of the voice), `index_rate` and `protect` (RVC's own), and optionally `speed`
+  (Supertonic's reading speed, 0.7 to 2.0, 1.05 where left out) and `intonation` (the factor the read's pitch movement
+  is widened by, above 0 and 3 at most, 1 where left out). The folders are
   read at every call, so an installed or replaced voice is spoken in from the next line on.
 - **The data root's `voice/speech-voices/` is the record of the voices** (`weights/checkpoints.toml`), and each voice
   node's `bmo-voice/speech-voices/` a copy of it: a push packs the folder whole and unpacks it beside the node's,
@@ -352,6 +354,7 @@ caller does with the sound is the caller's.
   up to 60 characters in the first piece and 120 in each later one, since Supertonic ends every read on an abruptly cut
   syllable. A sentence longer than 120 characters is cut at its spaces into parts, and a first sentence past 60
   characters is cut at its last comma within that, so the first sound waits on a short piece alone. Each piece is
+  read at the voice's `speed`, its pitch movement is widened about its median by `intonation`, and it is then
   shifted by the whole semitones, an octave at most either way, that bring its median pitch to the voice's
   `f0_median_hz`. Each converted piece has its silent start and end cut, at 40 dB below its own peak, is brought to one
   level on its own (「What the sound carries」), and the pieces are joined with a pause of a quarter of a second.
@@ -386,8 +389,8 @@ caller does with the sound is the caller's.
     `bmo-voice/speech-setup.log`; the build is waited for until it writes its exit, or until its process has gone
     without one, which fails the setup. A setup that ended well leaves the digest of its steps in
     `bmo-voice/speech-environment` and empties the push stamp.
-  - `push` copies the server's three files (`voice-speech.py` and the `card_turn.py` and
-    `level.py` it imports), the voices and the token, writes the unit, restarts it, waits until it answers on
+  - `push` copies the server's four files (`voice-speech.py` and the `card_turn.py`,
+    `level.py` and `intonation.py` it imports), the voices and the token, writes the unit, restarts it, waits until it answers on
     its node and leaves the stamp `bmo-voice/speech-pushed`.
   - `sync` first stops and disables a Fish S2-Pro server's unit `bmo-voice-server.service` where the node still
     carries one, its files left, then runs `setup` where no setup ended well on the node or its environment's digest

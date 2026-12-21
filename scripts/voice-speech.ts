@@ -42,6 +42,8 @@ const serverFile = join(releaseRoot, "synth/voice-speech.py");
 const turnFile = join(releaseRoot, "synth/card_turn.py");
 // The level each piece is brought to, pushed and imported the same way.
 const levelFile = join(releaseRoot, "synth/level.py");
+// The widening of a read's pitch movement, pushed and imported the same way.
+const intonationFile = join(releaseRoot, "synth/intonation.py");
 const unit = "bmo-voice-speech.service";
 // The retired Fish S2-Pro server's unit, which a push stops wherever a node still carries it.
 const retiredUnit = "bmo-voice-server.service";
@@ -210,7 +212,7 @@ async function built(node: Node): Promise<boolean> {
 
 // What a push would bring a node now, as the stamp it leaves there.
 function stampNow(): string {
-  return voicePushStamp({ server: readFileSync(serverFile), turn: readFileSync(turnFile), level: readFileSync(levelFile), unit: unitText(), environment: environmentDigest(), token: token(), voices: voicesManifest(speechVoicesFolder()) });
+  return voicePushStamp({ server: readFileSync(serverFile), turn: readFileSync(turnFile), level: readFileSync(levelFile), intonation: readFileSync(intonationFile), unit: unitText(), environment: environmentDigest(), token: token(), voices: voicesManifest(speechVoicesFolder()) });
 }
 
 // The data root's speech voices, packed once for every node a verb pushes to.
@@ -239,6 +241,7 @@ async function push(node: Node): Promise<void> {
   await node.shell.put(`${home}/${VOICE_PLACE}/voice-speech.py`, readFileSync(serverFile));
   await node.shell.put(`${home}/${VOICE_PLACE}/card_turn.py`, readFileSync(turnFile));
   await node.shell.put(`${home}/${VOICE_PLACE}/level.py`, readFileSync(levelFile));
+  await node.shell.put(`${home}/${VOICE_PLACE}/intonation.py`, readFileSync(intonationFile));
   await node.shell.put(`${home}/${voicesPlace}.tar`, voices);
   await mustRun(node.shell, voicesLaying(VOICE_PLACE, nodeSpeechVoices));
   await mustRun(node.shell, `umask 077 && cat > ~/${tokenPlace} && chmod 600 ~/${tokenPlace}`, `${secret}\n`);
@@ -314,7 +317,7 @@ async function install(): Promise<void> {
     await push(node);
 
     if (!(await installedVoices(node)).includes(name)) {
-      throw new Error(`the server does not list ${name}: its voice.toml needs base_voice, language, f0_median_hz, index_rate and protect (the server's journal says which)`);
+      throw new Error(`the server does not list ${name}: its voice.toml needs base_voice, language, f0_median_hz, index_rate and protect, and a speed or intonation it gives must be within range (the server's journal says which)`);
     }
 
     say(node, `${name} is installed and the server lists it`);
