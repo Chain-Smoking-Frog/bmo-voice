@@ -348,12 +348,13 @@ caller does with the sound is the caller's.
   node's `bmo-voice/speech-voices/` a copy of it: a push packs the folder whole and unpacks it beside the node's,
   which then takes the directory's place, so a voice the data root no longer holds is gone from the node. A pack that
   does not unpack leaves the node's voices as they stood.
-- **A line is read a sentence at a time,** cut after its end marks and line breaks, one longer than 120 characters cut at
-  its spaces into parts read as sentences, and a first sentence past 60 characters cut at its last comma within
-  that, so the first sound waits on a short piece alone. Each piece is shifted by the whole semitones,
-  an octave at most either way, that bring its median pitch to the voice's `f0_median_hz`. Each converted piece
-  has its silent start and end cut, at 40 dB below its own peak, is brought to one level on its own
-  (「What the sound carries」), and the pieces are joined with a pause of a quarter of a second.
+- **A line is read in pieces of whole sentences,** cut after its end marks and line breaks and joined again with a space
+  up to 60 characters in the first piece and 120 in each later one, since Supertonic ends every read on an abruptly cut
+  syllable. A sentence longer than 120 characters is cut at its spaces into parts, and a first sentence past 60
+  characters is cut at its last comma within that, so the first sound waits on a short piece alone. Each piece is
+  shifted by the whole semitones, an octave at most either way, that bring its median pitch to the voice's
+  `f0_median_hz`. Each converted piece has its silent start and end cut, at 40 dB below its own peak, is brought to one
+  level on its own (「What the sound carries」), and the pieces are joined with a pause of a quarter of a second.
 - **The models stand up once, when the server starts,** and stay: Supertonic on the processor at four threads, and
   the Applio converter's processor copy, both warmed onto the first installed voice, and Whisper in two copies, the
   processor's and the card's, the latter waiting in host memory. While the node's card turn is held

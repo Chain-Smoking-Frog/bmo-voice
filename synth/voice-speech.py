@@ -77,13 +77,14 @@ SILENT_RMS = 10 ** (-55 / 20)
 HEAR_WINDOW_S = 30
 # A spoken utterance's WAV is bounded before it is read: five minutes at `HEAR_RATE`, 16 bit, mono.
 MOST_SOUND = 10 * 1024 * 1024
-# Where a line is cut into the sentences whose pitch is matched one by one, as they are read.
+# Where a line is cut into sentences, which are then joined into the pieces it is made in.
 SENTENCE_END = re.compile(r"(?<=[.?!…])\s+|\n+")
-SENTENCE_PAUSE = 0.25
-# Supertonic reads a sentence whole and fails on one past about 70 seconds of sound, and it puts a pause of its own
-# inside a sentence it splits itself, so a sentence past this is cut at its spaces before it gets there.
-LONGEST_SENTENCE = 120
-# A first sentence past this is cut at its last comma within it, so the first sound waits on a short piece alone.
+PIECE_PAUSE = 0.25
+# Supertonic ends every read on an abruptly cut syllable, so sentences are read together up to this. Past it Supertonic
+# splits a Korean text itself and puts a pause of its own there, so a longer sentence is cut at its spaces first.
+LONGEST_PIECE = 120
+# The first piece is kept to this, a longer first sentence cut at its last comma within it, so the first sound waits on
+# a short piece alone.
 FIRST_PIECE = 60
 # What a converted piece's silent start and end are cut at: this far below that piece's own peak.
 TRIM_BELOW_PEAK_DB = 40
@@ -191,21 +192,32 @@ def installed(voices: Path) -> list[str]:
 def sentences(text: str) -> list[str]:
     return [piece
             for part in SENTENCE_END.split(text) if part.strip()
-            for piece in textwrap.wrap(part.strip(), LONGEST_SENTENCE, break_on_hyphens=False)]
+            for piece in textwrap.wrap(part.strip(), LONGEST_PIECE, break_on_hyphens=False)]
 
 
 def pieces_of(text: str) -> list[str]:
-    """The line's pieces in the order they are made: the sentences as they are read, the first of them
-    cut at its last comma within `FIRST_PIECE` characters where it runs longer."""
-    pieces = sentences(text)
+    """The line's pieces in the order they are made, each a run of sentences read together: up to `FIRST_PIECE`
+    characters in the first and `LONGEST_PIECE` in every later one. A first sentence longer than `FIRST_PIECE`
+    is cut at its last comma within it."""
+    parts = sentences(text)
 
-    if pieces and len(pieces[0]) > FIRST_PIECE:
-        head = pieces[0]
+    if parts and len(parts[0]) > FIRST_PIECE:
+        head = parts[0]
         cut = head.rfind(",", 0, FIRST_PIECE + 1)
 
         if cut > 0:
             tail = head[cut + 1:].strip()
-            pieces = [head[:cut + 1], *([tail] if tail else []), *pieces[1:]]
+            parts = [head[:cut + 1], *([tail] if tail else []), *parts[1:]]
+
+    pieces = parts[:1]
+
+    for part in parts[1:]:
+        joined = f"{pieces[-1]} {part}"
+
+        if len(joined) <= (FIRST_PIECE if len(pieces) == 1 else LONGEST_PIECE):
+            pieces[-1] = joined
+        else:
+            pieces.append(part)
 
     return pieces
 
@@ -238,7 +250,7 @@ def trimmed(audio):
     return audio[loud[0]:loud[-1] + 1] if loud.size else audio
 
 
-PAUSE = np.zeros(int(SENTENCE_PAUSE * RATE), dtype=np.float32)
+PAUSE = np.zeros(int(PIECE_PAUSE * RATE), dtype=np.float32)
 
 
 def heard_sound(raw: bytes):

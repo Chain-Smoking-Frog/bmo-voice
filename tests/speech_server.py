@@ -55,6 +55,15 @@ TOKEN = "a-speech-token"
 # A sentence whose making a test holds is named so, and waits for the release file the server is started with.
 HELD = "wait"
 
+
+def alone(words: str) -> str:
+    """A sentence of these words made too long to be read together with another."""
+    return f"{words}{' so' * 22}."
+
+
+ONE, TWO, THREE = alone("One"), alone("Two"), alone("Three")
+ONE_HELD1, TWO_HELD = alone("One hold1"), alone("Two wait")
+
 SUPERTONIC = """
 import json
 import os
@@ -939,7 +948,7 @@ class SpeechServerTest(unittest.TestCase):
                 return refused.code, refused.headers["Content-Type"], refused.read()
 
     def speak(self, **asked) -> tuple[int, str, bytes]:
-        body = {"model": "supertonic-rvc", "voice": "tester", "input": "One. Two.", "response_format": "opus"}
+        body = {"model": "supertonic-rvc", "voice": "tester", "input": f"{ONE} {TWO}", "response_format": "opus"}
 
         return self.call("/v1/audio/speech", body | asked)
 
@@ -1041,7 +1050,7 @@ class SpeechServerTest(unittest.TestCase):
         self.start()
         self.wait_card()
 
-        connection, answer = self.open_stream("One. Two wait. Three.")
+        connection, answer = self.open_stream(f"{ONE} {TWO_HELD} {THREE}")
         heard = answer.read(1)
         self.assertTrue(until(lambda: any(HELD in one for one in self.reads())))
 
@@ -1078,6 +1087,25 @@ class SpeechServerTest(unittest.TestCase):
 
         self.assertEqual(self.reads(), ["a" * 50 + ",", "b" * 40 + "."])
 
+    def test_short_sentences_are_read_together(self) -> None:
+        self.start()
+
+        self.assertEqual(self.speak(input="One. Two!\nThree?")[0], 200)
+
+        self.assertEqual(self.reads(), ["One. Two! Three?"])
+
+    def test_the_first_piece_holds_60_characters_and_each_later_one_120(self) -> None:
+        self.start()
+        # Joined by a space: 60 then 120 characters, then a pair one past 120; the last line is one past 60.
+        first, second = ["a" * 29 + ".", "b" * 28 + "."], ["c" * 59 + ".", "d" * 58 + "."]
+        third, fourth = "e" * 60 + ".", "f" * 58 + "."
+
+        self.assertEqual(self.speak(input=" ".join([*first, *second, third, fourth]))[0], 200)
+        self.assertEqual(self.speak(input="g" * 29 + ". " + "h" * 29 + ".")[0], 200)
+
+        self.assertEqual(self.reads(), [" ".join(first), " ".join(second), third, fourth,
+                                        "g" * 29 + ".", "h" * 29 + "."])
+
     def test_a_sentence_too_long_to_read_whole_is_read_in_parts(self) -> None:
         self.start()
 
@@ -1103,13 +1131,13 @@ class SpeechServerTest(unittest.TestCase):
 
         # The first line's first piece is held until the second stands in the maker's queue, so what
         # follows is the maker's own ordering and not a race of the test's.
-        first_connection = self.start_stream("One hold1. Two wait. Three.")
-        self.assertTrue(until(lambda: "One hold1." in self.reads()))
+        first_connection = self.start_stream(f"{ONE_HELD1} {TWO_HELD} {THREE}")
+        self.assertTrue(until(lambda: ONE_HELD1 in self.reads()))
 
-        second_connection = self.start_stream("Alpha. Beta.")
+        second_connection = self.start_stream(f"{alone('Alpha')} {alone('Beta')}")
         self.assertTrue(until(lambda: sum("line asked" in line for line in self.lines) == 2))
         (self.room / "hold1").touch()
-        self.assertTrue(until(lambda: "Alpha." in self.reads()))
+        self.assertTrue(until(lambda: alone("Alpha") in self.reads()))
         self.release.touch()
 
         first_body = first_connection.getresponse().read()
@@ -1117,7 +1145,7 @@ class SpeechServerTest(unittest.TestCase):
         first_connection.close()
         second_connection.close()
 
-        self.assertEqual(self.reads(), ["One hold1.", "Alpha.", "Two wait.", "Beta.", "Three."])
+        self.assertEqual(self.reads(), [ONE_HELD1, alone("Alpha"), TWO_HELD, alone("Beta"), THREE])
 
         with sf.SoundFile(io.BytesIO(first_body)) as stream:
             self.assertAlmostEqual(len(stream) / stream.samplerate, 0.8, delta=0.03)
@@ -1167,8 +1195,8 @@ class SpeechServerTest(unittest.TestCase):
         self.start()
         self.wait_card()
 
-        connection = self.start_stream("One hold1. Two wait. Three.")
-        self.assertTrue(until(lambda: "One hold1." in self.reads()))
+        connection = self.start_stream(f"{ONE_HELD1} {TWO_HELD} {THREE}")
+        self.assertTrue(until(lambda: ONE_HELD1 in self.reads()))
         self.arbiter.keep = False
         self.arbiter.turn = False
         (self.room / "hold1").touch()
@@ -1189,7 +1217,7 @@ class SpeechServerTest(unittest.TestCase):
     def test_a_caller_that_goes_away_stops_the_making_of_the_line(self) -> None:
         self.start()
 
-        connection, answer = self.open_stream("One. Two. Three wait.")
+        connection, answer = self.open_stream(f"{ONE} {TWO} {alone('Three wait')}")
         self.assertTrue(answer.read(1))
         connection.close()
 
@@ -1202,7 +1230,7 @@ class SpeechServerTest(unittest.TestCase):
 
         self.assertEqual(self.speak()[0], 200)
 
-        self.assertEqual(self.read_on(), [("One.", True), ("Two.", True)])
+        self.assertEqual(self.read_on(), [(ONE, True), (TWO, True)])
         self.assertEqual(self.logged("session"), ["dp.onnx", "text.onnx", "vector.onnx", "vocoder.onnx"])
         self.assertEqual(self.logged("options")[0],
                          {"cudnn_conv_algo_search": "HEURISTIC", "arena_extend_strategy": "kSameAsRequested"})
@@ -1402,7 +1430,7 @@ class SpeechServerTest(unittest.TestCase):
         self.start()
 
         connection = http.client.HTTPConnection("127.0.0.1", urllib.parse.urlparse(self.address).port)
-        body = json.dumps({"model": "supertonic-rvc", "voice": "tester", "input": "One. Two wait.",
+        body = json.dumps({"model": "supertonic-rvc", "voice": "tester", "input": f"{ONE} {TWO_HELD}",
                            "response_format": "pcm"})
         connection.request("POST", "/v1/audio/speech", body, {"Authorization": f"Bearer {TOKEN}"})
         answer = connection.getresponse()
