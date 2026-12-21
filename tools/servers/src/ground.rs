@@ -82,8 +82,17 @@ impl Ground {
   /// receiver can answer a ground for, and is refused. Nothing is opened and nothing is written before that
   /// answer has been read, and a call whose ground cannot be read is refused rather than let reach every path.
   pub async fn of(session: &Value, settings: &Path) -> Result<Self, String> {
+    Self::within(session, settings, |name| std::env::var(name).ok()).await
+  }
+
+  /// [`Ground::of`], the run's variables read through `environment` before the session record's own.
+  pub async fn within(
+    session: &Value,
+    settings: &Path,
+    environment: impl Fn(&str) -> Option<String>,
+  ) -> Result<Self, String> {
     let data_root = data_root_of(settings)?;
-    let agent = variable(session, AGENT_VARIABLE);
+    let agent = variable(&environment, session, AGENT_VARIABLE);
 
     // A hand naming an account but no run's agent has no supervisor the receiver can answer a ground for.
     if agent.is_none() && account_of(session).is_some() {
@@ -118,11 +127,15 @@ impl Ground {
       );
     }
 
-    let products = products(&data_root, agent.as_deref(), variable(session, CHAT_VARIABLE).as_deref())
-      .ok_or_else(|| {
-        "ground-unknown: the call names no room and no run's agent, so no folder of its own holds its sound"
-          .to_owned()
-      })?;
+    let products = products(
+      &data_root,
+      agent.as_deref(),
+      variable(&environment, session, CHAT_VARIABLE).as_deref(),
+    )
+    .ok_or_else(|| {
+      "ground-unknown: the call names no room and no run's agent, so no folder of its own holds its sound"
+        .to_owned()
+    })?;
 
     Self::own(folders, products)
   }
@@ -228,9 +241,8 @@ fn products(data_root: &Path, agent: Option<&str>, room: Option<&str>) -> Option
 
 /// One variable of the run the call is made in: the environment the host hands the call names it, else the
 /// record's own variables do.
-fn variable(session: &Value, name: &str) -> Option<String> {
-  std::env::var(name)
-    .ok()
+fn variable(environment: impl Fn(&str) -> Option<String>, session: &Value, name: &str) -> Option<String> {
+  environment(name)
     .or_else(|| {
       session
         .get("variables")

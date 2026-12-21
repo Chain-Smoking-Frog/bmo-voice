@@ -176,7 +176,8 @@ fn record(account: Option<&str>, agent: Option<&str>, room: Option<i64>, job: bo
 
 /// The standing of one call, as the entry reads it.
 async fn read_of(record: &Value, scratch: &Scratch) -> Result<Ground, String> {
-  Ground::of(record, &scratch.settings()).await
+  // No variable of the process running the tests stands in for the record's.
+  Ground::within(record, &scratch.settings(), |_| None).await
 }
 
 /// A sound written where the caller's own ground reaches is whole, the folders it names are made, and a file
