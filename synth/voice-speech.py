@@ -61,6 +61,7 @@ import soundfile as sf
 import soxr
 
 from card_turn import CardTurn
+from intonation import widened
 from level import levelled
 
 MODEL = "supertonic-rvc"
@@ -92,6 +93,10 @@ TRIM_BELOW_PEAK_DB = 40
 MOST_BODY = 1024 * 1024
 FIELDS = {"model", "voice", "input", "response_format"}
 CARD_FIELDS = {"use"}
+# The reading speeds Supertonic takes, and its own where a voice names none.
+SLOWEST_SPEED, FASTEST_SPEED, USUAL_SPEED = 0.7, 2.0, 1.05
+# The most a voice may widen the pitch movement of its reads by.
+MOST_INTONATION = 3.0
 # Supertonic reads on four threads on the node's processor, where it was measured as fast as any setting.
 SUPERTONIC_THREADS = 4
 # Supertonic's card sessions: cuDNN's default convolution search makes every read of a new length take ten times as long,
@@ -120,6 +125,8 @@ class Voice:
     f0_median_hz: float
     index_rate: float
     protect: float
+    speed: float = USUAL_SPEED
+    intonation: float = 1.0
 
 
 class Refused(Exception):
@@ -156,8 +163,16 @@ def voice_at(folder: Path) -> Voice:
     if said["f0_median_hz"] <= 0:
         raise ValueError("its voice.toml gives an f0_median_hz that is not above zero")
 
+    speed, intonation = said.get("speed", USUAL_SPEED), said.get("intonation", 1.0)
+
+    if type(speed) not in (int, float) or not SLOWEST_SPEED <= speed <= FASTEST_SPEED:
+        raise ValueError(f"its voice.toml gives a speed that is not a number from {SLOWEST_SPEED} to {FASTEST_SPEED}")
+
+    if type(intonation) not in (int, float) or not 0 < intonation <= MOST_INTONATION:
+        raise ValueError(f"its voice.toml gives an intonation that is not a number above 0, {MOST_INTONATION} at most")
+
     return Voice(folder, said["base_voice"], said["language"], float(said["f0_median_hz"]),
-                 float(said["index_rate"]), float(said["protect"]))
+                 float(said["index_rate"]), float(said["protect"]), float(speed), float(intonation))
 
 
 def voice_named(voices: Path, name: str) -> Voice:
@@ -552,6 +567,8 @@ class Service:
         self.processor = None
         self._kept = None
         self._converter_class = None
+        # The intonation of the conversion each thread has in hand: the maker and the turn's warming convert at once.
+        self._converting = threading.local()
         self.card = CardTurn(
             os.environ.get("BMO_CARD_SERVICE", "voice"), Path(args.gpu_lock).expanduser(),
             on_ready=self.card_ready, on_yield=self.card_yield, log=journal,
@@ -568,6 +585,7 @@ class Service:
         sys.path.insert(0, str(self.applio))
         from rvc.configs.config import inference_config
         from rvc.infer.infer import VoiceConverter
+        from rvc.lib.predictors.f0 import RMVPE
         from supertonic import TTS
 
         class Kept(VoiceConverter):
@@ -576,6 +594,7 @@ class Service:
             def cleanup_model(self) -> None:
                 pass
 
+        self._widen(RMVPE)
         self._converter_class = VoiceConverter
         self._kept = Kept
         self.tts = TTS(intra_op_num_threads=SUPERTONIC_THREADS)
@@ -591,6 +610,16 @@ class Service:
 
         self.producer.start()
         self.card.start()
+
+    def _widen(self, predictor) -> None:
+        """Applio takes no intonation of its own, so the curve its pitch reader answers is widened before Applio
+        shifts it. The class is wrapped, since a converter that changes voices makes its readers anew."""
+        read, converting = predictor.get_f0, self._converting
+
+        def get_f0(reader, *args, **kwargs):
+            return widened(read(reader, *args, **kwargs), converting.intonation)
+
+        predictor.get_f0 = get_f0
 
     def _warm_voice(self) -> Voice | None:
         names = installed(self.voices)
@@ -651,7 +680,8 @@ class Service:
                 warm = self._warm_voice()
 
                 if warm is not None:
-                    reader.synthesize("Ready.", voice_style=self.style(warm), lang=warm.language)
+                    reader.synthesize("Ready.", voice_style=self.style(warm), lang=warm.language,
+                                      speed=warm.speed)
 
                 self.card_reader = reader
                 journal("the card reader stands")
@@ -714,7 +744,8 @@ class Service:
             read_device = "card"
 
             if wav is None:
-                wav, _ = self.tts.synthesize(piece, voice_style=self.style(voice), lang=voice.language)
+                wav, _ = self.tts.synthesize(piece, voice_style=self.style(voice), lang=voice.language,
+                                             speed=voice.speed)
                 read_device = "processor"
         except ValueError as why:
             raise Refused(400, "unsayable-input", str(why)) from None
@@ -747,7 +778,8 @@ class Service:
             if self.card_reader is None or not self.card.ready():
                 return None
 
-            return self.card_reader.synthesize(piece, voice_style=self.style(voice), lang=voice.language)[0]
+            return self.card_reader.synthesize(piece, voice_style=self.style(voice), lang=voice.language,
+                                               speed=voice.speed)[0]
         except Exception as failure:
             if not out_of_card_memory(failure):
                 raise
@@ -786,6 +818,7 @@ class Service:
             self.card.card_lock.release()
 
     def _convert(self, converter, voice: Voice, read_path: Path, made_path: Path) -> None:
+        self._converting.intonation = voice.intonation
         converter.convert_audio(
             audio_input_path=str(read_path),
             audio_output_path=str(made_path),

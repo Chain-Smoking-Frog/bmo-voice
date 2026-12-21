@@ -49,6 +49,7 @@ SERVER = HERE.parent / "synth" / "voice-speech.py"
 sys.path.insert(0, str(HERE.parent / "synth"))
 
 import card_turn  # noqa: E402
+import intonation  # noqa: E402
 import level  # noqa: E402
 
 TOKEN = "a-speech-token"
@@ -100,7 +101,7 @@ class TTS:
     def get_voice_style(self, voice_name):
         return voice_name
 
-    def synthesize(self, text, voice_style, lang):
+    def synthesize(self, text, voice_style, lang, speed):
         if "#" in text:
             raise ValueError("Found 1 unsupported character(s): ['#']")
 
@@ -109,7 +110,7 @@ class TTS:
         if card and os.path.exists("reader-full"):
             raise RuntimeError("BFCArena: Failed to allocate memory for requested buffer of size 1")
 
-        said(read=text, card=card)
+        said(read=text, card=card, speed=speed)
 
         if "wait" in text:
             while not os.path.exists(os.environ["STOOD_IN_RELEASE"]):
@@ -244,6 +245,15 @@ class WhisperForConditionalGeneration:
         return samples
 """
 
+PREDICTOR = """
+import numpy as np
+
+
+class RMVPE:
+    def get_f0(self, x, filter_radius=0.03):
+        return np.array([0.0, 200.0, 250.0, 0.0, 300.0])
+"""
+
 CONFIG = """
 class Config:
     def __init__(self):
@@ -263,6 +273,7 @@ import time
 
 import numpy as np
 import soundfile as sf
+from rvc.lib.predictors.f0 import RMVPE
 
 
 def said(**entry):
@@ -326,7 +337,8 @@ class VoiceConverter:
             sf.write(audio_output_path, np.zeros(1, dtype=np.float32), 40000)
             return
 
-        said(card=card, lock_free=lock_free(), index=os.path.realpath(index_path), **asked)
+        curve = RMVPE().get_f0(None).tolist()
+        said(card=card, lock_free=lock_free(), index=os.path.realpath(index_path), curve=curve, **asked)
         # A tenth of a second of speech, a fifth of a second of silence before it and a tail below -40 dB after it.
         spoken = np.concatenate([np.zeros(8000), np.full(4000, 0.2), np.full(6000, 0.001)]).astype(np.float32)
         sf.write(audio_output_path, spoken, 40000)
@@ -343,6 +355,9 @@ f0_median_hz = 210.5
 index_rate = 0.6
 protect = 0.33
 """
+
+# The curve the stood-in pitch reader answers.
+CURVE = [0.0, 200.0, 250.0, 0.0, 300.0]
 
 
 def until(condition: callable, within: float = 5.0) -> bool:
@@ -593,6 +608,31 @@ class LevelTest(unittest.TestCase):
         raised = 20 * np.log10(np.linalg.norm(made) / np.linalg.norm(sound))
 
         self.assertAlmostEqual(float(raised), level.MOST_GAIN_DB, delta=0.01)
+
+
+class IntonationTest(unittest.TestCase):
+    F0 = np.array([0.0, 220.0, 247.0, 262.0, 0.0, 294.0, 330.0, 0.0])
+
+    def semitones(self, f0: np.ndarray) -> float:
+        return float(np.std(12 * np.log2(f0[f0 > 0])))
+
+    def test_a_factor_of_one_and_a_curve_with_no_voice_are_left_as_they_are(self) -> None:
+        outside = np.array([0.0, 40.0, 1200.0])
+
+        np.testing.assert_array_equal(intonation.widened(outside, 1.0), outside)
+        np.testing.assert_array_equal(intonation.widened(np.zeros(4), 2.0), np.zeros(4))
+
+    def test_the_voiced_frames_move_twice_as_far_and_the_unvoiced_stay(self) -> None:
+        made = intonation.widened(self.F0, 2.0)
+
+        self.assertAlmostEqual(self.semitones(made), 2 * self.semitones(self.F0))
+        np.testing.assert_array_equal(made == 0, self.F0 == 0)
+        self.assertAlmostEqual(float(np.median(made[made > 0])), float(np.median(self.F0[self.F0 > 0])), delta=1.0)
+
+    def test_what_is_widened_past_applios_range_is_held_at_its_ends(self) -> None:
+        made = intonation.widened(np.array([0.0, 60.0, 300.0, 1000.0]), 3.0)
+
+        np.testing.assert_array_equal(made, [0.0, 50.0, 300.0, 1100.0])
 
 
 class CardTurnTest(unittest.TestCase):
@@ -846,6 +886,9 @@ class SpeechServerTest(unittest.TestCase):
         self.write("stand-in/rvc/infer/infer.py", CONVERTER)
         self.write("stand-in/rvc/configs/__init__.py", "")
         self.write("stand-in/rvc/configs/config.py", CONFIG)
+        self.write("stand-in/rvc/lib/__init__.py", "")
+        self.write("stand-in/rvc/lib/predictors/__init__.py", "")
+        self.write("stand-in/rvc/lib/predictors/f0.py", PREDICTOR)
         self.applio.mkdir()
         self.install("tester")
         token = self.write("speech.token", f"{TOKEN}\n")
@@ -928,8 +971,8 @@ class SpeechServerTest(unittest.TestCase):
 
         return path
 
-    def install(self, name: str) -> None:
-        self.write(f"voices/{name}/voice.toml", VOICE)
+    def install(self, name: str, more: str = "") -> None:
+        self.write(f"voices/{name}/voice.toml", VOICE + more)
         self.write(f"voices/{name}/model.pth", "weights")
         self.write(f"voices/{name}/model.index", "index")
 
@@ -1043,8 +1086,38 @@ class SpeechServerTest(unittest.TestCase):
         self.assertEqual(first, {
             "card": True, "lock_free": False, "index": str((self.voices / "tester/model.index").resolve()),
             "proposed_pitch": True, "proposed_pitch_threshold": 210.5, "index_rate": 0.6, "protect": 0.33,
-            "f0_method": "rmvpe", "embedder_model": "contentvec",
+            "f0_method": "rmvpe", "embedder_model": "contentvec", "curve": CURVE,
         })
+        self.assertEqual({one["speed"] for one in self.asked() if "read" in one}, {1.05})
+
+    def test_a_voice_is_read_at_its_speed_and_converted_with_its_intonation(self) -> None:
+        shutil.rmtree(self.voices / "tester")
+        self.install("tester", "speed = 1.2\nintonation = 2.0\n")
+        self.start()
+        self.wait_reader()
+
+        self.assertEqual(self.speak(input="One.")[0], 200)
+        self.assertEqual(self.call("/v1/card", {"use": False})[0], 200)
+        self.assertEqual(self.speak(input="Two.")[0], 200)
+
+        self.assertEqual(self.read_on(), [("One.", True), ("Two.", False)])
+        # The card reader's warming is among the reads.
+        self.assertIn("Ready.", self.logged("read"))
+        self.assertEqual(set(self.logged("speed")), {1.2})
+        expected = intonation.widened(np.array(CURVE), 2.0).tolist()
+        self.assertEqual(self.logged("curve"), [expected, expected])
+
+    def test_a_voice_whose_speed_or_intonation_is_out_of_range_is_no_voice(self) -> None:
+        refused = ("speed = 0.5", "speed = 2.5", "speed = nan", 'speed = "fast"', "intonation = 0",
+                   "intonation = 3.5", "intonation = true")
+
+        for at, line in enumerate(refused):
+            self.install(f"refused{at}", f"{line}\n")
+
+        self.install("widest", "speed = 2\nintonation = 3\n")
+        self.start()
+
+        self.assertEqual(json.loads(self.call("/v1/voices")[2]), {"voices": ["tester", "widest"]})
 
     def test_the_first_sound_arrives_while_a_later_sentence_is_still_being_made(self) -> None:
         self.start()
