@@ -57,6 +57,7 @@ export interface VoiceFile {
 export interface VoicePush {
   server: Uint8Array;
   turn: Uint8Array;
+  level: Uint8Array;
   unit: string;
   environment: string;
   token: string;
@@ -132,6 +133,7 @@ export function voicePushStamp(push: VoicePush): string {
   return digest(JSON.stringify({
     server: digest(push.server),
     turn: digest(push.turn),
+    level: digest(push.level),
     unit: push.unit,
     environment: push.environment,
     token: digest(push.token),

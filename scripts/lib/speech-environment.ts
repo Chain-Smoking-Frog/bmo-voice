@@ -11,6 +11,7 @@ import { VOICE_PLACE } from "./voice-node";
 interface Environment {
   applio: { repository: string; commit: string; requirements: string; torch_index: string; python: string };
   supertonic: { version: string; onnxruntime_gpu: string; revision: string };
+  pyloudnorm: { version: string };
   whisper: { model: string; revision: string };
 }
 
@@ -27,7 +28,7 @@ const systemCerts = "/etc/ssl/certs/ca-certificates.crt";
 
 // The setup's steps, run in the voice's place on the node.
 export function setupSteps(): string {
-  const { applio, supertonic, whisper } = environment;
+  const { applio, supertonic, pyloudnorm, whisper } = environment;
 
   return [
     // uv into the account where it is missing, nothing written to the account's shell profile.
@@ -41,7 +42,7 @@ export function setupSteps(): string {
       // The largest wheels take minutes on a slow link, past uv's 30 s and 3 retries.
       "export UV_HTTP_TIMEOUT=600 UV_HTTP_RETRIES=8",
       `~/.local/bin/uv venv --quiet --allow-existing --python ${applio.python} .venv`,
-      `~/.local/bin/uv pip install --python .venv/bin/python -r ${applio.requirements} supertonic==${supertonic.version} --extra-index-url ${applio.torch_index} --index-strategy unsafe-best-match`,
+      `~/.local/bin/uv pip install --python .venv/bin/python -r ${applio.requirements} supertonic==${supertonic.version} pyloudnorm==${pyloudnorm.version} --extra-index-url ${applio.torch_index} --index-strategy unsafe-best-match`,
       // Supertonic asks for `onnxruntime`, which shares its folder with the card's build: it goes first, and the card's
       // build is written anew over what its removal took.
       "~/.local/bin/uv pip uninstall --python .venv/bin/python onnxruntime",

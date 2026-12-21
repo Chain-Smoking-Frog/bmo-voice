@@ -28,7 +28,9 @@ The common wire format and the API design rules are bmo-chat's `docs/conventions
 - **A list is a page,** `{"items": [...], "more": boolean}`. `more` says whether anything stands past the
   last item. A list takes `after`, the cursor its route states, and `limit`, 1 to 1,000 and 100 where
   absent.
-- **A byte answer** is a member's `sound`, carries OGG/Opus, and honours `Range`.
+- **A byte answer** is a member's `sound`, carries OGG/Opus, and honours `Range`. A line the
+  speech servers speak stands at -16 LUFS with sample peaks at -2 dBFS at most (`docs/voice-plan.md`,
+  「What the sound carries」).
 - **The engine knows no agent, no owner and no worker.** Who a caller speaks for is its own business, and nothing
   the engine does turns on it past the door (「Who calls」). A briefing carries the room and the line its caller names, as the numbers the
   caller gives, which the engine keeps and matches on and never reads into. A line may carry `askedBy`, who its

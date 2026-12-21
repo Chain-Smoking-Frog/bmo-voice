@@ -3,5 +3,8 @@
 numpy==1.26.4
 soundfile==0.14.0
 soxr==1.1.0
+scipy==1.17.1
+# The speech server's pin (synth/speech.toml).
+pyloudnorm==0.2.0
 cffi==2.1.1
 pycparser==3.0

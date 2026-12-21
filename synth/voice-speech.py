@@ -1,6 +1,7 @@
 #!/usr/bin/env python
 """The speech server: a speech API in the shape of OpenAI's whose one speaking model, `supertonic-rvc`, has Supertonic
-read a line and an installed RVC v2 voice give it its timbre, and which hears a spoken utterance with Whisper
+read a line and an installed RVC v2 voice give it its timbre, each piece brought to one loudness, and which
+hears a spoken utterance with Whisper
 (docs/voice-plan.md, 「The speech server」).
 
 Every request carries the server's bearer token:
@@ -60,6 +61,7 @@ import soundfile as sf
 import soxr
 
 from card_turn import CardTurn
+from level import levelled
 
 MODEL = "supertonic-rvc"
 # The rate every line is answered at: OGG/Opus takes no 40 kHz, which many RVC voices are made at.
@@ -85,8 +87,6 @@ LONGEST_SENTENCE = 120
 FIRST_PIECE = 60
 # What a converted piece's silent start and end are cut at: this far below that piece's own peak.
 TRIM_BELOW_PEAK_DB = 40
-# What a piece's sound is kept under, each piece on its own since the pieces leave as they are made.
-PEAK = 0.95
 # A body is read whole into memory, so it is bounded before it is read.
 MOST_BODY = 1024 * 1024
 FIELDS = {"model", "voice", "input", "response_format"}
@@ -690,9 +690,9 @@ class Service:
 
     def make_piece(self, voice: Voice, piece: str, on_card: bool, keep):
         """One piece read by Supertonic and given the voice's timbre, each on the card where the turn holds it ready
-        and on the processor otherwise, cut of its silent start and end and kept under `PEAK` on its own. Where the
-        turn was not held before the read, `keep` is asked again before the conversion, so a card that came
-        meanwhile is used."""
+        and on the processor otherwise, cut of its silent start and end and brought to one level on its own, since the
+        pieces leave as they are made. Where the turn was not held before the read, `keep` is asked again before the
+        conversion, so a card that came meanwhile is used."""
         read_path, made_path = self.work / "read.wav", self.work / "made.wav"
 
         began = time.monotonic()
@@ -721,11 +721,7 @@ class Service:
 
         convert_s = time.monotonic() - began
         audio, rate = sf.read(made_path, dtype="float32")
-        audio = trimmed(soxr.resample(audio, rate, RATE).astype(np.float32))
-        peak = float(np.max(np.abs(audio))) if audio.size else 0.0
-
-        if peak > PEAK:
-            audio = audio / peak * PEAK
+        audio = levelled(trimmed(soxr.resample(audio, rate, RATE).astype(np.float32)), RATE)
 
         return audio, read_device, device, read_s, convert_s
 

@@ -9,11 +9,13 @@ in for too, on the card or on the processor, silence as nothing; a line is answe
 let go when the arbiter asks, the pieces going to the processor meanwhile; lines are made by turns; a caller that
 goes away stops its line; and the card may be banned and allowed again over `GET`·`POST /v1/card`.
 
+The level a piece is brought to (`synth/level.py`) is driven on its own over made signals.
+
 The turn itself (`synth/card_turn.py`) is also driven on its own against the stood-in arbiter: it takes the lock
 only once a turn is given, rests with its ask kept open, gives way when told, comes back for the seat, takes the
 lock as it comes where no arbiter answers, and never leaves the queue where one faults.
 
-Run on the Python tests' own interpreter, which carries numpy, soundfile and soxr (README.md, 「Tests」):
+Run on the Python tests' own interpreter, which carries numpy, soundfile, soxr, scipy and pyloudnorm (README.md, 「Tests」):
 `tests/speech_server.rs` runs it.
 """
 
@@ -39,6 +41,7 @@ import urllib.request
 from pathlib import Path
 
 import numpy as np
+import pyloudnorm
 import soundfile as sf
 
 HERE = Path(__file__).resolve().parent
@@ -46,6 +49,7 @@ SERVER = HERE.parent / "synth" / "voice-speech.py"
 sys.path.insert(0, str(HERE.parent / "synth"))
 
 import card_turn  # noqa: E402
+import level  # noqa: E402
 
 TOKEN = "a-speech-token"
 # A sentence whose making a test holds is named so, and waits for the release file the server is started with.
@@ -532,6 +536,54 @@ class Arbiter:
                 self.end_headers()
 
         return Handler
+
+
+class LevelTest(unittest.TestCase):
+    RATE = 48_000
+
+    def speechlike(self, lufs: float, seconds: float = 3.0, peaks: float = 0.0) -> np.ndarray:
+        """Noise swelling and falling as syllables do, at `lufs`, with a click every quarter second `peaks` dB over
+        full scale where that is asked."""
+        t = np.arange(int(seconds * self.RATE)) / self.RATE
+        sound = np.random.default_rng(1).standard_normal(t.size) * (0.55 - 0.45 * np.cos(2 * np.pi * 4 * t))
+        sound *= 10 ** ((lufs - self.loudness(sound)) / 20)
+
+        if peaks:
+            sound[::self.RATE // 4] = 10 ** (peaks / 20)
+
+        return sound.astype(np.float32)
+
+    def loudness(self, sound: np.ndarray) -> float:
+        return pyloudnorm.Meter(self.RATE).integrated_loudness(sound.astype(np.float64))
+
+    def assert_at_the_target(self, sound: np.ndarray) -> None:
+        made = level.levelled(sound, self.RATE)
+
+        self.assertEqual((made.shape, made.dtype), (sound.shape, np.float32))
+        self.assertAlmostEqual(self.loudness(made), level.TARGET_LUFS, delta=0.5)
+        self.assertLessEqual(float(np.max(np.abs(made))), float(np.float32(level.CEILING)))
+
+    def test_a_quiet_piece_is_raised_and_a_loud_one_lowered_to_the_target(self) -> None:
+        for lufs in (-30.0, -8.0):
+            with self.subTest(lufs=lufs):
+                self.assert_at_the_target(self.speechlike(lufs))
+
+    def test_a_piece_with_tall_peaks_reaches_the_target_under_the_ceiling(self) -> None:
+        sound = self.speechlike(-28.0, peaks=-6.0)
+
+        self.assertGreater(float(np.max(np.abs(sound))) / float(np.sqrt(np.mean(sound ** 2))), 10)
+        self.assert_at_the_target(sound)
+
+    def test_silence_and_nothing_are_left_as_they_are(self) -> None:
+        for sound in (np.zeros(self.RATE, np.float32), np.zeros(1, np.float32), np.zeros(0, np.float32)):
+            np.testing.assert_array_equal(level.levelled(sound, self.RATE), sound)
+
+    def test_a_piece_shorter_than_the_gating_block_is_raised_by_the_most_gain_at_most(self) -> None:
+        sound = self.speechlike(-55.0)[:self.RATE // 5]
+        made = level.levelled(sound, self.RATE)
+        raised = 20 * np.log10(np.linalg.norm(made) / np.linalg.norm(sound))
+
+        self.assertAlmostEqual(float(raised), level.MOST_GAIN_DB, delta=0.01)
 
 
 class CardTurnTest(unittest.TestCase):
@@ -1364,7 +1416,8 @@ class SpeechServerTest(unittest.TestCase):
         samples = np.frombuffer(heard, dtype="<i2")
         # Two pieces of a tenth of a second each and the pause between them.
         self.assertAlmostEqual(len(samples) / 24_000, 0.45, delta=0.03)
-        self.assertAlmostEqual(int(samples.max()) / 32767, 0.2, delta=0.03)
+        # The converter's 0.2 comes out raised to the level every piece is brought to, at the ceiling.
+        self.assertAlmostEqual(int(samples.max()) / 32767, level.CEILING, delta=0.03)
 
     def test_the_card_may_be_banned_and_allowed_again(self) -> None:
         self.start()

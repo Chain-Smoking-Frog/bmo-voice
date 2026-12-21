@@ -352,8 +352,8 @@ caller does with the sound is the caller's.
   its spaces into parts read as sentences, and a first sentence past 60 characters cut at its last comma within
   that, so the first sound waits on a short piece alone. Each piece is shifted by the whole semitones,
   an octave at most either way, that bring its median pitch to the voice's `f0_median_hz`. Each converted piece
-  has its silent start and end cut, at 40 dB below its own peak, is kept under a peak of 0.95 on its own, and the
-  pieces are joined with a pause of a quarter of a second.
+  has its silent start and end cut, at 40 dB below its own peak, is brought to one level on its own
+  (「What the sound carries」), and the pieces are joined with a pause of a quarter of a second.
 - **The models stand up once, when the server starts,** and stay: Supertonic on the processor at four threads, and
   the Applio converter's processor copy, both warmed onto the first installed voice, and Whisper in two copies, the
   processor's and the card's, the latter waiting in host memory. While the node's card turn is held
@@ -385,8 +385,8 @@ caller does with the sound is the caller's.
     `bmo-voice/speech-setup.log`; the build is waited for until it writes its exit, or until its process has gone
     without one, which fails the setup. A setup that ended well leaves the digest of its steps in
     `bmo-voice/speech-environment` and empties the push stamp.
-  - `push` copies the server's two files (`voice-speech.py` and the `card_turn.py` it imports), the voices and the
-    token, writes the unit, restarts it, waits until it answers on
+  - `push` copies the server's three files (`voice-speech.py` and the `card_turn.py` and
+    `level.py` it imports), the voices and the token, writes the unit, restarts it, waits until it answers on
     its node and leaves the stamp `bmo-voice/speech-pushed`.
   - `sync` first stops and disables a Fish S2-Pro server's unit `bmo-voice-server.service` where the node still
     carries one, its files left, then runs `setup` where no setup ended well on the node or its environment's digest
@@ -416,6 +416,8 @@ caller does with the sound is the caller's.
 - **Nothing is laid over the voice:** no band filter, bit reduction, noise or imitation, on any road. The one change
   is the rate: a sentence converted at the RVC voice's own rate is resampled to 48 kHz, band-limited, since
   OGG/Opus is written at that rate.
-- **A line's level is only ever lowered:** a sound whose peak stands over 0.95 is scaled down whole rather than
-  clipped, by the speech server and by the encoder alike, and one under it is written as it arrived. Length is
-  untouched.
+- **The speech server speaks every piece at one level** (`synth/level.py`): -16 LUFS integrated loudness
+  (ITU-R BS.1770), raised by 24 dB at most, its sample peaks held at -2 dBFS by a look-ahead limiter.
+- **The encoder only lowers a level:** a recording whose peak stands over 0.95 is scaled down whole rather than
+  clipped, and one under it is written as it arrived.
+- **Length is untouched** by either.

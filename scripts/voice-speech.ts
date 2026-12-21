@@ -40,6 +40,8 @@ const argValue = (name: string): string | null => {
 const serverFile = join(releaseRoot, "synth/voice-speech.py");
 // The server's own card-turn client, pushed beside it and imported by its name.
 const turnFile = join(releaseRoot, "synth/card_turn.py");
+// The level each piece is brought to, pushed and imported the same way.
+const levelFile = join(releaseRoot, "synth/level.py");
 const unit = "bmo-voice-speech.service";
 // The retired Fish S2-Pro server's unit, which a push stops wherever a node still carries it.
 const retiredUnit = "bmo-voice-server.service";
@@ -208,7 +210,7 @@ async function built(node: Node): Promise<boolean> {
 
 // What a push would bring a node now, as the stamp it leaves there.
 function stampNow(): string {
-  return voicePushStamp({ server: readFileSync(serverFile), turn: readFileSync(turnFile), unit: unitText(), environment: environmentDigest(), token: token(), voices: voicesManifest(speechVoicesFolder()) });
+  return voicePushStamp({ server: readFileSync(serverFile), turn: readFileSync(turnFile), level: readFileSync(levelFile), unit: unitText(), environment: environmentDigest(), token: token(), voices: voicesManifest(speechVoicesFolder()) });
 }
 
 // The data root's speech voices, packed once for every node a verb pushes to.
@@ -236,6 +238,7 @@ async function push(node: Node): Promise<void> {
   await mustRun(node.shell, `mkdir -p ~/${VOICE_PLACE} ~/.config/${VOICE_PLACE} ~/.config/systemd/user`);
   await node.shell.put(`${home}/${VOICE_PLACE}/voice-speech.py`, readFileSync(serverFile));
   await node.shell.put(`${home}/${VOICE_PLACE}/card_turn.py`, readFileSync(turnFile));
+  await node.shell.put(`${home}/${VOICE_PLACE}/level.py`, readFileSync(levelFile));
   await node.shell.put(`${home}/${voicesPlace}.tar`, voices);
   await mustRun(node.shell, voicesLaying(VOICE_PLACE, nodeSpeechVoices));
   await mustRun(node.shell, `umask 077 && cat > ~/${tokenPlace} && chmod 600 ~/${tokenPlace}`, `${secret}\n`);

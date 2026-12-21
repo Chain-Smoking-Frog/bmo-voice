@@ -279,12 +279,13 @@ test("a node out of reach fails the verb, and the others are still asked", async
   expect(health.stderr).toContain("away did not finish");
 });
 
-test("a push lays both of the server's files on the node", async () => {
+test("a push lays each of the server's files on the node", async () => {
   makeNode("n1", true);
 
   expect((await run("push", "--node", "n1")).code).toBe(0);
   expect(read(join(home("n1"), "bmo-voice/voice-speech.py"))).toBe(readFileSync(join(import.meta.dir, "../synth/voice-speech.py"), "utf8"));
   expect(read(join(home("n1"), "bmo-voice/card_turn.py"))).toBe(readFileSync(join(import.meta.dir, "../synth/card_turn.py"), "utf8"));
+  expect(read(join(home("n1"), "bmo-voice/level.py"))).toBe(readFileSync(join(import.meta.dir, "../synth/level.py"), "utf8"));
 
   const again = await run("sync", "--node", "n1");
 
