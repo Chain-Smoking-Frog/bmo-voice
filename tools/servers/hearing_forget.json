@@ -1,0 +1,13 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["heard"],
+  "properties": {
+    "heard": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "description": "The misheard word or phrase of the row, matched whatever its case."
+    }
+  }
+}

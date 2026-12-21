@@ -1,5 +1,5 @@
 # The voice's hosted tool: a session the shell guard keeps off every unit's loopback port reads the voice servers,
-# makes a sound of any words in a served voice, shows what the mechanical conversion makes of a line, sets a name's reading, or writes a finished synthesis's sound where it names, through the
+# makes a sound of any words in a served voice, shows what the mechanical conversion makes of a line, sets a name's reading, keeps the words the transcriber mishears, or writes a finished synthesis's sound where it names, through the
 # tool host, which runs this executable outside every harness (docs/boundary-api.md, 「The hosted tool」).
 [tool]
 name = "servers"
@@ -57,6 +57,41 @@ capabilities = ["room.tools"]
 
 [entry.hints]
 idempotent = true
+
+# The words the transcriber mishears, kept as rows the next hearing is put right by (docs/boundary-api.md,
+# 「The hosted tool」).
+[[entry]]
+namespace = "voice"
+name = "hearing_learn"
+title = "Learn a misheard word"
+description = "Record a word or phrase the transcriber misheard and what was said, so every live hearing from the next one is corrected."
+input = "hearing_learn.json"
+manual = "hearing_learn.md"
+capabilities = ["room.tools"]
+
+[entry.hints]
+idempotent = true
+
+[[entry]]
+namespace = "voice"
+name = "hearings_learned"
+title = "Learned mishearings"
+description = "List the misheard words that live hearings are corrected by, with what each is corrected to."
+input = "hearings_learned.json"
+manual = "hearings_learned.md"
+capabilities = ["room.tools"]
+
+[entry.hints]
+read_only = true
+
+[[entry]]
+namespace = "voice"
+name = "hearing_forget"
+title = "Forget a misheard word"
+description = "Remove a learned mishearing that corrects what it should not."
+input = "hearing_forget.json"
+manual = "hearing_forget.md"
+capabilities = ["room.tools"]
 
 # A worker whose role holds `room.send`, the producer among them, reaches this entry through the `worker`
 # namespace its line already names: the line is taken in under the caller's own key, which is what makes the sound

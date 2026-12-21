@@ -66,7 +66,7 @@ async fn name(
   )
 }
 
-fn settings_at(name: &str, at: &str) -> (PathBuf, PathBuf) {
+pub(crate) fn settings_at(name: &str, at: &str) -> (PathBuf, PathBuf) {
   let root =
     Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("voice-convert-{name}-{}", std::process::id()));
   let _ = std::fs::remove_dir_all(&root);

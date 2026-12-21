@@ -1,9 +1,10 @@
 //! The voice's hosted tool (docs/boundary-api.md, 「The hosted tool」): the tool host hands it one call of
-//! `voice/servers`, `voice/generate`, `voice/convert`, `voice/reading_set` or `worker/voice_sound`, and it answers which voice nodes stand in the voice
+//! `voice/servers`, `voice/generate`, `voice/convert`, `voice/reading_set`,
+//! `voice/hearing_learn`, `voice/hearings_learned`, `voice/hearing_forget` or `worker/voice_sound`, and it answers which voice nodes stand in the voice
 //! node list, whether their servers answer and the voices they hold loaded, makes a sound of any words in any served
 //! voice and writes it to a file, says what the mechanical conversion makes of a line, writes a row of the voice name
-//! table, or writes a finished synthesis's sound to the file its caller names, for a session
-//! the shell guard keeps off the engine's port. Both entries that write hold to the caller's own ground on this
+//! table, writes, reads and takes off the hearing corrections, or writes a finished synthesis's sound to the file its caller names, for a session
+//! the shell guard keeps off the engine's port. Both entries that write a sound hold to the caller's own ground on this
 //! machine (`ground`, docs/boundary-api.md, 「The hosted tool」), which is why the tool asks the receiver one
 //! question of its own.
 
@@ -11,6 +12,7 @@ mod call;
 mod convert;
 mod generate;
 mod ground;
+mod hearing;
 mod servers;
 mod sound;
 
@@ -26,6 +28,10 @@ pub use generate::{
   read_generate_arguments, written_text,
 };
 pub use ground::Ground;
+pub use hearing::{
+  FORGET_ENTRY, LEARN_ENTRY, LEARNED_ENTRY, hearing_forget, hearing_learn, hearings_learned,
+  read_forget_arguments, read_learn_arguments, read_learned_arguments,
+};
 pub use servers::{
   DEPLOY_SETTINGS, client_of, failure_text, listed, servers, servers_text, settings_of_process,
   settings_path,
@@ -99,8 +105,30 @@ pub async fn answer(handed: &Handed) -> Result<Value, String> {
           },
           Err(why) => Answer::error(why),
         },
+        LEARN_ENTRY => match read_learn_arguments(arguments) {
+          Ok(asked) => match settings_of_process() {
+            Ok(settings) => hearing_learn(&settings, &asked).await,
+            Err(why) => Answer::error(why),
+          },
+          Err(why) => Answer::error(why),
+        },
+        LEARNED_ENTRY => match read_learned_arguments(arguments) {
+          Ok(()) => match settings_of_process() {
+            Ok(settings) => hearings_learned(&settings).await,
+            Err(why) => Answer::error(why),
+          },
+          Err(why) => Answer::error(why),
+        },
+        FORGET_ENTRY => match read_forget_arguments(arguments) {
+          Ok(asked) => match settings_of_process() {
+            Ok(settings) => hearing_forget(&settings, &asked).await,
+            Err(why) => Answer::error(why),
+          },
+          Err(why) => Answer::error(why),
+        },
         other => Answer::error(format!(
-          "this tool answers {ENTRY}, {GENERATE_ENTRY}, {CONVERT_ENTRY}, {READING_ENTRY} and {SOUND_ENTRY}, not {other}"
+          "this tool answers {ENTRY}, {GENERATE_ENTRY}, {CONVERT_ENTRY}, {READING_ENTRY}, {LEARN_ENTRY}, {LEARNED_ENTRY}, \
+           {FORGET_ENTRY} and {SOUND_ENTRY}, not {other}"
         )),
       };
 

@@ -1,12 +1,15 @@
 //! The tool's manifest and input schemas held to the executable (bmo-pocket's `docs/api.md`, 「The manifest」;
 //! docs/boundary-api.md, 「The hosted tool」): the tool named for its folder, its executable the crate's own
-//! binary, its five entries the ones the executable answers, each entry's schema, and the deployment placing what
+//! binary, its eight entries the ones the executable answers, each entry's schema, and the deployment placing what
 //! the manifest names.
 
 use std::path::{Path, PathBuf};
 
 use serde_json::Value;
-use voice_servers_tool::{CONVERT_ENTRY, ENTRY, GENERATE_ENTRY, PROTOCOL, READING_ENTRY, SOUND_ENTRY};
+use voice_servers_tool::{
+  CONVERT_ENTRY, ENTRY, FORGET_ENTRY, GENERATE_ENTRY, LEARN_ENTRY, LEARNED_ENTRY, PROTOCOL, READING_ENTRY,
+  SOUND_ENTRY,
+};
 
 fn folder() -> PathBuf {
   Path::new(env!("CARGO_MANIFEST_DIR")).to_path_buf()
@@ -51,14 +54,14 @@ fn the_manifest_names_the_tool_for_its_folder_and_runs_the_crates_binary() {
   assert!(manifest["tool"].get("timeout").is_none());
 }
 
-// "its five entries are the ones the executable answers: the servers and the conversion read-only under room.tools,
-// the generate and the reading entries under room.tools, and the sound a worker reaches under room.send"
+// "its eight entries are the ones the executable answers: the servers and the conversion read-only under room.tools,
+// the generate, reading and hearing correction entries under room.tools, and the sound a worker reaches under room.send"
 #[test]
 fn its_entries_are_the_ones_the_executable_answers() {
   let manifest = toml_of(&folder().join("tool.toml"));
   let entries = manifest["entry"].as_array().unwrap();
 
-  assert_eq!(entries.len(), 5, "{entries:?}");
+  assert_eq!(entries.len(), 8, "{entries:?}");
 
   let servers = entry(&manifest, ENTRY);
   assert_eq!(words(&servers["capabilities"]), ["room.tools"]);
@@ -92,6 +95,18 @@ fn its_entries_are_the_ones_the_executable_answers() {
   assert!(reading["hints"].get("read_only").is_none());
   assert_eq!(reading["hints"]["idempotent"].as_bool(), Some(true));
   assert!(!text(reading, &["description"]).is_empty());
+
+  for (name, hint) in [(LEARN_ENTRY, "idempotent"), (LEARNED_ENTRY, "read_only"), (FORGET_ENTRY, "")] {
+    let hearing = entry(&manifest, name);
+    assert_eq!(words(&hearing["capabilities"]), ["room.tools"]);
+    assert!(hearing.get("grant").is_none());
+    assert!(hearing.get("system").is_none());
+    let hints = hearing
+      .get("hints")
+      .map_or_else(Vec::new, |hints| hints.as_table().unwrap().keys().map(String::as_str).collect());
+    assert_eq!(hints.join(" "), hint, "{name}");
+    assert!(!text(hearing, &["description"]).is_empty());
+  }
 
   let sound = entry(&manifest, SOUND_ENTRY);
   assert_eq!(text(sound, &["namespace"]), "worker");
@@ -149,6 +164,23 @@ fn each_entrys_schema_is_the_one_it_takes() {
   assert_eq!(reading["required"], serde_json::json!(["written"]));
   for property in ["written", "ko", "en"] {
     assert_eq!(reading["properties"][property]["type"], "string", "{property}");
+  }
+
+  for (name, input, required) in [
+    (LEARN_ENTRY, "hearing_learn.json", vec!["heard", "meant"]),
+    (LEARNED_ENTRY, "hearings_learned.json", vec![]),
+    (FORGET_ENTRY, "hearing_forget.json", vec!["heard"]),
+  ] {
+    let (named, hearing) = schema_of(name);
+    assert_eq!(named, input);
+    assert_eq!(hearing["additionalProperties"], false);
+    assert_eq!(hearing["properties"].as_object().unwrap().len(), required.len(), "{name}");
+    for property in &required {
+      assert_eq!(hearing["properties"][property]["type"], "string", "{property}");
+    }
+    if !required.is_empty() {
+      assert_eq!(hearing["required"], serde_json::json!(required));
+    }
   }
 
   let (sound_input, sound) = schema_of(SOUND_ENTRY);

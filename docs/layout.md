@@ -17,7 +17,7 @@ How the repository is laid out, what each part is, and where it runs. Read this 
 | `studio/` | The script studio's screen (`studio/client/`, a Nuxt project) and its media tools (`studio/lib/` and `studio/scripts/`, Bun and Python), with their records' shared fixtures |
 | `synth/` | What speaks: the speech server and its pinned environment (`speech.toml`), the encoder, the transcriber, the tool entries and their schemas, and the frozen package list of the voice environment |
 | `tests/` | Every test of the repository's crate and of its node scripts, whatever its language |
-| `tools/` | The voice's hosted tools, each a folder of its own with a crate, its manifest, its input schemas and its tests: `tools/servers/`, the `voice/servers`, `voice/generate`, `voice/convert`, `voice/reading_set` and `worker/voice_sound` entries |
+| `tools/` | The voice's hosted tools, each a folder of its own with a crate, its manifest, its input schemas and its tests: `tools/servers/`, the `voice/servers`, `voice/generate`, `voice/convert`, `voice/reading_set`, `voice/hearing_learn`, `voice/hearings_learned`, `voice/hearing_forget` and `worker/voice_sound` entries |
 | `weights/` | The declarations of the voice's weights: the speech server's card declaration and where the voices stand; never the weights themselves |
 
 A folder stands only once something is in it. The README's folder table names every top-level folder that
@@ -57,7 +57,7 @@ stands, and no other.
 ## The hosted tool
 
 - **`voice-servers-tool`** answers the tool host's calls of `voice/servers`, `voice/generate`, `voice/convert`,
-  `voice/reading_set` and `worker/voice_sound` (`docs/boundary-api.md`, 「The hosted tool」). The release builds it into its `bin/`, and the
+  `voice/reading_set`, `voice/hearing_learn`, `voice/hearings_learned`, `voice/hearing_forget` and `worker/voice_sound` (`docs/boundary-api.md`, 「The hosted tool」). The release builds it into its `bin/`, and the
   deployment places it with its manifest and its entries' schemas from `tools/servers/.placed/`.
 
 ## Settings

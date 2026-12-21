@@ -2,6 +2,7 @@ mod call;
 mod convert;
 mod generate;
 mod ground;
+mod hearing;
 mod manifest;
 mod servers;
 mod settings;

@@ -1,0 +1,19 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["heard", "meant"],
+  "properties": {
+    "heard": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "description": "The word or phrase as the transcriber wrote it, matched whatever its case."
+    },
+    "meant": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "description": "The word or phrase that was said."
+    }
+  }
+}

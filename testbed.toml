@@ -104,7 +104,7 @@ command = '''
 set -eu
 rm -rf tools/servers/.placed
 mkdir -p tools/servers/.placed
-cp bin/voice-servers-tool tools/servers/tool.toml tools/servers/servers.json tools/servers/generate.json tools/servers/convert.json tools/servers/reading_set.json tools/servers/voice_sound.json tools/servers/generate.md tools/servers/convert.md tools/servers/reading_set.md tools/servers/servers.md tools/servers/voice_sound.md tools/servers/.placed/
+cp bin/voice-servers-tool tools/servers/tool.toml tools/servers/servers.json tools/servers/generate.json tools/servers/convert.json tools/servers/reading_set.json tools/servers/voice_sound.json tools/servers/hearing_learn.json tools/servers/hearings_learned.json tools/servers/hearing_forget.json tools/servers/hearing_learn.md tools/servers/hearings_learned.md tools/servers/hearing_forget.md tools/servers/generate.md tools/servers/convert.md tools/servers/reading_set.md tools/servers/servers.md tools/servers/voice_sound.md tools/servers/.placed/
 bmo-pocket put tools/servers/.placed --placed --service voice --allow room.tools --allow room.send
 '''
 

@@ -754,21 +754,24 @@ with the organisation unit `BMO_OWNER_UNIT` holds, never both and never neither.
 
 ## The hosted tool
 
-- **The tool host serves five entries from the voice's own folder** (bmo-pocket's `docs/mcp-host.md`, 「Placed
+- **The tool host serves eight entries from the voice's own folder** (bmo-pocket's `docs/mcp-host.md`, 「Placed
   tools」): a session the shell guard keeps off every unit's loopback port, the chat agent among them, reads
   through `voice/servers` which voice nodes stand in the voice node list and whether their servers answer, since
   the tool host runs it outside every harness, and makes a sound of any words in any served voice through
   `voice/generate`, shows what the mechanical conversion makes of a line through `voice/convert` and sets a name's
-  reading through `voice/reading_set`; and a worker whose role holds `room.send`, the producer among them, writes a finished
+  reading through `voice/reading_set`, and writes, reads and removes hearing corrections through `voice/hearing_learn`,
+  `voice/hearings_learned` and `voice/hearing_forget`; and a worker whose role holds `room.send`, the producer among them, writes a finished
   synthesis's sound through `worker/voice_sound`. It is the folder `tools/servers/`, the crate
   `voice-servers-tool`, built into the release and placed before the flip for this service, with the capabilities
   its entries ask for allowed (`docs/deploy.md`).
 - **`voice/servers`** asks for `room.tools`, is read-only and takes no arguments. **`voice/generate`** asks for
   `room.tools` and takes `voiceName`, `text`, and optionally `spoken`, `emotion`, `language` and the absolute `path`
   to write. **`voice/convert`** asks for `room.tools`, is read-only and takes `text`, and optionally `spoken` and
-  `language`. **`voice/reading_set`** asks for `room.tools` and takes `written`, and `ko` and `en`. **`worker/voice_sound`** asks for `room.send`, takes a `synthesisId`, the `key` the synthesis was taken
+  `language`. **`voice/reading_set`** asks for `room.tools` and takes `written`, and `ko` and `en`. **`voice/hearing_learn`** asks for `room.tools` and takes `heard` and `meant`.
+  **`voice/hearings_learned`** asks for `room.tools`, is read-only and takes no arguments. **`voice/hearing_forget`**
+  asks for `room.tools` and takes `heard`. **`worker/voice_sound`** asks for `room.send`, takes a `synthesisId`, the `key` the synthesis was taken
   in under and the absolute `path` to write, and answers the path with the bytes written. Each entry names a
-  manual placed beside the manifest (`servers.md`, `generate.md`, `convert.md`, `reading_set.md`, `voice_sound.md`): its arguments, its answer and
+  manual placed beside the manifest (`servers.md`, `generate.md`, `convert.md`, `reading_set.md`, `hearing_learn.md`, `hearings_learned.md`, `hearing_forget.md`, `voice_sound.md`): its arguments, its answer and
   each refusal with what to do next; `generate.md` also says that the sound is not the caller speaking and how its
   file is sent into a room. The tool host keeps no clock on any call, which ends when the engine has answered. The executable speaks the tool host's call protocol 1 itself: one request on standard
   input, one tool result of text on standard output.
@@ -792,6 +795,11 @@ with the organisation unit `BMO_OWNER_UNIT` holds, never both and never neither.
   sends words to speak, and sends what it wrote for the words left as `spoken` (`voice/generate`, `POST /syntheses`).
 - **What `voice/reading_set` answers:** the row `PUT /voice-names/{written}` wrote, said as text; a reading the engine
   refuses is refused with its sentence.
+- **What `voice/hearing_learn` answers:** the row `PUT /hearing-corrections/{heard}` wrote, said as text.
+- **What `voice/hearings_learned` answers:** every page of `GET /hearing-corrections`, one line a row with its
+  `heard`, `meant` and `hitCount`, or that nothing is learned yet.
+- **What `voice/hearing_forget` answers:** the words of the row `DELETE /hearing-corrections/{heard}` removed; a word
+  with no row is refused with the engine's sentence.
 - **What `worker/voice_sound` answers:** the synthesis at `GET /syntheses/{synthesisId}`, then, where it is done
   and carries the given key, the bytes of `GET /syntheses/{synthesisId}/sound` written at `path` whole or not at
   all, the folders it names made where they do not stand and a file already there replaced. Only the caller's own
