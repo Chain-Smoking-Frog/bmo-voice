@@ -89,8 +89,8 @@ async fn the_routes_write_list_write_over_and_remove_a_row() {
   assert_eq!(status, StatusCode::NOT_FOUND, "{refused}");
 }
 
-fn put_right(rows: &[(&str, &str)], text: &str) -> String {
-  let rows = rows
+fn rows_of(rows: &[(&str, &str)]) -> Vec<HearingCorrection> {
+  rows
     .iter()
     .map(|(heard, meant)| HearingCorrection {
       heard: (*heard).to_owned(),
@@ -99,9 +99,19 @@ fn put_right(rows: &[(&str, &str)], text: &str) -> String {
       created_at: 0,
       last_hit_at: None,
     })
-    .collect::<Vec<_>>();
+    .collect()
+}
 
-  corrected(text, &rows).unwrap().0
+fn put_right(rows: &[(&str, &str)], text: &str) -> String {
+  corrected(text, &rows_of(rows)).unwrap().0
+}
+
+#[test]
+fn a_row_that_changed_a_hearing_is_named_once_and_one_that_changed_nothing_not_at_all() {
+  let rows = rows_of(&[("wether", "weather"), ("iphone", "iPhone")]);
+  let (_, hit) = corrected("wether wether iPhone", &rows).unwrap();
+
+  assert_eq!(Vec::from_iter(hit), ["wether"]);
 }
 
 #[test]
