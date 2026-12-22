@@ -2,7 +2,7 @@
 // names are said」).
 //
 // A row is a spelling and what a Korean stretch and an English stretch say in its place. Every line a voice speaks
-// has each spelling the table holds written that way before anything else reads it (the reading gate, the mouths),
+// has each spelling the table holds written that way before anything else reads it (the conversion, the mouths),
 // so a name read wrong is mended here, for both languages at once, and nowhere else. An empty reading leaves the
 // spelling as written in that language.
 //
@@ -20,8 +20,8 @@ function refuse(why: string): never {
   process.exit(1);
 }
 
-// What a reading may not carry. A Korean reading with a roman letter would send the stretch to the reading gate for
-// the very word it was meant to settle, and an English reading with Hangul would turn an English sentence into a
+// What a reading may not carry. A Korean reading with a roman letter would leave the stretch holding the very
+// word it was meant to settle, and an English reading with Hangul would turn an English sentence into a
 // Korean one for the mouths.
 function readingRefusal(ko: string, en: string): string | null {
   if (/[A-Za-z]/.test(ko)) {

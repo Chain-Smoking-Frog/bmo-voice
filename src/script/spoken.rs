@@ -10,9 +10,9 @@
 //! A web address is never said: it is taken out, the sentence closed round the gap, and one line at the end
 //! says the text carries it.
 //!
-//! Three private marks travel with the script to the reading gate and are settled once it has read the
-//! line: code, which the gate reads for what it names rather than letter by letter, and the particle after a
-//! title, whose form turns on how the title ends once it is said.
+//! Three private marks travel with the script until it is finished: the two around a piece of code, which the
+//! conversion reads for what it names rather than letter by letter, and the particle after a title, whose form turns
+//! on how the title ends once it is said.
 
 use std::sync::LazyLock;
 
@@ -548,8 +548,7 @@ fn following(lines: &[String], at: &mut usize) -> Vec<String> {
   rest
 }
 
-/// The line as a script for speaking, with the private marks the reading gate and [`finished_script`]
-/// settle. Lines stay apart where they were sentences of their own, since a line break is where the voice
+/// The line as a script for speaking, with the private marks [`finished_script`] settles. Lines stay apart where they were sentences of their own, since a line break is where the voice
 /// takes its breath. A script its addresses were taken out of closes on the line saying they are attached.
 pub fn spoken_script(text: &str) -> String {
   let text = text.replace("\r\n", "\n").replace('\r', "\n");
@@ -811,7 +810,7 @@ pub fn with_particles(script: &str) -> String {
   said
 }
 
-/// The script as the synthesiser is handed it, once the gate has read it: code marks gone and each title's
+/// The script as the synthesiser is handed it: code marks gone and each title's
 /// particle settled by how the title is said.
 pub fn finished_script(script: &str) -> String {
   with_particles(&script.replace([CODE_OPEN, CODE_CLOSE], ""))
