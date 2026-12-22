@@ -320,11 +320,11 @@ fn call_folder() -> String {
 }
 
 // Starts curl as the asker of the speech server at `url`, apart from the call, in a process group of its own whose id
-// stands beside the call's files, then follows its answer. The call's lock is taken before any of its files is
-// written, and the asker holds it from before this returns until it has written its exit, so the moment it lets go
-// is the moment its answer is there. The node's own token is handed to curl on its standard input, the call's `.in`
-// sent where the call has a `body`, the answer's headers into `.head` and its body into `.out`, which grows as the
-// speech server speaks.
+// it writes beside the call's files before it asks, then follows its answer. The call's lock is taken before any of
+// its files is written, and the asker holds it from before this returns until it has written its exit, so the moment
+// it lets go is the moment its answer is there. The node's own token is handed to curl on its standard input, the
+// call's `.in` sent where the call has a `body`, the answer's headers into `.head` and its body into `.out`, which
+// grows as the speech server speaks.
 fn start_command(
   id: &str,
   method: &str,
@@ -353,9 +353,8 @@ fn start_command(
     format!(r#"exec 9> "$d/{id}.lock" && flock -n 9 || exit 3"#),
     take,
     format!(
-      r#"setsid sh -c '{asker}; echo $? > "$1/$2.code"' sh "$d"{words} < /dev/null > /dev/null 2>&1 &"#
+      r#"setsid sh -c 'echo $$ > "$1/$2.pid"; {asker}; echo $? > "$1/$2.code"' sh "$d"{words} < /dev/null > /dev/null 2>&1 &"#
     ),
-    format!(r#"echo $! > "$d/{id}.pid""#),
     "exec 9>&-".to_owned(),
     follow_lines(id, 0),
   ]
@@ -396,8 +395,9 @@ fn follow_lines(id: &str, from: u64) -> String {
       .to_owned(),
     "    exit 0".to_owned(),
     "  fi".to_owned(),
-    // The lock is tried first: the asker writes its exit and then lets go, so the other order can miss both.
-    r#"  if flock -n -s "$c.lock" true 2>/dev/null && [ ! -f "$c.code" ]; then echo G; exit 0; fi"#.to_owned(),
+    // The lock is tried first, since the asker writes its exit before letting go; and on a descriptor opened to read,
+    // since flock on a path makes the file again after the call was removed.
+    r#"  if { flock -n -s 8; } 2>/dev/null 8< "$c.lock" && [ ! -f "$c.code" ]; then echo G; exit 0; fi"#.to_owned(),
     r#"  [ "$(date +%s)" -ge "$end" ] && { echo W; exit 0; }"#.to_owned(),
     "  sleep 0.05".to_owned(),
     "done".to_owned(),
