@@ -24,7 +24,7 @@ import { basename, join } from "node:path";
 
 import { awaitBuild, mustRun, nodeHome, shellWord, startBuild, untilAnswers } from "./lib/node-shell";
 import { nodeSpeechVoices, releaseRoot, settings, speechTokenPath, speechVoicesFolder } from "./lib/settings";
-import { applioPlace, environment, environmentDigest, hearingPlace, placeWeights, readerDigest, readerPlace, readerSteps, setupSteps, speechDigest, supertonicPlace, weightsSnapshot } from "./lib/speech-environment";
+import { applioPlace, environment, environmentDigest, hearingPlace, placeWeights, readerDigest, readerPlace, readerSteps, setupSteps, speechDigest, supertonicPlace, weightsPlace, weightsSnapshot } from "./lib/speech-environment";
 import { nowSeconds, store } from "./lib/store";
 import { anyNodeShell, keptNodeToken, VOICE_PLACE, VOICE_SERVICE, voiceNodeNames, voiceNodeShell, voicePushStamp, voicesLaying, voicesManifest, voicesPack } from "./lib/voice-node";
 
@@ -46,6 +46,9 @@ const turnFile = join(releaseRoot, "synth/card_turn.py");
 const levelFile = join(releaseRoot, "synth/level.py");
 // The widening of a read's pitch movement, pushed and imported the same way.
 const intonationFile = join(releaseRoot, "synth/intonation.py");
+// The reader of a `[reading]` voice, what it works out without torch, and the server's side of it.
+const readingNames = ["narrator.py", "voice-reader.py", "reading.py"];
+const readingFiles = (): Uint8Array[] => readingNames.map((name) => readFileSync(join(releaseRoot, "synth", name)));
 const unit = "bmo-voice-speech.service";
 // The retired Fish S2-Pro server's unit, which a push stops wherever a node still carries it.
 const retiredUnit = "bmo-voice-server.service";
@@ -174,7 +177,7 @@ function unitText(): string {
     "",
     "[Service]",
     `WorkingDirectory=%h/${VOICE_PLACE}`,
-    `ExecStart=%h/${applioPlace}/.venv/bin/python %h/${VOICE_PLACE}/voice-speech.py --voices %h/${voicesPlace} --applio %h/${applioPlace} --token-file %h/${tokenPlace} --listen ${url.hostname} --port ${url.port || "80"}`,
+    `ExecStart=%h/${applioPlace}/.venv/bin/python %h/${VOICE_PLACE}/voice-speech.py --voices %h/${voicesPlace} --applio %h/${applioPlace} --token-file %h/${tokenPlace} --listen ${url.hostname} --port ${url.port || "80"} --reader %h/${readerPlace} --weights %h/${weightsPlace} --compiled %h/${VOICE_PLACE}/compiled`,
     // Under WSL the driver's libraries are kept here; a directory that is not there is passed over.
     "Environment=LD_LIBRARY_PATH=/usr/lib/wsl/lib",
     "Environment=PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/usr/lib/wsl/lib",
@@ -266,7 +269,7 @@ async function prepare(node: Node): Promise<void> {
 
 // What a push would bring a node now, as the stamp it leaves there.
 function stampNow(): string {
-  return voicePushStamp({ server: readFileSync(serverFile), turn: readFileSync(turnFile), level: readFileSync(levelFile), intonation: readFileSync(intonationFile), unit: unitText(), environment: environmentDigest(readingWanted()), token: token(), voices: voicesManifest(speechVoicesFolder()) });
+  return voicePushStamp({ server: readFileSync(serverFile), turn: readFileSync(turnFile), level: readFileSync(levelFile), intonation: readFileSync(intonationFile), reading: readingFiles(), unit: unitText(), environment: environmentDigest(readingWanted()), token: token(), voices: voicesManifest(speechVoicesFolder()) });
 }
 
 // The data root's speech voices, packed once for every node a verb pushes to.
@@ -296,6 +299,11 @@ async function push(node: Node): Promise<void> {
   await node.shell.put(`${home}/${VOICE_PLACE}/card_turn.py`, readFileSync(turnFile));
   await node.shell.put(`${home}/${VOICE_PLACE}/level.py`, readFileSync(levelFile));
   await node.shell.put(`${home}/${VOICE_PLACE}/intonation.py`, readFileSync(intonationFile));
+
+  for (const [at, file] of readingFiles().entries()) {
+    await node.shell.put(`${home}/${VOICE_PLACE}/${readingNames[at]}`, file);
+  }
+
   await node.shell.put(`${home}/${voicesPlace}.tar`, voices);
   await mustRun(node.shell, voicesLaying(VOICE_PLACE, nodeSpeechVoices));
   await mustRun(node.shell, `umask 077 && cat > ~/${tokenPlace} && chmod 600 ~/${tokenPlace}`, `${secret}\n`);

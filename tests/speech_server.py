@@ -65,6 +65,102 @@ def alone(words: str) -> str:
 ONE, TWO, THREE = alone("One"), alone("Two"), alone("Three")
 ONE_HELD1, TWO_HELD = alone("One hold1"), alone("Two wait")
 
+# The reader's process stood in for: the protocol of `voice-reader.py`, its moments held or broken by files in the room.
+NARRATOR = """
+import json
+import os
+import queue
+import sys
+import threading
+import time
+
+import numpy as np
+
+room = os.path.dirname(os.environ["STOOD_IN_LOG"])
+commands = queue.Queue()
+
+
+def there(name):
+    return os.path.exists(os.path.join(room, name))
+
+
+def said(**entry):
+    with open(os.environ["STOOD_IN_LOG"], "a") as log:
+        log.write(json.dumps(entry) + "\\n")
+
+
+def answer(sound=b"", **head):
+    sys.stdout.buffer.write(json.dumps(head).encode() + b"\\n" + sound)
+    sys.stdout.buffer.flush()
+
+
+def read():
+    for line in sys.stdin:
+        commands.put(json.loads(line))
+
+    os._exit(0)
+
+
+threading.Thread(target=read, daemon=True).start()
+lines, standing = {}, False
+
+while True:
+    try:
+        command = commands.get(timeout=0.01)
+    except queue.Empty:
+        command = None
+
+    if command is not None:
+        said(narrator=command["do"], text=command.get("text"))
+
+        if command["do"] == "load":
+            if there("reader-load-fail"):
+                answer(did="failed", id=None, why="no card")
+                os._exit(1)
+
+            while there("reader-load-hold"):
+                time.sleep(0.01)
+
+            standing = True
+            answer(did="ready")
+        elif command["do"] == "park":
+            standing = False
+            answer(did="parked")
+        elif command["do"] == "say":
+            lines[command["id"]] = [command["text"], 0]
+        else:
+            lines.pop(command["id"], None)
+
+    if not standing:
+        continue
+
+    for id, line in list(lines.items()):
+        text, made = line
+
+        if "die-first" in text or ("die-after" in text and made == 1):
+            os._exit(1)
+
+        if "held" in text and made == 1 and not there("release"):
+            continue
+
+        sound = np.full(22050, 0.25, dtype="<f4").tobytes()
+        answer(sound, did="block", id=id, bytes=len(sound))
+        line[1] += 1
+
+        if line[1] == 2:
+            answer(did="end", id=id)
+            del lines[id]
+"""
+
+READING = """
+[reading]
+reference_words = "words"
+temperature = 0.7
+top_p = 0.7
+breaths = false
+gain_db = 0
+"""
+
 SUPERTONIC = """
 import json
 import os
@@ -935,7 +1031,23 @@ class SpeechServerTest(unittest.TestCase):
 
         shutil.rmtree(self.room)
 
-    def start(self, arbiter: bool = True, lock_held: bool = False, turn: bool = True, grants_rest: bool = True) -> None:
+    def start_reading(self, **env: str) -> None:
+        """The server with a reader, its one voice a reading one."""
+        program = self.write("fish/.venv/bin/python", f"#!{sys.executable}\n{NARRATOR}")
+        program.chmod(0o755)
+        self.install("tester", READING)
+        self.write("voices/tester/reference.wav", "clip")
+        self.start(reader=True, env={"BMO_READER_KEEP_S": "0.05"} | env)
+
+    def narrated(self) -> list[str]:
+        return [one["narrator"] for one in self.asked() if "narrator" in one]
+
+    def seconds(self, sound: bytes) -> float:
+        with sf.SoundFile(io.BytesIO(sound)) as stream:
+            return len(stream) / stream.samplerate
+
+    def start(self, arbiter: bool = True, lock_held: bool = False, turn: bool = True, grants_rest: bool = True,
+              reader: bool = False, env: dict[str, str] | None = None) -> None:
         """The server stood up as the unit runs it, its arbiter the stood-in one where `arbiter` — which
         gives turns where `turn` — and its card lock held by another occupant from before the start where
         `lock_held`."""
@@ -956,16 +1068,18 @@ class SpeechServerTest(unittest.TestCase):
             self.held_lock = os.open(self.lock, os.O_RDWR | os.O_CREAT, 0o644)
             fcntl.flock(self.held_lock, fcntl.LOCK_EX)
 
-        env = {name: value for name, value in os.environ.items() if name != "CUDA_VISIBLE_DEVICES"}
+        more, env = env or {}, {name: value for name, value in os.environ.items() if name != "CUDA_VISIBLE_DEVICES"}
         env.update(PYTHONPATH=str(self.room / "stand-in"), PYTHONDONTWRITEBYTECODE="1",
                    STOOD_IN_LOG=str(self.log), STOOD_IN_LOCK=str(self.lock),
                    STOOD_IN_RELEASE=str(self.release), STOOD_IN_HOLD1=str(self.room / "hold1"),
                    CARD_TURN_PORT=port, BMO_CARD_SERVICE="voice", HEARING_CACHE_DIR=str(self.room / "hearing"),
                    HEARING_MODEL="stood-in/hearing", HEARING_MODEL_REVISION="a-revision")
+        env.update(more)
+        given = ["--reader", str(self.room / "fish"), "--weights", str(self.room), "--compiled", str(self.room)]
         server = subprocess.Popen(
             [sys.executable, str(SERVER), "--voices", str(self.voices), "--applio", str(self.applio),
              "--token-file", str(self.room / "speech.token"), "--listen", "127.0.0.1", "--port", "0",
-             "--gpu-lock", str(self.lock)],
+             "--gpu-lock", str(self.lock), *(given if reader else [])],
             env=env, stderr=subprocess.PIPE, text=True, start_new_session=True,
         )
         self.servers.append(server)
@@ -1074,6 +1188,107 @@ class SpeechServerTest(unittest.TestCase):
         what is spoken next go to the card rather than to the processor."""
         self.assertTrue(until(lambda: any(one.get("card") for one in self.loads())),
                         "the server never took the card")
+
+    def test_a_reading_voice_is_one_stream_of_the_reader_once_it_stands(self) -> None:
+        self.start_reading()
+        self.assertTrue(self.journalled("the reader stands"))
+
+        status, _, sound = self.speak(response_format="pcm")
+
+        self.assertEqual((status, len(sound)), (200, 48_000))
+        self.assertAlmostEqual(self.seconds(self.speak()[2]), 1.0, delta=0.03)
+        self.assertEqual((self.reads(), self.converts()), ([], []))
+        # The converter leaves the card for the reader, and hearing stays on it.
+        self.assertTrue(until(lambda: ("net_g", "cpu") in self.moved()))
+        self.assertEqual(self.hear(self.spoken())[1]["timings"]["device"], "card")
+
+    def test_a_live_line_before_the_reader_stands_is_spoken_at_once_without_it(self) -> None:
+        (self.room / "reader-load-hold").touch()
+        self.start_reading()
+        self.assertTrue(until(lambda: "load" in self.narrated()))
+
+        self.assertEqual(self.speak(input="One.", response_format="pcm")[0], 200)
+
+        self.assertEqual(self.reads(), ["One."])
+        self.assertNotIn("say", self.narrated())
+        (self.room / "reader-load-hold").unlink()
+
+    def test_a_recorded_line_waits_for_the_reader(self) -> None:
+        (self.room / "reader-load-hold").touch()
+        self.start_reading()
+        connection = self.start_stream("One.")
+        self.assertTrue(until(lambda: "load" in self.narrated()))
+
+        (self.room / "reader-load-hold").unlink()
+        sound = connection.getresponse().read()
+        connection.close()
+
+        self.assertAlmostEqual(self.seconds(sound), 1.0, delta=0.03)
+        self.assertEqual(self.reads(), [])
+
+    def test_a_recorded_line_waits_only_so_long_for_the_reader(self) -> None:
+        (self.room / "reader-load-hold").touch()
+        self.start_reading(BMO_READER_WAIT_S="0.2", BMO_READER_LOAD_WAIT_S="0.2")
+
+        self.assertEqual(self.speak(input="One.")[0], 200)
+
+        self.assertEqual(self.reads(), ["One."])
+        (self.room / "reader-load-hold").unlink()
+
+    def test_a_reader_that_cannot_load_is_tried_again_at_the_next_line(self) -> None:
+        (self.room / "reader-load-fail").touch()
+        self.start_reading()
+        self.assertTrue(self.journalled("the reader has ended"))
+
+        self.assertEqual(self.speak(input="One.")[0], 200)
+        self.assertEqual(self.reads(), ["One."])
+
+        (self.room / "reader-load-fail").unlink()
+        self.assertAlmostEqual(self.seconds(self.speak(input="Two.")[2]), 1.0, delta=0.03)
+        self.assertEqual(self.reads(), ["One."])
+
+    def test_a_reader_that_ends_leaves_the_next_line_working(self) -> None:
+        self.start_reading()
+        self.assertTrue(self.journalled("the reader stands"))
+
+        self.assertEqual(self.speak(input="die-first.")[0], 200)
+        self.assertEqual(self.reads(), ["die-first."])
+
+        connection, answer = self.open_stream("die-after.")
+
+        with self.assertRaises(http.client.IncompleteRead):
+            answer.read()
+
+        connection.close()
+        self.assertAlmostEqual(self.seconds(self.speak(input="Two.")[2]), 1.0, delta=0.03)
+        self.assertEqual(self.reads(), ["die-first."])
+
+    def test_a_card_let_go_mid_line_parks_the_reader_and_the_line_goes_on_when_it_returns(self) -> None:
+        self.start_reading()
+        self.assertTrue(self.journalled("the reader stands"))
+        connection, answer = self.open_stream("held.")
+
+        self.arbiter.keep = False
+        self.assertTrue(until(lambda: "park" in self.narrated()))
+        self.arbiter.keep = True
+        self.assertTrue(until(lambda: self.narrated().count("load") == 2))
+        self.release.touch()
+        sound = answer.read()
+        connection.close()
+
+        self.assertAlmostEqual(self.seconds(sound), 1.0, delta=0.03)
+        self.assertEqual(self.narrated().count("say"), 1)
+
+    def test_a_caller_that_goes_away_drops_its_line_in_the_reader(self) -> None:
+        self.start_reading()
+        self.assertTrue(self.journalled("the reader stands"))
+        connection, answer = self.open_stream("held.")
+        self.assertTrue(answer.read(1))
+
+        answer.close()
+        connection.close()
+
+        self.assertTrue(until(lambda: "drop" in self.narrated()))
 
     def test_a_call_without_the_token_is_refused(self) -> None:
         self.start()

@@ -59,6 +59,7 @@ export interface VoicePush {
   turn: Uint8Array;
   level: Uint8Array;
   intonation: Uint8Array;
+  reading: readonly Uint8Array[];
   unit: string;
   environment: string;
   token: string;
@@ -136,6 +137,7 @@ export function voicePushStamp(push: VoicePush): string {
     turn: digest(push.turn),
     level: digest(push.level),
     intonation: digest(push.intonation),
+    reading: push.reading.map(digest),
     unit: push.unit,
     environment: push.environment,
     token: digest(push.token),

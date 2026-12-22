@@ -24,6 +24,11 @@ piece alone. A card let go keeps the converter's and the hearing model's card co
 the card where the hearing model's copy stands there and on the processor otherwise. One piece is made at a time: the lines in
 hand are served in turn and a new line's first piece first, so a line's first sound waits on its own first piece.
 
+A voice with a `[reading]` table is spoken by the reader (`voice-reader.py`, run through `narrator.py`), which the
+server puts on the card with its turn and takes off with it; each line is then one stream as the reader makes it. While
+the reader does not stand ready, a `pcm` line is spoken as above at once, and an `opus` line waits up to 120 s for it
+first; a line whose reader fails before its first sound is spoken as above too.
+
 The first bytes wait until the whole line has been read through, so an unsayable line is a `400 unsayable-input` and
 never a stream cut short; a failure after the first byte leaves the stream unterminated, as a caller that goes away
 does, and the line's whole time goes to the journal.
@@ -34,6 +39,7 @@ beside which `reference.wav` stands (and `lora.pt` where the voice has an adapte
 
 usage: <applio>/.venv/bin/python voice-speech.py --voices <dir> --applio <dir> --token-file <file>
            --listen <address> --port <port> [--gpu-lock ~/.gpu.lock]
+           [--reader <fish-speech> --weights <dir> --compiled <dir>]
 """
 
 import argparse
@@ -64,6 +70,7 @@ import soxr
 from card_turn import CardTurn
 from intonation import widened
 from level import levelled
+from narrator import Narrator
 
 MODEL = "supertonic-rvc"
 # The rate every line is answered at: OGG/Opus takes no 40 kHz, which many RVC voices are made at.
@@ -118,6 +125,12 @@ PAGE_LATENCY_MS = 100.0
 # How often the answer looks at the caller's end while it waits for the next piece: a caller that goes away
 # mid-line must be noticed even when no write is there to fail.
 CALLER_POLL_S = 0.25
+# The rate the reader's codec makes sound at.
+READ_RATE = 44_100
+# How long an `opus` line waits for the reader before it is spoken without it.
+READER_WAIT_S = float(os.environ.get("BMO_READER_WAIT_S", "120"))
+# How often the maker asks whether the turn carries on while the reader has lines in hand.
+KEEP_S = float(os.environ.get("BMO_READER_KEEP_S", "1"))
 
 
 class Gone(Exception):
@@ -589,8 +602,16 @@ class Producer(threading.Thread):
                     if job is not None:
                         break
 
-                    self.service.card.rest()
-                    self.cond.wait()
+                    if self.service.narrating:
+                        if not self.cond.wait(KEEP_S):
+                            break
+                    else:
+                        self.service.card.rest()
+                        self.cond.wait()
+
+            if job is None:
+                self.service.keep_narrating()
+                continue
 
             try:
                 self._make(job)
@@ -680,6 +701,20 @@ class Service:
         )
         self.hearer = Hearer(self.card)
         self.producer = Producer(self)
+        # The reader's process, None where the server is given no reader.
+        self.narrator = None
+        # The lines waiting for the reader or being read by it.
+        self.narrating = 0
+        self.narrating_lock = threading.Lock()
+
+        if args.reader is not None:
+            fish = Path(args.reader).resolve()
+            self.narrator = Narrator(
+                [str(fish / ".venv/bin/python"), str(Path(__file__).resolve().parent / "voice-reader.py"),
+                 "--fish", str(fish), "--base", str(Path(args.weights).resolve()),
+                 "--compiled", str(Path(args.compiled).resolve())],
+                on_ready=self.narrator_stands, on_lost=self.narrator_lost, log=journal,
+            )
 
     def load(self) -> None:
         """The models stand up once, before the server answers anything: Supertonic on the processor and the
@@ -755,29 +790,120 @@ class Service:
             move_converter(converter, converter.config.device)
 
         self.card_converter = converter
-        threading.Thread(target=self._stand_reader, daemon=True, name="card-reader").start()
+        voice = None if self.narrator is None else self._reading_voice()
+
+        if voice is None:
+            threading.Thread(target=self._stand_reader, daemon=True, name="card-reader").start()
+        else:
+            self._load_narrator(voice)
+
         threading.Thread(target=self.hearer.stand, daemon=True, name="card-hearer").start()
 
     def card_yield(self) -> None:
         """Everything of the server comes off the card before its lock is let go: a reader standing up or reading is
         waited for and dropped, then the hearer's card copy and the converter are parked."""
-        import torch
+        if self.narrator is not None:
+            self.narrator.leave()
 
         with self.reader_lock:
             self.card_reader = None
             self.hearer.park()
+            self._park_converter()
 
-            if self.card_converter is not None:
-                move_converter(self.card_converter, "cpu")
-                self.parked_converter, self.card_converter = self.card_converter, None
+    def _park_converter(self) -> None:
+        import torch
 
-            gc.collect()
-            torch.cuda.empty_cache()
+        if self.card_converter is not None:
+            move_converter(self.card_converter, "cpu")
+            self.parked_converter, self.card_converter = self.card_converter, None
+
+        gc.collect()
+        torch.cuda.empty_cache()
+
+    def _load_narrator(self, voice: Voice) -> None:
+        """Called with the card lock held. The reader takes the room Supertonic's sessions would; the converter stays
+        until it stands."""
+        with self.reader_lock:
+            self.card_reader = None
+
+        self.narrator.load(narrated(voice))
+
+    def _load_narrator_where_held(self, voice: Voice) -> None:
+        with self.card.card_lock:
+            if self.card.ready():
+                self._load_narrator(voice)
+
+    def _reading_voice(self) -> Voice | None:
+        for name in installed(self.voices):
+            voice = voice_at(self.voices / name)
+
+            if voice.reading is not None:
+                return voice
+
+        return None
+
+    def narrator_stands(self) -> None:
+        """The reader is on the card: the converter leaves it, its lines going to the reader from here on."""
+        journal("the reader stands")
+
+        with self.card.card_lock:
+            if self.narrator.ready():
+                with self.reader_lock:
+                    self.card_reader = None
+                    self._park_converter()
+
+    def narrator_lost(self) -> None:
+        """The reader ended: lines are spoken without it, Supertonic back on the card where the turn holds it."""
+        journal("the reader has ended")
+
+        with self.card.card_lock:
+            if not self.card.ready():
+                return
+
+            if self.card_converter is None and self.parked_converter is not None:
+                self.card_converter, self.parked_converter = self.parked_converter, None
+                move_converter(self.card_converter, self.card_converter.config.device)
+
+        self._stand_reader()
+
+    def narrate(self, voice: Voice) -> None:
+        """A line for the reader is in hand: the turn is asked for, and a reader that does not stand is put up where
+        the card is already held."""
+        with self.narrating_lock:
+            self.narrating += 1
+
+        self.card.want()
+
+        # On its own thread: a live line never waits for whatever holds the card lock.
+        if not self.narrator.ready():
+            threading.Thread(target=self._load_narrator_where_held, args=(voice,), daemon=True,
+                             name="reader-load").start()
+
+        self.producer.wake()
+
+    def narrated_line_done(self) -> None:
+        with self.narrating_lock:
+            self.narrating -= 1
+
+        self.producer.wake()
+
+    def keep_narrating(self) -> None:
+        """The turn asked, between the reader's blocks, whether it carries on."""
+        if not self.card_allowed:
+            return
+
+        self.card.want()
+
+        if self.card.ready():
+            self.card.keep(0.0)
 
     def _stand_reader(self) -> None:
         with self.reader_lock:
             # A card let go since the thread was started has no converter on it.
             if self.card_reader is not None or self.card_converter is None:
+                return
+
+            if self.narrator is not None and self.narrator.holds_card():
                 return
 
             try:
@@ -1010,10 +1136,22 @@ class Service:
                 request.get("response_format") or "opus")
 
 
+def narrated(voice: Voice) -> dict:
+    """The voice as the reader is told it."""
+    reading = voice.reading
+
+    return {"folder": str(voice.folder), "reference_words": reading.reference_words,
+            "temperature": reading.temperature, "top_p": reading.top_p, "breaths": reading.breaths,
+            "names": list(reading.names)}
+
+
 class OggWriter:
     """One unbroken OGG/Opus stream written as HTTP chunks: libsndfile's pages are pushed out as they are made,
     held `PAGE_LATENCY_MS` at most, and each burst of bytes goes as one chunk. The stream is only ever written
     forward; a rewrite would break the chunk framing, so it is refused."""
+
+    # The rate of the samples `piece` takes and of those written.
+    rate = RATE
 
     def __init__(self, out) -> None:
         self.out = out
@@ -1060,6 +1198,10 @@ class OggWriter:
         self.file.flush()
         self._chunk()
 
+    def sound(self, samples) -> None:
+        """Samples at the writer's own `rate`."""
+        self.piece(samples)
+
     def finish(self) -> None:
         self.file.close()
         self._chunk()
@@ -1077,12 +1219,17 @@ class OggWriter:
 class PcmWriter:
     """The line's sound as bare 16-bit little-endian mono samples at `PCM_RATE`, a chunk a piece."""
 
+    rate = PCM_RATE
+
     def __init__(self, out) -> None:
         self.out = out
 
     def piece(self, audio) -> None:
-        samples = np.clip(soxr.resample(audio, RATE, PCM_RATE), -1, 1)
-        send_chunk(self.out, (samples * 32767).astype("<i2").tobytes())
+        self.sound(soxr.resample(audio, RATE, PCM_RATE))
+
+    def sound(self, samples) -> None:
+        if len(samples):
+            send_chunk(self.out, (np.clip(samples, -1, 1) * 32767).astype("<i2").tobytes())
 
     def finish(self) -> None:
         end_chunks(self.out)
@@ -1184,6 +1331,13 @@ def handler(service: Service):
 
             try:
                 voice, text, format = service.asked(request)
+            except Refused as refused:
+                return self.refuse(refused)
+
+            if voice.reading is not None and service.narrator is not None and self.read(voice, text, format):
+                return
+
+            try:
                 service.unsayable(text)
             except Refused as refused:
                 return self.refuse(refused)
@@ -1196,6 +1350,101 @@ def handler(service: Service):
 
             service.set_card(request["use"])
             self.answer_json(200, {"use": service.card_allowed})
+
+        def read(self, voice: Voice, text: str, format: str) -> bool:
+            """The line answered by the reader as one stream; False where it is to be spoken without it, nothing of an
+            answer sent yet. A `pcm` line takes the reader only where it stands ready, an `opus` one waits for it."""
+            if not service.card_allowed:
+                return False
+
+            began = time.monotonic()
+            deadline = began + READER_WAIT_S
+            losses = service.narrator.losses
+            service.narrate(voice)
+
+            try:
+                if format == "opus":
+                    service.narrator.wait_ready(losses, deadline, self.caller_gone)
+
+                    if self.caller_gone():
+                        self.close_connection = True
+
+                        return True
+
+                line = service.narrator.say(text, narrated(voice))
+
+                if line is None:
+                    return False
+
+                try:
+                    return self.stream(line, format, began, deadline)
+                finally:
+                    service.narrator.drop(line)
+            finally:
+                service.narrated_line_done()
+
+        def stream(self, line, format: str, began: float, deadline: float) -> bool:
+            asked = time.monotonic()
+
+            def waited_out() -> bool:
+                # Before its first sound a line is not held for a reader that left the card.
+                away = not service.narrator.ready() and (format == "pcm" or time.monotonic() >= deadline)
+
+                return away or self.caller_gone()
+
+            event = line.take(waited_out)
+
+            if event is None or event[0] == "failed":
+                if self.caller_gone():
+                    self.close_connection = True
+
+                    return True
+
+                journal(f"the reader made nothing of a line ({'it was away' if event is None else event[1]}), "
+                        "so it is spoken without it")
+
+                return False
+
+            if event[0] == "end":
+                self.refuse(Refused(500, "speaking-failed", "the line made no sound"))
+
+                return True
+
+            now = time.monotonic()
+            timing = {"queueMs": round((asked - began) * 1000), "readMs": round((now - asked) * 1000), "convertMs": 0,
+                      "readDevice": "card", "device": "card", "firstMs": round((now - began) * 1000)}
+            writer_class, kind = FORMATS[format]
+            self.send_response(200)
+            self.send_header("Content-Type", kind)
+            self.send_header("Transfer-Encoding", "chunked")
+            self.send_header("Speech-Timing", json.dumps(timing))
+            self.end_headers()
+
+            cut, blocks = False, 0
+            writer = writer_class(self.wfile)
+            resampled = soxr.ResampleStream(READ_RATE, writer.rate, 1, dtype="float32")
+
+            try:
+                while event is not None and event[0] == "block":
+                    writer.sound(resampled.resample_chunk(np.frombuffer(event[1], dtype="<f4")))
+                    blocks += 1
+                    # A card given up for good would leave the line waiting with no end.
+                    event = line.take(lambda: not service.card_allowed or self.caller_gone())
+
+                if event is not None and event[0] == "end":
+                    writer.sound(resampled.resample_chunk(np.zeros(0, dtype=np.float32), last=True))
+                    writer.finish()
+                else:
+                    cut = True
+            except OSError:
+                cut = True
+
+            if cut:
+                self.close_connection = True
+
+            journal(f"line {'cut' if cut else 'read'} in {time.monotonic() - began:.2f}s · blocks {blocks}")
+
+            return True
 
         def speak(self, voice: Voice, text: str, format: str) -> None:
             """The line answered as one stream: the first piece waits for the whole line to be read through,
@@ -1303,10 +1552,16 @@ def main() -> int:
     parser.add_argument("--listen")
     parser.add_argument("--port", type=int)
     parser.add_argument("--gpu-lock", default="~/.gpu.lock")
+    parser.add_argument("--reader")
+    parser.add_argument("--weights")
+    parser.add_argument("--compiled")
     args = parser.parse_args()
 
     if None in (args.voices, args.applio, args.token_file, args.listen, args.port):
         parser.error("the server takes --voices, --applio, --token-file, --listen and --port")
+
+    if args.reader is not None and None in (args.weights, args.compiled):
+        parser.error("--reader takes --weights and --compiled with it")
 
     return serve(args)
 

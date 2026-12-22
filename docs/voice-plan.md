@@ -437,6 +437,14 @@ A live hearing (`POST /hearings`) is corrected by the hearing corrections (`docs
   the server speaks on the processor where no turn comes, so its demands are never queued behind the card's free
   memory, and the master stops and starts it through the adapter rather than unloading units it does not have.
 
+### A reading voice
+
+A voice with a `[reading]` table is spoken by the reader, which the server puts on the card with its turn (through
+`synth/narrator.py`) and parks when the card is let go, the lines in hand going on when it returns. Each line is one
+stream as the reader makes it. While the reader does not stand ready, a `pcm` line is spoken without it at once and an
+`opus` one waits up to 120 s for it; a line whose reader fails before its first sound is spoken without it too. The
+converter leaves the card once the reader stands, and the card hearer stays on it.
+
 ### The reader
 
 `synth/voice-reader.py` reads a voice's lines with Fish S2-Pro as a child of the speech server, in the reader's

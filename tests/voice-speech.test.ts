@@ -44,11 +44,12 @@ afterEach(() => {
 
 test("the push stamp counts each of the server's files and the environment", () => {
   const bytes = (text: string): Uint8Array => new TextEncoder().encode(text);
-  const push = { server: bytes("server"), turn: bytes("turn"), level: bytes("level"), intonation: bytes("intonation"), unit: "unit", environment: "environment", token: "token", voices: [] };
+  const push = { server: bytes("server"), turn: bytes("turn"), level: bytes("level"), intonation: bytes("intonation"), reading: [bytes("reading")], unit: "unit", environment: "environment", token: "token", voices: [] };
 
   expect(voicePushStamp(push)).toBe(voicePushStamp({ ...push }));
   expect(voicePushStamp(push)).not.toBe(voicePushStamp({ ...push, turn: bytes("another turn") }));
   expect(voicePushStamp(push)).not.toBe(voicePushStamp({ ...push, level: bytes("another level") }));
+  expect(voicePushStamp(push)).not.toBe(voicePushStamp({ ...push, reading: [bytes("another reading")] }));
   expect(voicePushStamp(push)).not.toBe(voicePushStamp({ ...push, intonation: bytes("another intonation") }));
   expect(voicePushStamp(push)).not.toBe(voicePushStamp({ ...push, server: bytes("another server") }));
   expect(voicePushStamp(push)).not.toBe(voicePushStamp({ ...push, environment: "another environment" }));
