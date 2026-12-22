@@ -136,32 +136,7 @@ fn a_whole_line_may_take_seven_tenths_of_its_sound() {
 }
 
 #[tokio::test]
-async fn a_line_converted_on_the_processor_is_held_to_its_first_sound_alone() {
-  let slow = checked(Answer {
-    first_ms: 2_500,
-    sound_ms: 1,
-    read_device: "processor",
-    device: "processor",
-    state: "done",
-  })
-  .await;
-
-  assert!(slow.within(), "{:?}", slow.lines);
-
-  let slower = checked(Answer {
-    first_ms: 3_500,
-    sound_ms: 1,
-    read_device: "processor",
-    device: "processor",
-    state: "done",
-  })
-  .await;
-
-  assert!(!slower.within());
-}
-
-#[tokio::test]
-async fn a_line_read_on_the_processor_is_held_to_the_processors_target_too() {
+async fn a_line_read_or_converted_on_the_processor_is_held_to_its_first_sound_alone() {
   let report = checked(Answer {
     first_ms: 2_500,
     sound_ms: 1,
@@ -177,6 +152,17 @@ async fn a_line_read_on_the_processor_is_held_to_the_processors_target_too() {
 
   assert!(printed.contains("(target 3000 ms)"), "{printed}");
   assert!(printed.contains("read on processor · device card"), "{printed}");
+
+  let slower = checked(Answer {
+    first_ms: 3_500,
+    sound_ms: 1,
+    read_device: "processor",
+    device: "processor",
+    state: "done",
+  })
+  .await;
+
+  assert!(!slower.within());
 }
 
 #[tokio::test]

@@ -100,50 +100,37 @@ fn the_sound_entry_says_what_it_takes() {
   }
 }
 
-// "a sound call with arguments answers the settings it cannot read, and not the arguments"
+// "a call whose arguments read answers the settings it cannot read, naming their path"
 #[test]
-fn a_sound_call_reads_the_settings() {
-  let (env, missing) = env_without_settings("sound-settings");
-  let arguments = json!({ "synthesisId": 1, "key": "line", "path": "/tmp/line.ogg" });
-  let ran = tool(&call_entry(SOUND_ENTRY, arguments).to_string(), &env);
-  let answer = ran.answer();
+fn settings_that_do_not_read_answer_an_error() {
+  let (env, missing) = env_without_settings("unread");
 
-  assert_eq!(ran.code, 0, "{}", ran.err);
-  assert_eq!(answer["isError"], true);
-  assert!(text(&answer).contains("settings do not read"), "{}", text(&answer));
-  assert!(text(&answer).contains(&missing), "{}", text(&answer));
-}
-
-// "the executable answers the generate entry: arguments that do not read before any settings, then the settings"
-#[test]
-fn the_generate_entry_is_answered() {
-  let (env, missing) = env_without_settings("generate");
-
-  for (arguments, said) in [
-    (json!({ "text": "hi" }), "voiceName"),
-    (json!({ "voiceName": "alpha", "text": "hi" }), "settings do not read"),
+  for request in [
+    call(json!({})),
+    call_entry(GENERATE_ENTRY, json!({ "voiceName": "alpha", "text": "hi" })),
+    call_entry(SOUND_ENTRY, json!({ "synthesisId": 1, "key": "line", "path": "/tmp/line.ogg" })),
   ] {
-    let ran = tool(&call_entry(GENERATE_ENTRY, arguments).to_string(), &env);
+    let ran = tool(&request.to_string(), &env);
     let answer = ran.answer();
 
     assert_eq!(ran.code, 0, "{}", ran.err);
     assert_eq!(answer["isError"], true);
-    assert!(text(&answer).contains(said), "{}", text(&answer));
-    assert_eq!(text(&answer).contains(&missing), said == "settings do not read", "{}", text(&answer));
+    assert!(text(&answer).contains("settings do not read"), "{}", text(&answer));
+    assert!(text(&answer).contains(&missing), "{}", text(&answer));
   }
 }
 
-// "settings that do not read answer an error naming their path"
+// "a generate call whose arguments do not read answers what is wanting, and reads no settings"
 #[test]
-fn settings_that_do_not_read_answer_an_error() {
-  let (env, missing) = env_without_settings("unread");
-  let ran = tool(&call(json!({})).to_string(), &env);
+fn the_generate_entry_refuses_arguments_that_do_not_read() {
+  let (env, missing) = env_without_settings("generate");
+  let ran = tool(&call_entry(GENERATE_ENTRY, json!({ "text": "hi" })).to_string(), &env);
   let answer = ran.answer();
 
   assert_eq!(ran.code, 0, "{}", ran.err);
   assert_eq!(answer["isError"], true);
-  assert!(text(&answer).contains("settings do not read"), "{}", text(&answer));
-  assert!(text(&answer).contains(&missing), "{}", text(&answer));
+  assert!(text(&answer).contains("voiceName"), "{}", text(&answer));
+  assert!(!text(&answer).contains(&missing), "{}", text(&answer));
 }
 
 // "it serves no resources, and a kind it does not answer ends the call unclean"

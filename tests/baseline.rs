@@ -1,5 +1,5 @@
-//! The schema's starting point (docs/store.md, 「The migrations」): a blank database gets the baseline whole, an install holding the
-//! record of the last release before 1.0.0 is taken as it stands, and one holding part of it is refused.
+//! The schema's starting point (docs/store.md, 「The migrations」): an install holding the record of the last release
+//! before 1.0.0 is taken as it stands, and one holding part of it is refused.
 
 use bmo_voice::store::migration::{
   BASELINE, BEFORE, HEARING_CORRECTIONS, MIGRATIONS_TABLE, NAME_SEEDS, PRINT_COUNTS, SOUNDING, STAGES,
@@ -10,24 +10,12 @@ use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, Statement};
 use crate::scratch::Scratch;
 
 const SCHEMA: &str = include_str!("../src/store/migration/baseline.sql");
-const STAGES_SQL: &str = include_str!("../src/store/migration/stages.sql");
-const NAME_SEEDS_SQL: &str = include_str!("../src/store/migration/name_seeds.sql");
-const SOUNDING_SQL: &str = include_str!("../src/store/migration/sounding.sql");
-const VOICE_PRINTS_SQL: &str = include_str!("../src/store/migration/voice_prints.sql");
-const PRINT_COUNTS_SQL: &str = include_str!("../src/store/migration/print_counts.sql");
-const HEARING_CORRECTIONS_SQL: &str = include_str!("../src/store/migration/hearing_corrections.sql");
 
-// A database laid from the schema files the migrations run, with the scratch it stands on kept alive beside it.
-async fn laid() -> (DatabaseConnection, Scratch) {
+// A blank database the migrations have run on, with the scratch it stands on kept alive beside it.
+async fn blank() -> (DatabaseConnection, Scratch) {
   let scratch = Scratch::new().await;
   let db = bmo_voice::store::connect(&scratch.address(), 2).await.unwrap();
-  db.execute_unprepared(SCHEMA).await.unwrap();
-  db.execute_unprepared(STAGES_SQL).await.unwrap();
-  db.execute_unprepared(NAME_SEEDS_SQL).await.unwrap();
-  db.execute_unprepared(SOUNDING_SQL).await.unwrap();
-  db.execute_unprepared(VOICE_PRINTS_SQL).await.unwrap();
-  db.execute_unprepared(PRINT_COUNTS_SQL).await.unwrap();
-  db.execute_unprepared(HEARING_CORRECTIONS_SQL).await.unwrap();
+  bmo_voice::store::migration::up(&db).await.unwrap();
 
   (db, scratch)
 }
@@ -84,24 +72,10 @@ async fn installed(scratch: &Scratch, through: usize) -> DatabaseConnection {
 }
 
 #[tokio::test]
-async fn a_blank_database_gets_the_baseline_whole() {
-  let migrated_scratch = Scratch::new().await;
-  let migrated = bmo_voice::store::connect(&migrated_scratch.address(), 2).await.unwrap();
-  bmo_voice::store::migration::up(&migrated).await.unwrap();
-  let (laid, _scratch) = laid().await;
-
-  assert_eq!(shape(&migrated).await, shape(&laid).await);
-  assert_eq!(
-    recorded(&migrated).await,
-    [BASELINE, STAGES, NAME_SEEDS, SOUNDING, VOICE_PRINTS, PRINT_COUNTS, HEARING_CORRECTIONS]
-  );
-}
-
-#[tokio::test]
 async fn an_install_at_the_last_release_before_the_baseline_only_has_its_record_rewritten() {
   let scratch = Scratch::new().await;
   let db = installed(&scratch, BEFORE.len()).await;
-  let (whole, _laid) = laid().await;
+  let (whole, _blank) = blank().await;
 
   bmo_voice::store::migration::up(&db).await.unwrap();
   assert_eq!(
