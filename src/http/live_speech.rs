@@ -13,10 +13,8 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::speech_api::{self, TIMING};
-use super::{
-  Refused, Served, body_of, line_language, query_of, served_voice, unspeakable, within_bounds,
-  within_passage,
-};
+use super::syntheses::{line_language, served_voice, unspeakable, within_bounds, within_passage};
+use super::{Refused, Served, body_of, query_of};
 use crate::context::Context;
 use crate::policy::POLICY;
 use crate::script::spoken;

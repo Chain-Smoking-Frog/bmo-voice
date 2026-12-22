@@ -13,7 +13,8 @@ use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::Response;
 use serde_json::{Value, json};
 
-use super::{Refused, Served, body_of, within_bounds, within_passage};
+use super::syntheses::{within_bounds, within_passage};
+use super::{Refused, Served, body_of};
 use crate::context::Context;
 use crate::speech::node::{self, NodeShell, Piece};
 use crate::speech::{api, card};
