@@ -43,11 +43,12 @@ class BundleTest(unittest.TestCase):
         self.assertEqual(reading.sentences("[laugh] See <|im_end|> note [1]."), ["laugh See im_end note 1."])
 
     def test_names_are_respelled_in_the_script_of_their_sentence_as_whole_words(self) -> None:
-        names = [{"written": "XY", "latin": "Exwhy", "other": "ω"}, {"written": "Has", "latin": "Haas", "address": True}]
+        names = [{"written": "XY", "latin": "Exwhy"}, {"written": "42", "latin": "Answer", "other": "4-2"},
+                 {"written": "Has", "latin": "Haas", "address": True}]
 
         self.assertEqual(reading.sentences("Ask XY and XYZ. Has he seen it? Hey, Has! Has, look.", names),
                          ["Ask Exwhy and XYZ.", "Has he seen it?", "Hey, Haas!", "Haas, look."])
-        self.assertEqual(reading.sentences("XY ααα ααα.", names), ["ω ααα ααα."])
+        self.assertEqual(reading.sentences("42 1111, 421.", names), ["4-2 1111, 421."])
         self.assertEqual(reading.bundles("XY.", names), [["Exwhy."]])
 
     def test_a_breath_goes_in_once_enough_has_been_said_since_the_last(self) -> None:
@@ -58,8 +59,8 @@ class BundleTest(unittest.TestCase):
         self.assertEqual(said, [latin[0], latin[1], f"[inhale] {latin[2]}", latin[3]])
         self.assertEqual(since, 4)
         self.assertEqual(reading.breathed(["E."], 40)[0], ["[inhale] E."])
-        # A script that is not Latin breathes after half as much.
-        other = "α" * 4 + "."
+        # What has no Latin letters breathes after half as much.
+        other = "1111."
         self.assertEqual(reading.breathed([other], 20)[0], [f"[inhale] {other}"])
         self.assertEqual(reading.breathed(["E."], 20)[0], ["E."])
 
