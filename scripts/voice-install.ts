@@ -10,7 +10,7 @@
 //
 // The current voice speaks wherever nothing names another; `--use <name>` moves the mark and copies nothing, and a
 // retired voice is refused. An agent whose registration names a voice of its own speaks in that one, which is the
-// registration's to change. `--prompt` and `--prompt-en` are refused: no served voice takes a continuation prompt.
+// registration's to change.
 //
 //   bun scripts/voice-install.ts
 //   bun scripts/voice-install.ts --add <name> --checkpoint <dir> [--dry-run]
@@ -32,8 +32,6 @@ const argValue = (name: string): string | null => {
 const dryRun = args.includes("--dry-run");
 const use = argValue("--use");
 const added = argValue("--add");
-const promptOf = argValue("--prompt");
-const promptEnOf = argValue("--prompt-en");
 
 async function list(): Promise<void> {
   for (const row of await store().voices()) {
@@ -52,10 +50,6 @@ async function refuseUnknown(name: string): Promise<never> {
 function refuse(why: string): never {
   console.error(`voice-install: ${why}`);
   process.exit(1);
-}
-
-if (promptOf !== null || promptEnOf !== null) {
-  refuse("no served voice takes a continuation prompt (docs/voice-plan.md, 「The voices」)");
 }
 
 if (use !== null) {
@@ -140,8 +134,7 @@ if (added !== null) {
     process.exit(0);
   }
 
-  // A speech API's voice takes no clip, guidance, steps or delivery, so those columns stand empty.
-  await store().seedVoice({ name: added, checkpoint, reference: "", cfg: 0, steps: 0, style: "", seed: 0, prompts: {}, bySentence: true, current }, nowSeconds());
+  await store().seedVoice({ name: added, checkpoint, current }, nowSeconds());
 }
 
 await list();

@@ -6,35 +6,11 @@ import { settings } from "./settings";
 // and the voice node list, in the voice's database at the address the settings name. The service runs the
 // migrations that make them; the scripts only read and write rows.
 
-// The languages a voice may carry a continuation prompt for: the two a line's stretches are told apart as
-// (docs/voice-plan.md, 「Which sentences are English」).
-export type VoiceLanguage = "ko" | "en";
-
-// A continuation prompt: the path of a clip of the voice speaking one language, and the words the clip says.
-// Every piece in that language is spoken as what comes next after it.
-export interface VoicePrompt {
-  clip: string;
-  words: string;
-}
-
-// A voice's continuation prompts by language; a language it has none for is absent.
-export type VoicePrompts = Partial<Record<VoiceLanguage, VoicePrompt>>;
-
-// One voice on the table: its folder, and the settings a retired voice was spoken with. `current` is the one that
+// One voice on the table: its name and its folder, whose `voice.toml` says its engine. `current` is the one that
 // speaks where nothing names another; exactly one row carries it.
 export interface VoiceRow {
   name: string;
-  // The voice's folder: its `voice.toml` says its engine.
   checkpoint: string;
-  // A retired VoxCPM2 voice's reference clip, its guidance and its steps; empty and naught on a served voice.
-  reference: string;
-  cfg: number;
-  steps: number;
-  // A retired voice's delivery instruction, seed, continuation prompts and whether it spoke a sentence at a time.
-  style: string;
-  seed: number;
-  prompts: VoicePrompts;
-  bySentence: boolean;
   current: boolean;
 }
 
@@ -46,65 +22,23 @@ export interface VoiceName {
   en: string;
 }
 
-// Where each language's prompt stands in a row: its clip's column and its words' column, each empty where the
-// voice has none.
-const PROMPT_COLUMNS: Record<VoiceLanguage, { clip: string; words: string }> = {
-  ko: { clip: "prompt_clip", words: "prompt_words" },
-  en: { clip: "prompt_en_clip", words: "prompt_en_words" },
-};
-const LANGUAGES = Object.keys(PROMPT_COLUMNS) as VoiceLanguage[];
-
 type StoredVoice = Record<string, unknown>;
 
-// A pair with either half filled is read as it stands.
 function voiceRow(row: StoredVoice): VoiceRow {
-  const prompts: VoicePrompts = {};
-
-  for (const language of LANGUAGES) {
-    const clip = String(row[PROMPT_COLUMNS[language].clip] ?? "");
-    const words = String(row[PROMPT_COLUMNS[language].words] ?? "");
-
-    if (clip !== "" || words !== "") {
-      prompts[language] = { clip, words };
-    }
-  }
-
-  return {
-    name: String(row.name),
-    checkpoint: String(row.checkpoint),
-    reference: String(row.reference),
-    cfg: Number(row.cfg),
-    steps: Number(row.steps),
-    style: String(row.style),
-    seed: Number(row.seed),
-    prompts,
-    bySentence: Number(row.by_sentence) === 1,
-    current: Number(row.current) === 1,
-  };
+  return { name: String(row.name), checkpoint: String(row.checkpoint), current: Number(row.current) === 1 };
 }
 
 export class VoiceStore {
   constructor(private readonly sql: SQL) {}
 
-  // A voice put on the table unless one of its name is there already, whose settings then stand.
+  // A voice put on the table unless one of its name is there already, whose row then stands. The columns only a
+  // retired voice was spoken with are written empty, and a sentence at a time.
   async seedVoice(row: VoiceRow, at: number): Promise<void> {
-    await this.sql.begin(async (tx) => {
-      const inserted = await tx`
-        INSERT INTO voices (name, checkpoint, reference, cfg, steps, style, seed, by_sentence, current, set_at)
-        VALUES (${row.name}, ${row.checkpoint}, ${row.reference}, ${row.cfg}, ${row.steps}, ${row.style}, ${row.seed},
-          ${row.bySentence ? 1 : 0}, ${row.current ? 1 : 0}, ${at})
-        ON CONFLICT (name) DO NOTHING
-      `;
-
-      if (inserted.count > 0) {
-        for (const language of LANGUAGES) {
-          const { clip, words } = PROMPT_COLUMNS[language];
-          const prompt = row.prompts[language];
-
-          await tx.unsafe(`UPDATE voices SET ${clip} = $1, ${words} = $2 WHERE name = $3`, [prompt?.clip ?? "", prompt?.words ?? "", row.name]);
-        }
-      }
-    });
+    await this.sql`
+      INSERT INTO voices (name, checkpoint, reference, cfg, steps, by_sentence, current, set_at)
+      VALUES (${row.name}, ${row.checkpoint}, '', 0, 0, 1, ${row.current ? 1 : 0}, ${at})
+      ON CONFLICT (name) DO NOTHING
+    `;
   }
 
   // The voice that speaks where nothing names another, or null where no row is current.
@@ -140,14 +74,6 @@ export class VoiceStore {
 
       return true;
     });
-  }
-
-  // A voice's continuation prompt in one language rewritten; null leaves that language with none.
-  async setVoicePrompt(name: string, language: VoiceLanguage, prompt: VoicePrompt | null, at: number): Promise<boolean> {
-    const { clip, words } = PROMPT_COLUMNS[language];
-    const changed = await this.sql.unsafe(`UPDATE voices SET ${clip} = $1, ${words} = $2, set_at = $3 WHERE name = $4`, [prompt?.clip ?? "", prompt?.words ?? "", at, name]);
-
-    return changed.count > 0;
   }
 
   // How the names a voice says are read aloud.

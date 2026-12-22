@@ -280,8 +280,7 @@ A live hearing (`POST /hearings`) is corrected by the hearing corrections (`docs
   API knows them, and `key_file?`, the file under the data root's `env/` whose key is sent as the bearer.
 - **The voices table says which one speaks** (`docs/store.md`): one row per voice, at most one current. The current
   voice is the chat agent's where its registration names none.
-- **No served voice takes a continuation prompt.** `--prompt` and `--prompt-en` are refused; the prompt columns
-  stand only on the retired VoxCPM2 rows.
+- **No served voice takes a continuation prompt.** The prompt columns stand only on the retired VoxCPM2 rows.
 - **A voice joins by name:** `scripts/voice-install.ts --add <name> --checkpoint <dir>` copies its folder's
   `voice.toml` under the voices folder and adds a row, the current one where the table held none and not current
   otherwise. A folder whose `voice.toml` names an engine the policy does not is refused, as is one whose `[speech]`
