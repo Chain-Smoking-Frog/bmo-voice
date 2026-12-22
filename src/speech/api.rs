@@ -123,7 +123,7 @@ pub async fn speak(
   format: SoundFormat,
 ) -> Result<Answering, Unspoken> {
   let body = line.body(format);
-  let url = format!("{}/v1/audio/speech", address.trim_end_matches('/'));
+  let url = speech_url(address, "/v1/audio/speech");
   let opened = async {
     let client = road_client(address).map_err(|why| unanswered(why.to_string()))?;
     let mut request = client.post(&url).json(&body);
@@ -136,13 +136,7 @@ pub async fn speak(
     let status = answer.status();
 
     if !status.is_success() {
-      let said = answer.text().await.unwrap_or_default();
-      let said: String = said.trim().chars().take(MOST_SAID).collect();
-
-      return Err(Unspoken {
-        status: Some(status),
-        why: format!("the speech API at {address} answered {status}: {said}"),
-      });
+      return Err(refusal(address, status, &answer.text().await.unwrap_or_default()));
     }
 
     let timing = answer
@@ -158,15 +152,11 @@ pub async fn speak(
         Some(Err(why)) => {
           return Err(unanswered(format!("the speech API at {address} broke off its answer: {why}")));
         }
-        None => return Err(unanswered(format!("the speech API at {address} answered with no sound"))),
+        None => return Err(no_sound(address)),
       }
     };
 
-    if format == SoundFormat::Opus && !first.starts_with(b"OggS") {
-      return Err(unanswered(format!(
-        "the speech API at {address} answered {status} with no Ogg/Opus sound"
-      )));
-    }
+    held_to_ogg(address, format, &first, Some(status))?;
 
     Ok(Answering {
       timing,
@@ -176,12 +166,7 @@ pub async fn speak(
     })
   };
 
-  clocks.within(clocks.speech_answer, opened).await.unwrap_or_else(|| {
-    Err(unanswered(format!(
-      "the speech API at {address} did not answer within {}",
-      node::span(clocks.speech_answer)
-    )))
-  })
+  in_time(clocks, address, opened).await
 }
 
 /// A speech API's answer whose first sound is there: the server's own timing header where it sent one, the first bytes,
@@ -248,7 +233,7 @@ pub async fn speak_stream(
   format: SoundFormat,
 ) -> Result<Sound, Unspoken> {
   let body = line.body(format);
-  let url = format!("{}/v1/audio/speech", address.trim_end_matches('/'));
+  let url = speech_url(address, "/v1/audio/speech");
   let mut rest = node::speech_stream(node, "POST", &url, Some(node::Sent::json(&body)));
   let mut timing = None;
 
@@ -258,21 +243,15 @@ pub async fn speak_stream(
       Some(Ok(Piece::Data(bytes))) => break bytes,
       Some(Ok(Piece::Refused { status, said })) => {
         let status = StatusCode::from_u16(status).map_err(|why| silent(address, why))?;
-        let said: String = said.trim().chars().take(MOST_SAID).collect();
 
-        return Err(Unspoken {
-          status: Some(status),
-          why: format!("the speech API at {address} answered {status}: {said}"),
-        });
+        return Err(refusal(address, status, &said));
       }
       Some(Err(why)) => return Err(silent(address, why)),
-      None => return Err(unanswered(format!("the speech API at {address} answered with no sound"))),
+      None => return Err(no_sound(address)),
     }
   };
 
-  if format == SoundFormat::Opus && !first.starts_with(b"OggS") {
-    return Err(unanswered(format!("the speech API at {address} answered with no Ogg/Opus sound")));
-  }
+  held_to_ogg(address, format, &first, None)?;
 
   Ok(Sound {
     timing,
@@ -301,7 +280,7 @@ pub async fn hear(
   language: Option<&str>,
 ) -> Result<Vec<u8>, Unspoken> {
   let query = language.map(|language| format!("?language={language}")).unwrap_or_default();
-  let url = format!("{}/v1/audio/transcriptions{query}", address.trim_end_matches('/'));
+  let url = speech_url(address, &format!("/v1/audio/transcriptions{query}"));
   let body = node::Sent {
     kind: "audio/wav",
     bytes: sound,
@@ -315,12 +294,7 @@ pub async fn hear(
     said_well(address, status, body)
   };
 
-  clocks.within(clocks.speech_answer, asked).await.unwrap_or_else(|| {
-    Err(unanswered(format!(
-      "the speech API at {address} did not answer within {}",
-      node::span(clocks.speech_answer)
-    )))
-  })
+  in_time(clocks, address, asked).await
 }
 
 // A 2xx answer's body, any other status being the refusal it is.
@@ -329,12 +303,7 @@ fn said_well(address: &str, status: StatusCode, body: Vec<u8>) -> Result<Vec<u8>
     return Ok(body);
   }
 
-  let said: String = String::from_utf8_lossy(&body).trim().chars().take(MOST_SAID).collect();
-
-  Err(Unspoken {
-    status: Some(status),
-    why: format!("the speech API at {address} answered {status}: {said}"),
-  })
+  Err(refusal(address, status, &String::from_utf8_lossy(&body)))
 }
 
 /// The models the speech server at `address` on a node names, as its `GET /v1/models` lists them.
@@ -372,7 +341,7 @@ async fn answered(
   node: &NodeShell,
   path: &str,
 ) -> Result<(StatusCode, Vec<u8>), Unspoken> {
-  let url = format!("{}{path}", address.trim_end_matches('/'));
+  let url = speech_url(address, path);
   let asked = async {
     let (status, body) = node::speech_on_node(node, "GET", &url, None)
       .await
@@ -382,14 +351,58 @@ async fn answered(
     Ok((status, said_well(address, status, body)?))
   };
 
-  clocks.within(clocks.speech_answer, asked).await.unwrap_or_else(|| {
+  in_time(clocks, address, asked).await
+}
+
+fn silent(address: &str, why: impl std::fmt::Display) -> Unspoken {
+  unanswered(format!("the speech API at {address} did not answer: {why}"))
+}
+
+fn speech_url(address: &str, path: &str) -> String {
+  format!("{}{path}", address.trim_end_matches('/'))
+}
+
+fn refusal(address: &str, status: StatusCode, said: &str) -> Unspoken {
+  let said: String = said.trim().chars().take(MOST_SAID).collect();
+
+  Unspoken {
+    status: Some(status),
+    why: format!("the speech API at {address} answered {status}: {said}"),
+  }
+}
+
+fn no_sound(address: &str) -> Unspoken {
+  unanswered(format!("the speech API at {address} answered with no sound"))
+}
+
+// A sound asked as Opus opens on an Ogg page; `status` is named where the call saw it.
+fn held_to_ogg(
+  address: &str,
+  format: SoundFormat,
+  first: &[u8],
+  status: Option<StatusCode>,
+) -> Result<(), Unspoken> {
+  if format != SoundFormat::Opus || first.starts_with(b"OggS") {
+    return Ok(());
+  }
+
+  let status = status.map(|status| format!("{status} ")).unwrap_or_default();
+
+  Err(unanswered(format!(
+    "the speech API at {address} answered {status}with no Ogg/Opus sound"
+  )))
+}
+
+// What a call of the speech API came to within the speech answer's clock.
+async fn in_time<T>(
+  clocks: &Clocks,
+  address: &str,
+  call: impl Future<Output = Result<T, Unspoken>>,
+) -> Result<T, Unspoken> {
+  clocks.within(clocks.speech_answer, call).await.unwrap_or_else(|| {
     Err(unanswered(format!(
       "the speech API at {address} did not answer within {}",
       node::span(clocks.speech_answer)
     )))
   })
-}
-
-fn silent(address: &str, why: impl std::fmt::Display) -> Unspoken {
-  unanswered(format!("the speech API at {address} did not answer: {why}"))
 }

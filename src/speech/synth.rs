@@ -78,7 +78,7 @@ async fn call_entry(settings: &Settings, entry: &str, arguments: Value) -> Resul
 
 /// A wav written out as OGG/Opus by the voice's `voice/encoder` entry, which loads no model.
 pub async fn encode(wav: &Path, out: &Path, settings: &Settings) -> Result<(), String> {
-  answered(call_entry(settings, "voice/encoder", json!({ "from_wav": wav, "out": out })).await)
+  answered(call_entry(settings, "voice/encoder", json!({ "from_wav": wav, "out": out })).await).map(drop)
 }
 
 // An answer's text, a piece a line; a piece that carries no text is refused, naming it.
@@ -96,12 +96,12 @@ fn said(answer: &Value) -> Result<Vec<String>, String> {
     .collect()
 }
 
-// What a call of the voice's entries came to: done, or its failure as the entry gave it.
-fn answered(called: Result<Value, String>) -> Result<(), String> {
+// What a call of the voice's entries came to: its answer, or its failure as the entry gave it.
+fn answered(called: Result<Value, String>) -> Result<Value, String> {
   let answer = called?;
 
   if answer["isError"] != true {
-    return Ok(());
+    return Ok(answer);
   }
 
   Err(said(&answer)?.join("\n").trim_start_matches("ERROR: ").to_owned())
@@ -143,12 +143,9 @@ pub fn ogg_opus_seconds(bytes: &[u8]) -> Option<f64> {
 
 /// Spoken files taken down in one language: what was heard, each file's words in the order given, one to a line.
 pub async fn transcribe(language: &str, files: &[String], settings: &Settings) -> Result<String, String> {
-  let answer =
-    call_entry(settings, "voice/transcriber", json!({ "language": language, "files": files })).await?;
-
-  if answer["isError"] == true {
-    return Err(said(&answer)?.join("\n").trim_start_matches("ERROR: ").to_owned());
-  }
+  let answer = answered(
+    call_entry(settings, "voice/transcriber", json!({ "language": language, "files": files })).await,
+  )?;
 
   let heard = answer["structuredContent"]["heard"]
     .as_array()
