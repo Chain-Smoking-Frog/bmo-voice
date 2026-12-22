@@ -1,7 +1,7 @@
 {
   "data/ko/speech-check.toml": 3,
   "scripts/lib/hangul.ts": 1,
-  "src/script/spoken.rs": 5,
+  "src/script/spoken.rs": 3,
   "src/studio/export.rs": 3,
   "src/studio/records.rs": 1,
   "src/studio/review.rs": 2,
@@ -9,7 +9,7 @@
   "tests/briefings.rs": 2,
   "tests/hearing_corrections.rs": 5,
   "tests/script_convert.rs": 121,
-  "tests/script_figures.rs": 22,
+  "tests/script_figures.rs": 1,
   "tests/spoken_kept_words.rs": 48,
   "tests/spoken_numbers.rs": 38,
   "tests/spoken_words.rs": 102,
