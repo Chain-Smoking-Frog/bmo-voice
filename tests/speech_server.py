@@ -503,7 +503,8 @@ class Arbiter:
         self._lock = threading.Lock()
         self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), self._handler())
         self.port = self.server.server_address[1]
-        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        # Polled often, so stopping it waits for no half a second.
+        threading.Thread(target=self.server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
 
     def stop(self) -> None:
         self.server.shutdown()
@@ -1050,7 +1051,9 @@ def tables(reading: dict, effect: dict) -> str:
                    for name, fields in whole.items())
 
 
-class SpeechServerTest(unittest.TestCase):
+class ServerCase(unittest.TestCase):
+    """The server stood up on stand-ins in a folder of its own, and what the cases ask and read of it."""
+
     def setUp(self) -> None:
         self.servers: list[subprocess.Popen] = []
         self.arbiters: list[Arbiter] = []
@@ -1085,6 +1088,9 @@ class SpeechServerTest(unittest.TestCase):
         token.chmod(0o600)
 
     def tearDown(self) -> None:
+        self.take_down()
+
+    def take_down(self) -> None:
         for process in self.servers:
             os.killpg(process.pid, signal.SIGKILL)
             process.wait()
@@ -1256,6 +1262,318 @@ class SpeechServerTest(unittest.TestCase):
         self.assertTrue(until(lambda: any(one.get("card") for one in self.loads())),
                         "the server never took the card")
 
+    def hear(self, sound: bytes, query: str = "?language=ko", token: str = TOKEN) -> tuple[int, dict]:
+        request = urllib.request.Request(f"{self.address}/v1/audio/transcriptions{query}", data=sound,
+                                         headers={"Content-Type": "audio/wav", "Authorization": f"Bearer {token}"})
+
+        try:
+            with urllib.request.urlopen(request) as answer:
+                return answer.status, json.loads(answer.read())
+        except urllib.error.HTTPError as refused:
+            with refused:
+                return refused.code, json.loads(refused.read())
+
+    def spoken(self, seconds: float = 1.5, level: float = 0.2) -> bytes:
+        """A stereo 48 kHz WAV of this length and level, so the server has to mix and resample it."""
+        wav = io.BytesIO()
+        sf.write(wav, np.full((int(48_000 * seconds), 2), level, dtype=np.float32), 48_000, format="WAV")
+
+        return wav.getvalue()
+
+    def hearings(self) -> list[tuple[int, str]]:
+        """Every hearing but the card hearer's own warming, with the device it was made on."""
+        return [(one["hearing"], one["on"]) for one in self.asked()
+                if "hearing" in one and not (one["prompt"] == "<turn>" and one["hearing"] == 16_000)]
+
+
+class StandingServerTest(ServerCase):
+    """Cases that only ask of one server: it is started once, warmed on the card, and each case finds nothing yet
+    recorded as asked of its stand-ins."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.standing = cls()
+        ServerCase.setUp(cls.standing)
+        cls.addClassCleanup(cls.standing.take_down)
+        cls.standing.start()
+
+        for said in ("the card reader stands", "the card hearer stands"):
+            cls.standing.assertTrue(cls.standing.journalled(said), said)
+
+    def setUp(self) -> None:
+        for name in ("room", "voices", "log", "address", "lines", "arbiter"):
+            setattr(self, name, getattr(self.standing, name))
+
+        self.log.write_text("")
+
+    def tearDown(self) -> None:
+        pass
+
+    def test_a_call_without_the_token_is_refused(self) -> None:
+        for token in (None, "another"):
+            self.assert_refused(self.call("/v1/voices", token=token), 401, "unauthorized")
+            self.assert_refused(self.call("/v1/audio/speech", {"model": "supertonic-rvc"}, token), 401,
+                                "unauthorized")
+            self.assert_refused(self.call("/v1/card", {"use": False}, token), 401, "unauthorized")
+
+    def test_only_an_installed_voice_and_the_servers_own_model_are_spoken(self) -> None:
+        self.assert_refused(self.speak(voice="nobody"), 404, "voice-not-installed")
+        self.assert_refused(self.speak(voice="../voices/tester"), 404, "voice-not-installed")
+        self.assert_refused(self.speak(model="fish-s2-pro"), 400, "unknown-model")
+        self.assert_refused(self.speak(response_format="mp3"), 400, "unsupported-format")
+        self.assert_refused(self.speak(input="A # sign."), 400, "unsayable-input")
+        self.assertEqual((self.reads(), self.converts()), ([], []))
+
+    def test_a_long_first_sentence_is_cut_at_its_comma_for_the_first_piece(self) -> None:
+        self.assertEqual(self.speak(input="a" * 50 + ", " + "b" * 40 + ".")[0], 200)
+
+        self.assertEqual(self.reads(), ["a" * 50 + ",", "b" * 40 + "."])
+
+    def test_short_sentences_are_read_together(self) -> None:
+        self.assertEqual(self.speak(input="One. Two!\nThree?")[0], 200)
+
+        self.assertEqual(self.reads(), ["One. Two! Three?"])
+
+    def test_the_first_piece_holds_60_characters_and_each_later_one_120(self) -> None:
+        # Joined by a space: 60 then 120 characters, then a pair one past 120; the last line is one past 60.
+        first, second = ["a" * 29 + ".", "b" * 28 + "."], ["c" * 59 + ".", "d" * 58 + "."]
+        third, fourth = "e" * 60 + ".", "f" * 58 + "."
+
+        self.assertEqual(self.speak(input=" ".join([*first, *second, third, fourth]))[0], 200)
+        self.assertEqual(self.speak(input="g" * 29 + ". " + "h" * 29 + ".")[0], 200)
+
+        self.assertEqual(self.reads(), [" ".join(first), " ".join(second), third, fourth,
+                                        "g" * 29 + ".", "h" * 29 + "."])
+
+    def test_a_sentence_too_long_to_read_whole_is_read_in_parts(self) -> None:
+        self.assertEqual(self.speak(input="word " * 120)[0], 200)
+        self.assertEqual(len(self.converts()), 5)
+
+    def test_silence_is_heard_as_nothing(self) -> None:
+        status, heard = self.hear(self.spoken(level=0.001))
+
+        self.assertEqual((status, heard["text"], heard["seconds"]), (200, "", 1.5))
+        self.assertEqual(self.hearings(), [])
+
+    def test_what_cannot_be_heard_is_refused(self) -> None:
+        for answered, status, code in (
+            (self.hear(b"not a sound"), 400, "bad-request"),
+            (self.hear(self.spoken(), "?language=xx"), 400, "bad-request"),
+            (self.hear(self.spoken(), "?prompt=a"), 400, "bad-request"),
+            (self.hear(self.spoken(), token="another"), 401, "unauthorized"),
+        ):
+            self.assertEqual((answered[0], answered[1]["error"]["code"]), (status, code))
+
+
+class SpeakingTest(ServerCase):
+    """Lines spoken: the voices read, the pieces a line is cut into and the sound streamed."""
+
+    def test_a_line_is_a_chunked_48_khz_opus_with_each_piece_shifted_to_the_voices_pitch(self) -> None:
+        self.start()
+        self.wait_card()
+        status, kind, sound = self.speak()
+
+        self.assertEqual((status, kind), (200, "audio/ogg"), sound)
+
+        with sf.SoundFile(io.BytesIO(sound)) as heard:
+            self.assertEqual((heard.format, heard.subtype, heard.samplerate), ("OGG", "OPUS", 48_000))
+            # Two pieces of a tenth of a second each cut of their silence, and the pause between them.
+            self.assertAlmostEqual(len(heard) / heard.samplerate, 0.45, delta=0.03)
+
+        self.assertEqual(self.loads(), [{"load": str((self.voices / "tester/model.pth").resolve()), "card": False},
+                                        {"load": str((self.voices / "tester/model.pth").resolve()), "card": True}])
+        first, second = self.converts()
+        self.assertEqual(first, second)
+        self.assertEqual(first, {
+            "card": True, "lock_free": False, "index": str((self.voices / "tester/model.index").resolve()),
+            "proposed_pitch": True, "proposed_pitch_threshold": 210.5, "index_rate": 0.6, "protect": 0.33,
+            "f0_method": "rmvpe", "embedder_model": "contentvec", "curve": CURVE,
+        })
+        self.assertEqual({one["speed"] for one in self.asked() if "read" in one}, {1.05})
+
+    def test_a_voice_is_read_at_its_speed_and_converted_with_its_intonation(self) -> None:
+        shutil.rmtree(self.voices / "tester")
+        self.install("tester", "speed = 1.2\nintonation = 2.0\n")
+        self.start()
+        self.wait_reader()
+
+        self.assertEqual(self.speak(input="One.")[0], 200)
+        self.assertEqual(self.call("/v1/card", {"use": False})[0], 200)
+        self.assertEqual(self.speak(input="Two.")[0], 200)
+
+        self.assertEqual(self.read_on(), [("One.", True), ("Two.", False)])
+        # The card reader's warming is among the reads.
+        self.assertIn("Ready.", self.logged("read"))
+        self.assertEqual(set(self.logged("speed")), {1.2})
+        expected = intonation.widened(np.array(CURVE), 2.0).tolist()
+        self.assertEqual(self.logged("curve"), [expected, expected])
+
+    def test_a_voice_whose_speed_or_intonation_is_out_of_range_is_no_voice(self) -> None:
+        refused = ("speed = 0.5", "speed = 2.5", "speed = nan", 'speed = "fast"', "intonation = 0",
+                   "intonation = 3.5", "intonation = true")
+
+        for at, line in enumerate(refused):
+            self.install(f"refused{at}", f"{line}\n")
+
+        self.install("widest", "speed = 2\nintonation = 3\n")
+        self.start()
+
+        self.assertEqual(json.loads(self.call("/v1/voices")[2]), {"voices": ["tester", "widest"]})
+
+    def test_the_first_sound_arrives_while_a_later_sentence_is_still_being_made(self) -> None:
+        self.start()
+        self.wait_card()
+
+        connection, answer = self.open_stream(f"{ONE} {TWO_HELD} {THREE}")
+        heard = answer.read(1)
+        self.assertTrue(until(lambda: any(HELD in one for one in self.reads())))
+
+        self.assertTrue(heard, "no byte of the stream arrived while the second sentence was held")
+        self.assertEqual(answer.headers["Content-Type"], "audio/ogg")
+        self.assertEqual(answer.headers["Transfer-Encoding"], "chunked")
+        timing = json.loads(answer.headers["Speech-Timing"])
+        self.assertEqual(timing["device"], "card")
+        for stage in ("queueMs", "readMs", "convertMs", "firstMs"):
+            self.assertIsInstance(timing[stage], int)
+
+        self.release.touch()
+        rest = answer.read()
+        connection.close()
+
+        with sf.SoundFile(io.BytesIO(heard + rest)) as stream:
+            # Three pieces of a tenth of a second and the two pauses between them.
+            self.assertAlmostEqual(len(stream) / stream.samplerate, 0.8, delta=0.03)
+
+    def test_the_models_are_read_once_whatever_the_lines(self) -> None:
+        self.start()
+        self.wait_card()
+
+        self.assertEqual(self.speak(input="One.")[0], 200)
+        self.assertEqual(self.speak(input="Two.")[0], 200)
+
+        self.assertEqual(len(self.loads()), 2)
+        self.assertEqual([one["card"] for one in self.converts()], [True, True])
+
+    def test_a_voice_with_whole_reading_and_effect_tables_is_spoken(self) -> None:
+        self.install("tester", tables({"names": '[{written = "XY", latin = "Exwhy", address = true}]'}, {}))
+        self.write("voices/tester/reference.wav", "clip")
+        self.start()
+
+        self.assertEqual(json.loads(self.call("/v1/voices")[2]), {"voices": ["tester"]})
+        self.assertEqual(self.speak()[0], 200)
+
+    def test_a_voice_whose_reading_or_effect_is_not_whole_and_in_range_is_no_voice(self) -> None:
+        refused = [({name: value}, {}) for name, value in (
+            ("reference_words", '" "'), ("temperature", "0.05"), ("temperature", "1.5"), ("temperature", "nan"),
+            ("top_p", "0"), ("top_p", '"high"'), ("breaths", "1"), ("gain_db", "25"), ("gain_db", None))]
+        refused += [({}, {name: value}) for name, value in (
+            ("filter", '""'), ("delay_ms", "-1"), ("delay_ms", "501"), ("gain_db", "-25"), ("low_db", "-91"),
+            ("high_db", "1"), ("low_db", "-30"), ("hold_ms", "inf"), ("hold_ms", None))]
+
+        for at, (reading, effect) in enumerate(refused):
+            self.install(f"refused{at}", tables(reading, effect))
+            self.write(f"voices/refused{at}/reference.wav", "clip")
+
+        for at, names in enumerate(('"XY"', '[{written = "XY"}]', '[{latin = "Exwhy"}]', '[{written = "XY", latin = ""}]',
+                                    '[{written = "XY", latin = "Exwhy", address = 1}]'), len(refused)):
+            self.install(f"refused{at}", tables({"names": names}, {}))
+            self.write(f"voices/refused{at}/reference.wav", "clip")
+
+        self.install("unclipped", tables({}, {}))
+        self.start()
+
+        self.assertEqual(json.loads(self.call("/v1/voices")[2]), {"voices": ["tester"]})
+
+    def test_a_folder_put_among_the_voices_is_a_voice_from_then_on(self) -> None:
+        self.start()
+
+        self.assertEqual(json.loads(self.call("/v1/voices")[2]), {"voices": ["tester"]})
+
+        self.install("second")
+        self.install(".incoming-third")
+        self.write("voices/unfinished/voice.toml", VOICE)
+
+        self.assertEqual(json.loads(self.call("/v1/voices")[2]), {"voices": ["second", "tester"]})
+        self.assertEqual(self.speak(voice="second")[0], 200)
+        models = json.loads(self.call("/v1/models")[2])
+        self.assertEqual([model["id"] for model in models["data"]], ["supertonic-rvc"])
+
+    def test_two_lines_are_made_by_turns(self) -> None:
+        self.start()
+
+        # The first line's first piece is held until the second stands in the maker's queue, so what
+        # follows is the maker's own ordering and not a race of the test's.
+        first_connection = self.start_stream(f"{ONE_HELD1} {TWO_HELD} {THREE}")
+        self.assertTrue(until(lambda: ONE_HELD1 in self.reads()))
+
+        second_connection = self.start_stream(f"{alone('Alpha')} {alone('Beta')}")
+        self.assertTrue(until(lambda: sum("line asked" in line for line in self.lines) == 2))
+        (self.room / "hold1").touch()
+        self.assertTrue(until(lambda: alone("Alpha") in self.reads()))
+        self.release.touch()
+
+        first_body = first_connection.getresponse().read()
+        second_body = second_connection.getresponse().read()
+        first_connection.close()
+        second_connection.close()
+
+        self.assertEqual(self.reads(), [ONE_HELD1, alone("Alpha"), TWO_HELD, alone("Beta"), THREE])
+
+        with sf.SoundFile(io.BytesIO(first_body)) as stream:
+            self.assertAlmostEqual(len(stream) / stream.samplerate, 0.8, delta=0.03)
+
+        with sf.SoundFile(io.BytesIO(second_body)) as stream:
+            self.assertAlmostEqual(len(stream) / stream.samplerate, 0.45, delta=0.03)
+
+    def test_a_caller_that_goes_away_stops_the_making_of_the_line(self) -> None:
+        self.start()
+
+        connection, answer = self.open_stream(f"{ONE} {TWO} {alone('Three wait')}")
+        self.assertTrue(answer.read(1))
+        connection.close()
+
+        self.assertTrue(until(lambda: any("line cut" in line for line in self.lines)))
+        self.assertEqual(len(self.converts()), 2)
+
+    def test_a_line_is_read_on_the_processor_while_the_reader_loads(self) -> None:
+        hold = self.applio / "reader-hold"
+        hold.touch()
+        self.start()
+        self.wait_card()
+        self.assertTrue(until(lambda: self.logged("held")))
+
+        self.assertEqual(self.speak(input="One.")[0], 200)
+        hold.unlink()
+        self.wait_reader()
+        self.assertEqual(self.speak(input="Two.")[0], 200)
+
+        self.assertEqual(self.read_on(), [("One.", False), ("Two.", True)])
+
+    def test_a_line_asked_as_pcm_is_bare_24_khz_samples_from_its_first_piece_on(self) -> None:
+        self.start()
+
+        connection = http.client.HTTPConnection("127.0.0.1", urllib.parse.urlparse(self.address).port)
+        body = json.dumps({"model": "supertonic-rvc", "voice": "tester", "input": f"{ONE} {TWO_HELD}",
+                           "response_format": "pcm"})
+        connection.request("POST", "/v1/audio/speech", body, {"Authorization": f"Bearer {TOKEN}"})
+        answer = connection.getresponse()
+        heard = answer.read(2)
+        self.release.touch()
+        heard += answer.read()
+        connection.close()
+
+        self.assertEqual((answer.status, answer.headers["Content-Type"]), (200, "audio/pcm"))
+        self.assertIn("firstMs", json.loads(answer.headers["Speech-Timing"]))
+        samples = np.frombuffer(heard, dtype="<i2")
+        # Two pieces of a tenth of a second each and the pause between them.
+        self.assertAlmostEqual(len(samples) / 24_000, 0.45, delta=0.03)
+        # The converter's 0.2 comes out raised to the level every piece is brought to, at the ceiling.
+        self.assertAlmostEqual(int(samples.max()) / 32767, level.CEILING, delta=0.03)
+
+
+class ReadingVoiceTest(ServerCase):
+    """Lines of a voice the reader speaks."""
+
     def test_a_reading_voice_is_one_stream_of_the_reader_once_it_stands(self) -> None:
         self.start_reading()
         self.assertTrue(self.journalled("the reader stands"))
@@ -1398,213 +1716,9 @@ class SpeechServerTest(unittest.TestCase):
 
         self.assertTrue(until(lambda: "drop" in self.narrated()))
 
-    def test_a_call_without_the_token_is_refused(self) -> None:
-        self.start()
 
-        for token in (None, "another"):
-            self.assert_refused(self.call("/v1/voices", token=token), 401, "unauthorized")
-            self.assert_refused(self.call("/v1/audio/speech", {"model": "supertonic-rvc"}, token), 401,
-                                "unauthorized")
-            self.assert_refused(self.call("/v1/card", {"use": False}, token), 401, "unauthorized")
-
-    def test_only_an_installed_voice_and_the_servers_own_model_are_spoken(self) -> None:
-        self.start()
-
-        self.assert_refused(self.speak(voice="nobody"), 404, "voice-not-installed")
-        self.assert_refused(self.speak(voice="../voices/tester"), 404, "voice-not-installed")
-        self.assert_refused(self.speak(model="fish-s2-pro"), 400, "unknown-model")
-        self.assert_refused(self.speak(response_format="mp3"), 400, "unsupported-format")
-        self.assert_refused(self.speak(input="A # sign."), 400, "unsayable-input")
-        self.assertEqual((self.reads(), self.converts()), ([], []))
-
-    def test_a_line_is_a_chunked_48_khz_opus_with_each_piece_shifted_to_the_voices_pitch(self) -> None:
-        self.start()
-        self.wait_card()
-        status, kind, sound = self.speak()
-
-        self.assertEqual((status, kind), (200, "audio/ogg"), sound)
-
-        with sf.SoundFile(io.BytesIO(sound)) as heard:
-            self.assertEqual((heard.format, heard.subtype, heard.samplerate), ("OGG", "OPUS", 48_000))
-            # Two pieces of a tenth of a second each cut of their silence, and the pause between them.
-            self.assertAlmostEqual(len(heard) / heard.samplerate, 0.45, delta=0.03)
-
-        self.assertEqual(self.loads(), [{"load": str((self.voices / "tester/model.pth").resolve()), "card": False},
-                                        {"load": str((self.voices / "tester/model.pth").resolve()), "card": True}])
-        first, second = self.converts()
-        self.assertEqual(first, second)
-        self.assertEqual(first, {
-            "card": True, "lock_free": False, "index": str((self.voices / "tester/model.index").resolve()),
-            "proposed_pitch": True, "proposed_pitch_threshold": 210.5, "index_rate": 0.6, "protect": 0.33,
-            "f0_method": "rmvpe", "embedder_model": "contentvec", "curve": CURVE,
-        })
-        self.assertEqual({one["speed"] for one in self.asked() if "read" in one}, {1.05})
-
-    def test_a_voice_is_read_at_its_speed_and_converted_with_its_intonation(self) -> None:
-        shutil.rmtree(self.voices / "tester")
-        self.install("tester", "speed = 1.2\nintonation = 2.0\n")
-        self.start()
-        self.wait_reader()
-
-        self.assertEqual(self.speak(input="One.")[0], 200)
-        self.assertEqual(self.call("/v1/card", {"use": False})[0], 200)
-        self.assertEqual(self.speak(input="Two.")[0], 200)
-
-        self.assertEqual(self.read_on(), [("One.", True), ("Two.", False)])
-        # The card reader's warming is among the reads.
-        self.assertIn("Ready.", self.logged("read"))
-        self.assertEqual(set(self.logged("speed")), {1.2})
-        expected = intonation.widened(np.array(CURVE), 2.0).tolist()
-        self.assertEqual(self.logged("curve"), [expected, expected])
-
-    def test_a_voice_whose_speed_or_intonation_is_out_of_range_is_no_voice(self) -> None:
-        refused = ("speed = 0.5", "speed = 2.5", "speed = nan", 'speed = "fast"', "intonation = 0",
-                   "intonation = 3.5", "intonation = true")
-
-        for at, line in enumerate(refused):
-            self.install(f"refused{at}", f"{line}\n")
-
-        self.install("widest", "speed = 2\nintonation = 3\n")
-        self.start()
-
-        self.assertEqual(json.loads(self.call("/v1/voices")[2]), {"voices": ["tester", "widest"]})
-
-    def test_the_first_sound_arrives_while_a_later_sentence_is_still_being_made(self) -> None:
-        self.start()
-        self.wait_card()
-
-        connection, answer = self.open_stream(f"{ONE} {TWO_HELD} {THREE}")
-        heard = answer.read(1)
-        self.assertTrue(until(lambda: any(HELD in one for one in self.reads())))
-
-        self.assertTrue(heard, "no byte of the stream arrived while the second sentence was held")
-        self.assertEqual(answer.headers["Content-Type"], "audio/ogg")
-        self.assertEqual(answer.headers["Transfer-Encoding"], "chunked")
-        timing = json.loads(answer.headers["Speech-Timing"])
-        self.assertEqual(timing["device"], "card")
-        for stage in ("queueMs", "readMs", "convertMs", "firstMs"):
-            self.assertIsInstance(timing[stage], int)
-
-        self.release.touch()
-        rest = answer.read()
-        connection.close()
-
-        with sf.SoundFile(io.BytesIO(heard + rest)) as stream:
-            # Three pieces of a tenth of a second and the two pauses between them.
-            self.assertAlmostEqual(len(stream) / stream.samplerate, 0.8, delta=0.03)
-
-    def test_the_models_are_read_once_whatever_the_lines(self) -> None:
-        self.start()
-        self.wait_card()
-
-        self.assertEqual(self.speak(input="One.")[0], 200)
-        self.assertEqual(self.speak(input="Two.")[0], 200)
-
-        self.assertEqual(len(self.loads()), 2)
-        self.assertEqual([one["card"] for one in self.converts()], [True, True])
-
-    def test_a_long_first_sentence_is_cut_at_its_comma_for_the_first_piece(self) -> None:
-        self.start()
-
-        self.assertEqual(self.speak(input="a" * 50 + ", " + "b" * 40 + ".")[0], 200)
-
-        self.assertEqual(self.reads(), ["a" * 50 + ",", "b" * 40 + "."])
-
-    def test_short_sentences_are_read_together(self) -> None:
-        self.start()
-
-        self.assertEqual(self.speak(input="One. Two!\nThree?")[0], 200)
-
-        self.assertEqual(self.reads(), ["One. Two! Three?"])
-
-    def test_the_first_piece_holds_60_characters_and_each_later_one_120(self) -> None:
-        self.start()
-        # Joined by a space: 60 then 120 characters, then a pair one past 120; the last line is one past 60.
-        first, second = ["a" * 29 + ".", "b" * 28 + "."], ["c" * 59 + ".", "d" * 58 + "."]
-        third, fourth = "e" * 60 + ".", "f" * 58 + "."
-
-        self.assertEqual(self.speak(input=" ".join([*first, *second, third, fourth]))[0], 200)
-        self.assertEqual(self.speak(input="g" * 29 + ". " + "h" * 29 + ".")[0], 200)
-
-        self.assertEqual(self.reads(), [" ".join(first), " ".join(second), third, fourth,
-                                        "g" * 29 + ".", "h" * 29 + "."])
-
-    def test_a_sentence_too_long_to_read_whole_is_read_in_parts(self) -> None:
-        self.start()
-
-        self.assertEqual(self.speak(input="word " * 120)[0], 200)
-        self.assertEqual(len(self.converts()), 5)
-
-    def test_a_voice_with_whole_reading_and_effect_tables_is_spoken(self) -> None:
-        self.install("tester", tables({"names": '[{written = "XY", latin = "Exwhy", address = true}]'}, {}))
-        self.write("voices/tester/reference.wav", "clip")
-        self.start()
-
-        self.assertEqual(json.loads(self.call("/v1/voices")[2]), {"voices": ["tester"]})
-        self.assertEqual(self.speak()[0], 200)
-
-    def test_a_voice_whose_reading_or_effect_is_not_whole_and_in_range_is_no_voice(self) -> None:
-        refused = [({name: value}, {}) for name, value in (
-            ("reference_words", '" "'), ("temperature", "0.05"), ("temperature", "1.5"), ("temperature", "nan"),
-            ("top_p", "0"), ("top_p", '"high"'), ("breaths", "1"), ("gain_db", "25"), ("gain_db", None))]
-        refused += [({}, {name: value}) for name, value in (
-            ("filter", '""'), ("delay_ms", "-1"), ("delay_ms", "501"), ("gain_db", "-25"), ("low_db", "-91"),
-            ("high_db", "1"), ("low_db", "-30"), ("hold_ms", "inf"), ("hold_ms", None))]
-
-        for at, (reading, effect) in enumerate(refused):
-            self.install(f"refused{at}", tables(reading, effect))
-            self.write(f"voices/refused{at}/reference.wav", "clip")
-
-        for at, names in enumerate(('"XY"', '[{written = "XY"}]', '[{latin = "Exwhy"}]', '[{written = "XY", latin = ""}]',
-                                    '[{written = "XY", latin = "Exwhy", address = 1}]'), len(refused)):
-            self.install(f"refused{at}", tables({"names": names}, {}))
-            self.write(f"voices/refused{at}/reference.wav", "clip")
-
-        self.install("unclipped", tables({}, {}))
-        self.start()
-
-        self.assertEqual(json.loads(self.call("/v1/voices")[2]), {"voices": ["tester"]})
-
-    def test_a_folder_put_among_the_voices_is_a_voice_from_then_on(self) -> None:
-        self.start()
-
-        self.assertEqual(json.loads(self.call("/v1/voices")[2]), {"voices": ["tester"]})
-
-        self.install("second")
-        self.install(".incoming-third")
-        self.write("voices/unfinished/voice.toml", VOICE)
-
-        self.assertEqual(json.loads(self.call("/v1/voices")[2]), {"voices": ["second", "tester"]})
-        self.assertEqual(self.speak(voice="second")[0], 200)
-        models = json.loads(self.call("/v1/models")[2])
-        self.assertEqual([model["id"] for model in models["data"]], ["supertonic-rvc"])
-
-    def test_two_lines_are_made_by_turns(self) -> None:
-        self.start()
-
-        # The first line's first piece is held until the second stands in the maker's queue, so what
-        # follows is the maker's own ordering and not a race of the test's.
-        first_connection = self.start_stream(f"{ONE_HELD1} {TWO_HELD} {THREE}")
-        self.assertTrue(until(lambda: ONE_HELD1 in self.reads()))
-
-        second_connection = self.start_stream(f"{alone('Alpha')} {alone('Beta')}")
-        self.assertTrue(until(lambda: sum("line asked" in line for line in self.lines) == 2))
-        (self.room / "hold1").touch()
-        self.assertTrue(until(lambda: alone("Alpha") in self.reads()))
-        self.release.touch()
-
-        first_body = first_connection.getresponse().read()
-        second_body = second_connection.getresponse().read()
-        first_connection.close()
-        second_connection.close()
-
-        self.assertEqual(self.reads(), [ONE_HELD1, alone("Alpha"), TWO_HELD, alone("Beta"), THREE])
-
-        with sf.SoundFile(io.BytesIO(first_body)) as stream:
-            self.assertAlmostEqual(len(stream) / stream.samplerate, 0.8, delta=0.03)
-
-        with sf.SoundFile(io.BytesIO(second_body)) as stream:
-            self.assertAlmostEqual(len(stream) / stream.samplerate, 0.45, delta=0.03)
+class CardSpeechTest(ServerCase):
+    """Lines as the card is held, refused, filled, given up and taken back."""
 
     def test_a_card_the_arbiter_will_not_hand_over_sends_the_pieces_to_the_processor(self) -> None:
         self.start(turn=False)
@@ -1667,16 +1781,6 @@ class SpeechServerTest(unittest.TestCase):
         with sf.SoundFile(io.BytesIO(sound)) as stream:
             self.assertAlmostEqual(len(stream) / stream.samplerate, 0.8, delta=0.03)
 
-    def test_a_caller_that_goes_away_stops_the_making_of_the_line(self) -> None:
-        self.start()
-
-        connection, answer = self.open_stream(f"{ONE} {TWO} {alone('Three wait')}")
-        self.assertTrue(answer.read(1))
-        connection.close()
-
-        self.assertTrue(until(lambda: any("line cut" in line for line in self.lines)))
-        self.assertEqual(len(self.converts()), 2)
-
     def test_a_line_is_read_on_the_card_once_the_reader_stands(self) -> None:
         self.start()
         self.wait_reader()
@@ -1688,20 +1792,6 @@ class SpeechServerTest(unittest.TestCase):
         self.assertEqual(self.logged("options")[0],
                          {"cudnn_conv_algo_search": "HEURISTIC", "arena_extend_strategy": "kSameAsRequested"})
         self.assertTrue(self.journalled("read on card 2"))
-
-    def test_a_line_is_read_on_the_processor_while_the_reader_loads(self) -> None:
-        hold = self.applio / "reader-hold"
-        hold.touch()
-        self.start()
-        self.wait_card()
-        self.assertTrue(until(lambda: self.logged("held")))
-
-        self.assertEqual(self.speak(input="One.")[0], 200)
-        hold.unlink()
-        self.wait_reader()
-        self.assertEqual(self.speak(input="Two.")[0], 200)
-
-        self.assertEqual(self.read_on(), [("One.", False), ("Two.", True)])
 
     def test_a_card_out_of_memory_reads_that_piece_on_the_processor(self) -> None:
         self.start()
@@ -1789,28 +1879,23 @@ class SpeechServerTest(unittest.TestCase):
 
         self.assertEqual([one["card"] for one in self.converts()], [True])
 
-    def hear(self, sound: bytes, query: str = "?language=ko", token: str = TOKEN) -> tuple[int, dict]:
-        request = urllib.request.Request(f"{self.address}/v1/audio/transcriptions{query}", data=sound,
-                                         headers={"Content-Type": "audio/wav", "Authorization": f"Bearer {token}"})
+    def test_the_card_may_be_banned_and_allowed_again(self) -> None:
+        self.start()
 
-        try:
-            with urllib.request.urlopen(request) as answer:
-                return answer.status, json.loads(answer.read())
-        except urllib.error.HTTPError as refused:
-            with refused:
-                return refused.code, json.loads(refused.read())
+        self.assertEqual(json.loads(self.call("/v1/card")[2]), {"use": True})
+        self.assertTrue(until(lambda: self.arbiter.saw("POST", "/tickets") is not None))
 
-    def spoken(self, seconds: float = 1.5, level: float = 0.2) -> bytes:
-        """A stereo 48 kHz WAV of this length and level, so the server has to mix and resample it."""
-        wav = io.BytesIO()
-        sf.write(wav, np.full((int(48_000 * seconds), 2), level, dtype=np.float32), 48_000, format="WAV")
+        self.assertEqual(json.loads(self.call("/v1/card", {"use": False})[2]), {"use": False})
+        self.assertTrue(until(lambda: self.arbiter.saw("DELETE", "/tickets") is not None))
+        self.assertEqual(self.speak(input="One.")[0], 200)
+        self.assertEqual([one["card"] for one in self.converts()], [False])
 
-        return wav.getvalue()
+        self.assertEqual(json.loads(self.call("/v1/card", {"use": True})[2]), {"use": True})
+        self.assertTrue(until(lambda: self.arbiter.saw("POST", "/tickets", rest=True) is not None))
 
-    def hearings(self) -> list[tuple[int, str]]:
-        """Every hearing but the card hearer's own warming, with the device it was made on."""
-        return [(one["hearing"], one["on"]) for one in self.asked()
-                if "hearing" in one and not (one["prompt"] == "<turn>" and one["hearing"] == 16_000)]
+
+class HearingTest(ServerCase):
+    """Utterances heard."""
 
     def test_an_utterance_is_heard_on_the_card(self) -> None:
         self.start()
@@ -1839,14 +1924,6 @@ class SpeechServerTest(unittest.TestCase):
         self.assertEqual(self.hear(self.spoken())[1]["timings"]["device"], "processor")
         self.assertEqual(self.hearings(), [(24_000, "cpu")])
 
-    def test_silence_is_heard_as_nothing(self) -> None:
-        self.start()
-
-        status, heard = self.hear(self.spoken(level=0.001))
-
-        self.assertEqual((status, heard["text"], heard["seconds"]), (200, "", 1.5))
-        self.assertEqual(self.hearings(), [])
-
     def test_a_card_out_of_memory_hears_that_utterance_on_the_processor(self) -> None:
         self.start()
         self.assertTrue(self.journalled("the card hearer stands"))
@@ -1869,52 +1946,25 @@ class SpeechServerTest(unittest.TestCase):
 
         self.assertTrue(until(lambda: self.arbiter.count("PATCH", "/tickets", resting=True) > rested))
 
-    def test_what_cannot_be_heard_is_refused(self) -> None:
-        self.start()
 
-        for answered, status, code in (
-            (self.hear(b"not a sound"), 400, "bad-request"),
-            (self.hear(self.spoken(), "?language=xx"), 400, "bad-request"),
-            (self.hear(self.spoken(), "?prompt=a"), 400, "bad-request"),
-            (self.hear(self.spoken(), token="another"), 401, "unauthorized"),
-        ):
-            self.assertEqual((answered[0], answered[1]["error"]["code"]), (status, code))
-
-    def test_a_line_asked_as_pcm_is_bare_24_khz_samples_from_its_first_piece_on(self) -> None:
-        self.start()
-
-        connection = http.client.HTTPConnection("127.0.0.1", urllib.parse.urlparse(self.address).port)
-        body = json.dumps({"model": "supertonic-rvc", "voice": "tester", "input": f"{ONE} {TWO_HELD}",
-                           "response_format": "pcm"})
-        connection.request("POST", "/v1/audio/speech", body, {"Authorization": f"Bearer {TOKEN}"})
-        answer = connection.getresponse()
-        heard = answer.read(2)
-        self.release.touch()
-        heard += answer.read()
-        connection.close()
-
-        self.assertEqual((answer.status, answer.headers["Content-Type"]), (200, "audio/pcm"))
-        self.assertIn("firstMs", json.loads(answer.headers["Speech-Timing"]))
-        samples = np.frombuffer(heard, dtype="<i2")
-        # Two pieces of a tenth of a second each and the pause between them.
-        self.assertAlmostEqual(len(samples) / 24_000, 0.45, delta=0.03)
-        # The converter's 0.2 comes out raised to the level every piece is brought to, at the ceiling.
-        self.assertAlmostEqual(int(samples.max()) / 32767, level.CEILING, delta=0.03)
-
-    def test_the_card_may_be_banned_and_allowed_again(self) -> None:
-        self.start()
-
-        self.assertEqual(json.loads(self.call("/v1/card")[2]), {"use": True})
-        self.assertTrue(until(lambda: self.arbiter.saw("POST", "/tickets") is not None))
-
-        self.assertEqual(json.loads(self.call("/v1/card", {"use": False})[2]), {"use": False})
-        self.assertTrue(until(lambda: self.arbiter.saw("DELETE", "/tickets") is not None))
-        self.assertEqual(self.speak(input="One.")[0], 200)
-        self.assertEqual([one["card"] for one in self.converts()], [False])
-
-        self.assertEqual(json.loads(self.call("/v1/card", {"use": True})[2]), {"use": True})
-        self.assertTrue(until(lambda: self.arbiter.saw("POST", "/tickets", rest=True) is not None))
+# The classes `tests/speech_server.rs` runs together, side by side with the other groups: each case stands in a folder,
+# on ports and under a card lock of its own.
+GROUPS = {
+    "speaking": ("StandingServerTest", "SpeakingTest", "StreamedSoundTest", "LevelTest", "IntonationTest"),
+    "reading": ("ReadingVoiceTest",),
+    "card": ("CardTurnTest", "CardSpeechTest"),
+    "hearing": ("HearingTest",),
+}
 
 
 if __name__ == "__main__":
-    unittest.main()
+    grouped = {name for group in GROUPS.values() for name in group}
+    ungrouped = [name for name, one in list(globals().items())
+                 if isinstance(one, type) and issubclass(one, unittest.TestCase) and name not in grouped
+                 and unittest.defaultTestLoader.getTestCaseNames(one)]
+
+    if ungrouped:
+        sys.exit(f"in no group, so never run: {ungrouped}")
+
+    named = sys.argv[1:] and [name for group in sys.argv[1:] for name in GROUPS[group]]
+    unittest.main(argv=sys.argv[:1], defaultTest=named or None)
