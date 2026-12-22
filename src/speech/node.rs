@@ -396,7 +396,8 @@ fn follow_lines(id: &str, from: u64) -> String {
       .to_owned(),
     "    exit 0".to_owned(),
     "  fi".to_owned(),
-    r#"  if [ ! -f "$c.code" ] && flock -n -s "$c.lock" true 2>/dev/null; then echo G; exit 0; fi"#.to_owned(),
+    // The lock is tried first: the asker writes its exit and then lets go, so the other order can miss both.
+    r#"  if flock -n -s "$c.lock" true 2>/dev/null && [ ! -f "$c.code" ]; then echo G; exit 0; fi"#.to_owned(),
     r#"  [ "$(date +%s)" -ge "$end" ] && { echo W; exit 0; }"#.to_owned(),
     "  sleep 0.05".to_owned(),
     "done".to_owned(),
