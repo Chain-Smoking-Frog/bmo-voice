@@ -1368,6 +1368,25 @@ class SpeechServerTest(unittest.TestCase):
         self.assertAlmostEqual(self.seconds(sound), 1.0, delta=0.03)
         self.assertEqual(self.narrated().count("say"), 1)
 
+    def test_a_new_line_is_heard_while_a_long_one_is_still_being_read(self) -> None:
+        self.start_reading()
+        self.assertTrue(self.journalled("the reader stands"))
+        long_connection, long_answer = self.open_stream("held.")
+        begun = long_answer.read(1)
+        self.assertTrue(begun)
+
+        new_connection = self.start_stream("Two.")
+        new_connection.sock.settimeout(5)
+        new_sound = new_connection.getresponse().read()
+        new_connection.close()
+
+        self.assertFalse(self.release.exists())
+        self.assertAlmostEqual(self.seconds(new_sound), 1.0, delta=0.03)
+        self.release.touch()
+        self.assertAlmostEqual(self.seconds(begun + long_answer.read()), 1.0, delta=0.03)
+        long_connection.close()
+        self.assertEqual(self.reads(), [])
+
     def test_a_caller_that_goes_away_drops_its_line_in_the_reader(self) -> None:
         self.start_reading()
         self.assertTrue(self.journalled("the reader stands"))

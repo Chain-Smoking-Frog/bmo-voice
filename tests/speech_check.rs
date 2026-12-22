@@ -8,7 +8,9 @@ use axum::extract::State;
 use axum::routing::post;
 use axum::{Json, Router};
 use bmo_voice::client::VoiceClient;
-use bmo_voice::speech_check::{lines, run};
+use bmo_voice::policy::POLICY;
+use bmo_voice::speech_check::{Measured, lines, run};
+use bmo_voice::wire::SynthesisState;
 use serde_json::{Value, json};
 
 // What the stand-in engine answers for each line, by the first sound's wait, the sound's length and the device.
@@ -66,7 +68,7 @@ async fn lines_within_their_targets_pass_and_name_each_stage() {
     ["short", "medium", "long"]
   );
 
-  let printed = report.render(&bmo_voice::policy::POLICY.speech_check).join("\n");
+  let printed = report.render(&POLICY.speech_check).join("\n");
 
   assert!(printed.contains("first sound 600 ms (target 1000 ms)"), "{printed}");
   assert!(printed.contains("device card"), "{printed}");
@@ -111,6 +113,28 @@ async fn a_whole_time_past_the_sounds_share_is_over() {
   );
 }
 
+#[test]
+fn a_whole_line_may_take_seven_tenths_of_its_sound() {
+  let taking = |total_ms: f64| {
+    Measured {
+      size: "short".to_owned(),
+      synthesis: 7,
+      state: SynthesisState::Done,
+      failure: None,
+      first_sound_ms: Some(500),
+      total_ms,
+      sound_ms: Some(1_000),
+      timings: None,
+      over: Vec::new(),
+    }
+    .judged(&POLICY.speech_check)
+    .over
+  };
+
+  assert_eq!(taking(600.0), Vec::<String>::new());
+  assert_eq!(taking(800.0), ["the whole line took 0.80x its sound, past 0.70x"]);
+}
+
 #[tokio::test]
 async fn a_line_converted_on_the_processor_is_held_to_its_first_sound_alone() {
   let slow = checked(Answer {
@@ -149,7 +173,7 @@ async fn a_line_read_on_the_processor_is_held_to_the_processors_target_too() {
 
   assert!(report.within(), "{:?}", report.lines);
 
-  let printed = report.render(&bmo_voice::policy::POLICY.speech_check).join("\n");
+  let printed = report.render(&POLICY.speech_check).join("\n");
 
   assert!(printed.contains("(target 3000 ms)"), "{printed}");
   assert!(printed.contains("read on processor · device card"), "{printed}");

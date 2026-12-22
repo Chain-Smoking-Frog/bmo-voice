@@ -57,6 +57,43 @@ impl Measured {
   pub fn ratio(&self) -> Option<f64> {
     self.sound_ms.filter(|sound| *sound > 0).map(|sound| self.total_ms / sound as f64)
   }
+
+  /// The measure with what of it went past `targets` added to `over`.
+  pub fn judged(mut self, targets: &SpeechTargets) -> Self {
+    if self.state != SynthesisState::Done {
+      let why = self.failure.as_deref().unwrap_or("it gave no reason");
+
+      self
+        .over
+        .push(format!("synthesis {} ended {}: {why}", self.synthesis, self.state.as_str()));
+
+      return self;
+    }
+
+    let timings = self.timings.clone().unwrap_or_default();
+    let target = first_target(targets, &self.size, &timings);
+
+    match self.first_sound_ms {
+      Some(ms) if ms > target as i64 => {
+        self.over.push(format!("the first sound stood after {ms} ms, past {target} ms"));
+      }
+      Some(_) => {}
+      None => self.over.push("the synthesis tells no first sound".to_owned()),
+    }
+
+    // A line made on the processor is held to its first sound alone: it is made no faster than it is said.
+    if !on_processor(&timings) {
+      match self.ratio() {
+        Some(ratio) if ratio > targets.total_ratio => self
+          .over
+          .push(format!("the whole line took {:.2}x its sound, past {:.2}x", ratio, targets.total_ratio)),
+        Some(_) => {}
+        None => self.over.push("the synthesis tells no length of its sound".to_owned()),
+      }
+    }
+
+    self
+  }
 }
 
 /// Every line's measure.
@@ -176,7 +213,7 @@ async fn measure(
 
   let total_ms = began.elapsed().as_secs_f64() * 1_000.0;
   let first_sound_ms = held.sound_at.map(|at| at - held.created_at);
-  let mut measured = Measured {
+  let measured = Measured {
     size: line.size.clone(),
     synthesis: id,
     state: held.state,
@@ -188,35 +225,5 @@ async fn measure(
     over: Vec::new(),
   };
 
-  if held.state != SynthesisState::Done {
-    let why = held.failure.as_deref().unwrap_or("it gave no reason");
-
-    measured.over.push(format!("synthesis {id} ended {}: {why}", held.state.as_str()));
-
-    return Ok(measured);
-  }
-
-  let timings = held.timings.clone().unwrap_or_default();
-  let target = first_target(targets, &line.size, &timings);
-
-  match first_sound_ms {
-    Some(ms) if ms > target as i64 => {
-      measured.over.push(format!("the first sound stood after {ms} ms, past {target} ms"));
-    }
-    Some(_) => {}
-    None => measured.over.push("the synthesis tells no first sound".to_owned()),
-  }
-
-  // A line made on the processor is held to its first sound alone: it is made no faster than it is said.
-  if !on_processor(&timings) {
-    match measured.ratio() {
-      Some(ratio) if ratio > targets.total_ratio => measured
-        .over
-        .push(format!("the whole line took {:.2}x its sound, past {:.2}x", ratio, targets.total_ratio)),
-      Some(_) => {}
-      None => measured.over.push("the synthesis tells no length of its sound".to_owned()),
-    }
-  }
-
-  Ok(measured)
+  Ok(measured.judged(targets))
 }
