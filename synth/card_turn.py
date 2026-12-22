@@ -112,6 +112,7 @@ class CardTurn:
         self.card_lock = threading.Lock()
         self._mutex = threading.Lock()
         self._leaving = threading.Lock()
+        self._resting = threading.Lock()
         self._state = OFF
         self._ticket: int | None = None
         self._fd: int | None = None
@@ -175,26 +176,31 @@ class CardTurn:
 
     def rest(self) -> None:
         """Nothing is left to serve: the turn rests with its weights on the card, one ask kept open."""
-        with self._mutex:
-            self._wanted = False
+        # One rest at a time: the taker of the turn and the maker may both find it held with nothing to serve.
+        with self._resting:
+            with self._mutex:
+                self._wanted = False
 
-            if self._state != HOLDING:
+                if self._state != HOLDING:
+                    return
+
+                ticket = self._ticket
+
+            # Nor is there anyone to rest for: the card stays as it is.
+            if ticket is None:
                 return
 
-            ticket = self._ticket
+            try:
+                answered = self._call("PATCH", f"{self.base}/{ticket}", {"resting": True})
+            except ArbiterFault:
+                answered = None
 
-        # Nor is there anyone to rest for: the card stays as it is.
-        if ticket is None:
-            return
+            kept = answered is not None and answered[0] == 200 and answered[1].get("resting") is True
 
-        try:
-            answered = self._call("PATCH", f"{self.base}/{ticket}", {"resting": True})
-        except ArbiterFault:
-            answered = None
+            if kept:
+                self._go(RESTING)
 
-        if answered is not None and answered[0] == 200 and answered[1].get("resting") is True:
-            self._go(RESTING)
-        else:
+        if not kept:
             # An arbiter that keeps no rests, or a ticket it no longer holds: let the card go.
             self._give_way(COMING)
 
