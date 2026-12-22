@@ -22,7 +22,7 @@ use tower::ServiceExt;
 use tower_http::services::ServeFile;
 
 use crate::callers;
-use crate::context::{Context, Wait};
+use crate::context::{Clocks, Context, Reads, Wait};
 use crate::events::{
   BRIEFING_CHANGED, BRIEFING_CREATED, BRIEFING_ENDED, BRIEFING_SOUNDING, BRIEFINGS_STOPPED, Events,
   SYNTHESIS_CREATED, SYNTHESIS_ENDED, SYNTHESIS_SOUNDING, TRANSCRIPTION_ENDED, Writing,
@@ -821,7 +821,7 @@ async fn speak(
   let ended = tokio::select! {
     () = speak_line(&context, events.clone(), id, voice, words) => Ended::Own,
     () = stop.cancelled() => Ended::Stopped,
-    () = caller_gone(&context, id), if caller == Caller::Held => Ended::CallerGone,
+    () = caller_gone(&context.clocks, &context.reads, id), if caller == Caller::Held => Ended::CallerGone,
   };
 
   context.stops.forget(id);
@@ -838,8 +838,7 @@ async fn speak(
   context.waits.clear(id);
 
   if caller_gone {
-    let why =
-      format!("its caller has gone, not having read it for {}", node::span(context.clocks.caller_gone));
+    let why = gone(&context.clocks);
 
     failed(&context, events, id, stood.as_deref(), &why).await;
   } else {
@@ -849,13 +848,17 @@ async fn speak(
   false
 }
 
-// Ends once the synthesis's caller has not read it for the caller's clock, counted from its last read.
-async fn caller_gone(context: &Context, id: i64) {
-  let clocks = &context.clocks;
+// Why work its caller no longer reads failed.
+fn gone(clocks: &Clocks) -> String {
+  format!("its caller has gone, not having read it for {}", node::span(clocks.caller_gone))
+}
 
+// Ends once the caller of the synthesis or transcription `reads` knows by `id` has not read it for the caller's
+// clock, counted from its last read.
+async fn caller_gone(clocks: &Clocks, reads: &Reads, id: i64) {
   loop {
     let now = clocks.now();
-    let due = context.reads.last(id).unwrap_or(now) + clocks.caller_gone;
+    let due = reads.last(id).unwrap_or(now) + clocks.caller_gone;
 
     if now >= due {
       return;
@@ -1505,6 +1508,8 @@ async fn create_transcription(
     text: None,
     created_at: at,
   };
+  served.context.transcription_reads.read(id, served.context.clocks.now());
+
   let context = Arc::clone(&served.context);
   let events = served.events.clone();
   let language = asked.language;
@@ -1515,10 +1520,21 @@ async fn create_transcription(
   Ok((StatusCode::CREATED, Json(transcription)).into_response())
 }
 
-// One transcription taken down, its state and the event of its end told as it comes.
+// One transcription taken down in its turn, unless its caller's clock comes first, which drops its hearing where it
+// stands; its state and the event of its end told as it comes.
 async fn transcribe(context: Arc<Context>, events: Events, id: i64, language: String, files: Vec<String>) {
-  let _ = store::transcriptions::set_state(&context.db, id, "running", None).await;
-  let (state, text) = match synth::transcribe(&language, &files, &context.settings).await {
+  // Held until the end is written, so the next one does not run while this row still says `running`.
+  let mut turn = None;
+  let heard = tokio::select! {
+    biased;
+    () = caller_gone(&context.clocks, &context.transcription_reads, id) => Err(gone(&context.clocks)),
+    heard = async {
+      // The first await, so the turns are waited for in the order the transcriptions were set running.
+      turn = Some(context.transcribing.lock().await);
+      hear(&context, id, &language, &files).await
+    } => heard,
+  };
+  let (state, text) = match heard {
     Ok(text) => ("done", Some(text)),
     Err(why) => {
       eprintln!("voice: transcription {id} failed: {why}");
@@ -1532,6 +1548,8 @@ async fn transcribe(context: Arc<Context>, events: Events, id: i64, language: St
     eprintln!("voice: transcription {id} was not written: {why}");
   }
 
+  context.transcription_reads.forget(id);
+
   let Ok(Some(row)) = store::transcriptions::get(&context.db, id).await else {
     return;
   };
@@ -1539,6 +1557,17 @@ async fn transcribe(context: Arc<Context>, events: Events, id: i64, language: St
   if let Err(why) = writing.record(TRANSCRIPTION_ENDED, &row.transcription()).await {
     eprintln!("voice: transcription {id}'s end was not published: {why}");
   }
+}
+
+// What was heard of a transcription whose turn has come, within the transcription's clock.
+async fn hear(context: &Context, id: i64, language: &str, files: &[String]) -> Result<String, String> {
+  let _ = store::transcriptions::set_running(&context.db, id).await;
+  let clocks = &context.clocks;
+
+  clocks
+    .within(clocks.transcription, synth::transcribe(language, files, &context.settings))
+    .await
+    .unwrap_or_else(|| Err(format!("it was not heard within {}", node::span(clocks.transcription))))
 }
 
 /// `GET /transcriptions/{transcriptionId}`.
@@ -1549,6 +1578,11 @@ async fn read_transcription(
   let row = store::transcriptions::get(&served.context.db, id)
     .await?
     .ok_or_else(|| Refused::not_found(format!("there is no transcription {id}")))?;
+
+  // A read of one that has not ended starts its caller's clock again.
+  if matches!(row.state.as_str(), "waiting" | "running") {
+    served.context.transcription_reads.read(id, served.context.clocks.now());
+  }
 
   Ok(Json(row.transcription()))
 }

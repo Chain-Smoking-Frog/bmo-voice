@@ -202,7 +202,7 @@ it, and each command on the node's shell (「The speech API」, 「Voice servers
   each read starts the caller's clock again. A synthesis taken in starts it, and so does one taken up as the
   service starts. A briefing's synthesis has no caller's clock: its caller is the room, and its end is the stop's
   (「Briefings」).
-- **Nothing else bounds a synthesis.**
+- **Nothing else bounds a synthesis.** A transcription's clocks are its own (「Transcriptions」).
 - **A synthesis a clock ends** closes the call of its speech API, and is told as `synthesis.ended`,
   state `failed`, its `failure` saying which clock and why.
 
@@ -548,6 +548,13 @@ voice grants nothing: the engine keeps keys and prints and no permission, and a 
 - **The answer is immediate,** state `waiting`; the transcription runs apart and ends `done`, with `text`
   holding one file's words to a line in the order given, or `failed`. The end is published as
   `transcription.ended`.
+- **One runs at a time,** in the order taken in: a transcription is `waiting` until its turn comes and `running`
+  from then.
+- **A caller reads its transcription** by `GET /transcriptions/{transcriptionId}`; taking it in and each read of one
+  that has not ended start the caller's clock again. One not read for `caller_gone_seconds`, 120, fails, waiting or
+  running.
+- **A running one is bounded:** one not heard within `transcription_seconds`, 1800, of its turn fails.
+- **A failed one's reason** stands in the service's journal. Ending a running one kills the transcriber's processes.
 
 ## Encodings
 
@@ -904,8 +911,8 @@ declares the nouns `listen`, `brief` and `brief-attach` when asked `nouns`, so t
 `policy/voice.toml` holds the engine's own policy values, read once at start: `emotions`, the emotions a voice may be
 asked to speak with; `engines`, the engines a served voice may belong to (`openai-speech`);
 `token_prefix`, what every token the voice makes as a credential opens with (`sk-bmo-`, 「Tokens」); and `clocks`, the
-spans of the clocks that end a synthesis (「Syntheses」, 「The clocks」) and of each call to a voice node: `caller_gone_seconds`,
-`node_answer_seconds`,
+spans of the clocks that end a synthesis (「Syntheses」, 「The clocks」) or a transcription (「Transcriptions」) and of each
+call to a voice node: `caller_gone_seconds`, `transcription_seconds`, `node_answer_seconds`,
 `speech_answer_seconds`, and the name table's `names_first_wait_seconds`, `names_longest_wait_seconds` and
 `names_tries`; and `speakers`, how speakers are told apart: the `model` the embeddings come from, the cosine `threshold` and
 `margin` a speaker must clear to be taken for a registered person, `talk_threshold`, the cosine an utterance must

@@ -67,6 +67,18 @@ pub async fn get(db: &DatabaseConnection, id: i64) -> Result<Option<Row>, StoreE
   .transpose()
 }
 
+/// A waiting transcription's turn come; one that has left `waiting` stays as it is.
+pub async fn set_running(db: &DatabaseConnection, id: i64) -> Result<(), StoreError> {
+  run(
+    db,
+    r#"UPDATE "voice_transcriptions" SET "state" = 'running' WHERE "id" = $1 AND "state" = 'waiting'"#,
+    vec![id.into()],
+  )
+  .await?;
+
+  Ok(())
+}
+
 /// A transcription's state and what was heard.
 pub async fn set_state(
   db: &DatabaseConnection,

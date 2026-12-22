@@ -153,6 +153,8 @@ address = "http://[::1]:9"
     units,
     waits: Default::default(),
     reads: Default::default(),
+    transcription_reads: Default::default(),
+    transcribing: Default::default(),
     clocks,
     stops: Default::default(),
     cards: Default::default(),

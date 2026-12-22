@@ -74,6 +74,7 @@ impl Clock for HandClock {
 pub(crate) fn long_on(hand: &Arc<HandClock>) -> Clocks {
   Clocks {
     caller_gone: LONG,
+    transcription: LONG,
     node_service: LONG,
     node_answer: LONG,
     speech_answer: LONG,

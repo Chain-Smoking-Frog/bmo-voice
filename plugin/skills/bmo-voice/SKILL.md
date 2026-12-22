@@ -86,7 +86,9 @@ These reach the engine directly, for a harness that holds the `bmo-voice` MCP se
 `voice_transcribe` with `{"language": "ko", "files": ["/path/one.ogg", "/path/two.ogg"]}`. The paths must be
 readable on the engine's own machine. It answers at once with the transcription's `id` and state `waiting`.
 Read it with `voice_transcription` and `{"transcriptionId": <id>}` until `state` is `done` or `failed`; a
-`done` one has `text`, one file's words to a line, in the order given.
+`done` one has `text`, one file's words to a line, in the order given. Read it at least every two minutes: one its
+caller has not read for two minutes fails as its caller gone. Transcriptions run one at a time, so one may stay
+`waiting` behind another.
 
 ### Reading a text as it is to be said
 

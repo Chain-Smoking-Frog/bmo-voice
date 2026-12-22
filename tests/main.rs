@@ -35,6 +35,7 @@ mod synth_entry;
 mod synthesis_clocks;
 mod synthesis_record;
 mod transcriber_card;
+mod transcriptions;
 mod turn_model;
 mod voice_names;
 mod voiceprints;

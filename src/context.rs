@@ -1,6 +1,6 @@
 //! What every part of the voice stands on: its settings, its database, the units it calls, what each synthesis that
-//! has not ended waits on, when its caller last read it, the clocks that end it, and the signal each line this
-//! process speaks is stopped by.
+//! has not ended waits on, when the caller of a synthesis or a transcription last read it, the clocks that end them,
+//! the turn transcriptions take, and the signal each line this process speaks is stopped by.
 
 use std::collections::HashMap;
 use std::fmt;
@@ -18,8 +18,9 @@ use crate::store;
 use crate::units::Units;
 use crate::wire::{SynthesisWait, WaitOn};
 
-/// The voice's settings, its store, its clients of the other units, what its syntheses wait on, when their callers
-/// last read them, the clocks that end them, and the stop signals of the lines it speaks.
+/// The voice's settings, its store, its clients of the other units, what its syntheses wait on, when the callers of
+/// its syntheses and transcriptions last read them, the clocks that end them, the transcriptions' turn, and the stop
+/// signals of the lines it speaks.
 #[derive(Clone, Debug)]
 pub struct Context {
   pub settings: Settings,
@@ -27,6 +28,10 @@ pub struct Context {
   pub units: Units,
   pub waits: Waits,
   pub reads: Reads,
+  /// The transcriptions' own reads: their ids are numbered apart from the syntheses'.
+  pub transcription_reads: Reads,
+  /// The one transcription heard at a time, taken in the order waited for.
+  pub transcribing: Arc<tokio::sync::Mutex<()>>,
   pub clocks: Clocks,
   pub stops: Stops,
   pub cards: crate::speech::card::Shared,
@@ -117,25 +122,25 @@ impl Waits {
   }
 }
 
-/// When each synthesis's caller last read it, by its id, for the caller's clock: held in memory alone, since a
-/// process that takes a synthesis up starts its caller's clock again.
+/// When the caller of each synthesis, or of each transcription, last read it, by its id, for the caller's clock: held
+/// in memory alone, since a process that takes a synthesis up starts its caller's clock again.
 #[derive(Clone, Debug, Default)]
 pub struct Reads(Arc<Mutex<HashMap<i64, Instant>>>);
 
 impl Reads {
-  /// The synthesis read by its caller at `at`, as the synthesis clocks count it.
-  pub fn read(&self, synthesis: i64, at: Instant) {
-    self.0.lock().unwrap_or_else(PoisonError::into_inner).insert(synthesis, at);
+  /// The work read by its caller at `at`, as the clocks count it.
+  pub fn read(&self, id: i64, at: Instant) {
+    self.0.lock().unwrap_or_else(PoisonError::into_inner).insert(id, at);
   }
 
   /// When its caller last read it, where it was read.
-  pub fn last(&self, synthesis: i64) -> Option<Instant> {
-    self.0.lock().unwrap_or_else(PoisonError::into_inner).get(&synthesis).copied()
+  pub fn last(&self, id: i64) -> Option<Instant> {
+    self.0.lock().unwrap_or_else(PoisonError::into_inner).get(&id).copied()
   }
 
-  /// The synthesis ended: its reads are forgotten.
-  pub fn forget(&self, synthesis: i64) {
-    self.0.lock().unwrap_or_else(PoisonError::into_inner).remove(&synthesis);
+  /// The work ended: its reads are forgotten.
+  pub fn forget(&self, id: i64) {
+    self.0.lock().unwrap_or_else(PoisonError::into_inner).remove(&id);
   }
 }
 
@@ -163,12 +168,14 @@ impl Clock for RuntimeClock {
   }
 }
 
-/// The clocks that end a synthesis (`docs/boundary-api.md`, 「The clocks」): their spans, the policy's or shorter
+/// The clocks that end a synthesis or a transcription (`docs/boundary-api.md`, 「The clocks」): their spans, the policy's or shorter
 /// where a test sets them, and the clock they are counted on.
 #[derive(Clone, Debug)]
 pub struct Clocks {
-  /// How long a synthesis its caller has not read waits before it fails.
+  /// How long a synthesis or a transcription its caller has not read waits before it fails.
   pub caller_gone: Duration,
+  /// How long a transcription may take from its turn coming.
+  pub transcription: Duration,
   /// How long the node service may take to say how a voice node is reached.
   pub node_service: Duration,
   /// How long one command on a voice node may take.
@@ -230,6 +237,7 @@ impl Default for Clocks {
 
     Self {
       caller_gone: Duration::from_secs(spans.caller_gone_seconds),
+      transcription: Duration::from_secs(spans.transcription_seconds),
       node_service: Duration::from_secs(spans.node_answer_seconds),
       node_answer: Duration::from_secs(spans.node_answer_seconds),
       speech_answer: Duration::from_secs(spans.speech_answer_seconds),
@@ -291,6 +299,8 @@ impl Context {
       units,
       waits: Waits::default(),
       reads: Reads::default(),
+      transcription_reads: Reads::default(),
+      transcribing: Default::default(),
       clocks: Clocks::default(),
       stops: Stops::default(),
       cards: crate::speech::card::Shared::default(),

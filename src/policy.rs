@@ -55,13 +55,15 @@ pub struct SpeechTargets {
   pub first_sound_ms: std::collections::BTreeMap<String, u64>,
 }
 
-/// The spans of the clocks that end a synthesis nothing else would end (`docs/boundary-api.md`, 「The clocks」),
+/// The spans of the clocks that end a synthesis or a transcription nothing else would end (`docs/boundary-api.md`, 「The clocks」),
 /// in whole seconds, and the count of tries the spoken words' clock allows.
 #[derive(Clone, Copy, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ClockSpans {
-  /// How long a synthesis its caller has not read waits before it fails.
+  /// How long a synthesis or a transcription its caller has not read waits before it fails.
   pub caller_gone_seconds: u64,
+  /// How long a transcription may take from its turn coming.
+  pub transcription_seconds: u64,
   /// How long one call to reach a line's node may take.
   pub node_answer_seconds: u64,
   /// How long a line on its node may stand still.

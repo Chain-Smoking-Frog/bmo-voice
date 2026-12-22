@@ -71,6 +71,7 @@ caller does with the sound is the caller's.
   where another occupant holds it, a model resting there or a claim, Whisper runs on the processor in full
   precision. A machine with no CUDA runs it on the processor.
 - **On the processor it hears on four threads.**
+- **The service runs one transcription at a time** (`docs/boundary-api.md`, 「Transcriptions」).
 - **It asks the card arbiter for no turn.** A transcription is short work the processor carries as well, so it
   never makes a model resting on the card give way for it and never waits in the card's line behind other work.
   While it holds the lock it is the card's one occupant as the arbiter's rules require, and a claim that comes
