@@ -20,7 +20,6 @@ use bmo_voice::script::figures::testing::read_run_in;
 use bmo_voice::script::reading::Language;
 use bmo_voice::script::unconverted::unconverted;
 use bmo_voice::script::words::{VOICE_SCRIPT, VoiceScript, fill};
-use bmo_voice::settings::Settings;
 use bmo_voice::speech::spoken::{self, Unspeakable};
 use bmo_voice::units::Units;
 use sea_orm::ConnectionTrait;
@@ -30,6 +29,7 @@ use sqlx::{Connection, Executor, Row};
 use tower::ServiceExt;
 
 use super::scratch::{Scratch, address_of};
+use super::support::SettingsText;
 
 const TOKEN: &str = "a-test-token";
 
@@ -53,31 +53,11 @@ pub(crate) async fn engine(scratch: &Scratch) -> axum::Router {
 /// What [`engine`] serves, its name table asked again as `names` says: its context and its event log, for a test that
 /// runs the service's own start steps.
 async fn served(scratch: &Scratch, names: Retries) -> Served {
-  let master = "[::1]:9";
-  let settings_path = scratch.root.join("env").join("voice.toml");
-  let settings = format!(
-    r#"listen = "127.0.0.1:0"
-address = "http://127.0.0.1:0"
-token_file = "voice.token"
-database = "{}"
-data_root = "{}"
-
-[units.node]
-address = "http://[::1]:9"
-
-[units.arbiter]
-address = "http://{master}"
-
-[units.web]
-address = "http://[::1]:9"
-"#,
-    address_of(&scratch.name),
-    scratch.root.display()
-  );
-
-  std::fs::write(&settings_path, settings).expect("the settings are written");
-
-  let settings = Settings::read(&settings_path).expect("the settings read");
+  let settings = SettingsText {
+    database: &address_of(&scratch.name),
+    ..SettingsText::default()
+  }
+  .read(&scratch.root);
   let db = bmo_voice::store::connect(&settings.database, 4).await.expect("the store opens");
 
   bmo_voice::store::migrate(&db).await.expect("the store migrates");

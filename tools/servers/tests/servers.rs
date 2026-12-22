@@ -12,6 +12,8 @@ use bmo_voice::wire::{Page, PageQuery, VoiceServer, WireError};
 use serde_json::{Value, json};
 use voice_servers_tool::{client_of, failure_text, servers_text};
 
+use crate::stand::write_settings;
+
 fn server(node_name: &str, state: &str, voice_names: &[&str]) -> VoiceServer {
   VoiceServer {
     node_name: node_name.to_owned(),
@@ -116,29 +118,7 @@ async fn the_engine_is_asked_under_agencys_key_and_with_its_token_where_the_key_
   std::fs::create_dir_all(root.join("env/identity")).expect("the data root");
   std::fs::write(root.join("env/voice.token"), "a-token\n").expect("the voice token");
   std::fs::write(root.join("env/identity/agency.token"), "key-agency\n").expect("the key");
-  let settings = root.join("settings.toml");
-  std::fs::write(
-    &settings,
-    format!(
-      r#"listen = "127.0.0.1:0"
-address = "{address}"
-token_file = "voice.token"
-database = "postgres:///unused"
-data_root = "{}"
-
-[units.node]
-address = "http://[::1]:9"
-
-[units.arbiter]
-address = "http://[::1]:9"
-
-[units.web]
-address = "http://[::1]:9"
-"#,
-      root.display()
-    ),
-  )
-  .expect("the settings are written");
+  let settings = write_settings(&root, &root, &address);
 
   client_of(&settings)
     .expect("a client")

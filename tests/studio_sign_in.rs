@@ -5,15 +5,14 @@
 //! and with it.
 
 use std::net::SocketAddr;
-use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
+use super::support::{DataRoot, SettingsText};
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use axum::{Json, Router};
-use bmo_voice::settings::Settings;
 use bmo_voice::studio::handler::{PREFIX, Script, router};
 use bmo_voice::studio::records::{Records, Root};
 use bmo_voice::studio::subtitles::Speech;
@@ -23,8 +22,6 @@ use regex::Regex;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-
-static MADE: AtomicU32 = AtomicU32::new(0);
 
 const NAME: &str = "tester";
 const PASSWORD: &str = "right-password";
@@ -77,15 +74,6 @@ async fn listen(router: Router) -> SocketAddr {
   at
 }
 
-/// A data root of this test's own, with settings naming the stand-in account service.
-struct DataRoot(std::path::PathBuf);
-
-impl Drop for DataRoot {
-  fn drop(&mut self) {
-    let _ = std::fs::remove_dir_all(&self.0);
-  }
-}
-
 /// The studio, its sessions opened beforehand for each of `sessions`, a token as the browser holds it.
 async fn studio(web_at: SocketAddr, sessions: &[&str]) -> (DataRoot, SocketAddr) {
   studio_with(web_at, sessions, |_| {}).await
@@ -96,38 +84,16 @@ async fn studio_with(
   sessions: &[&str],
   set: impl FnOnce(&mut Script),
 ) -> (DataRoot, SocketAddr) {
-  let made = MADE.fetch_add(1, Ordering::SeqCst);
-  let root = std::env::temp_dir().join(format!("bmo_voice_sign_in_test_{}_{made}", std::process::id()));
+  let data_root = DataRoot::new("sign_in_test");
+  let root = data_root.0.clone();
 
-  std::fs::create_dir_all(root.join("env")).expect("the data root is made");
   std::fs::create_dir_all(root.join("studio")).expect("the studio's data root is made");
 
-  let path = root.join("env").join("voice.toml");
-
-  std::fs::write(
-    &path,
-    format!(
-      r#"listen = "127.0.0.1:0"
-address = "http://127.0.0.1:0"
-token_file = "voice.token"
-database = "postgres:///unused"
-data_root = "{}"
-
-[units.node]
-address = "http://[::1]:9"
-
-[units.arbiter]
-address = "http://[::1]:9"
-
-[units.web]
-address = "http://{web_at}"
-"#,
-      root.display()
-    ),
-  )
-  .expect("the settings are written");
-
-  let settings = Settings::read(&path).expect("the settings read");
+  let settings = SettingsText {
+    web: &format!("http://{web_at}"),
+    ..SettingsText::default()
+  }
+  .read(&root);
   let caller =
     Caller::new("web", &settings, &settings.units.web, reqwest::Client::new()).expect("a caller");
   let records = Records::open(Root::new(&root.join("studio"), None))
@@ -142,7 +108,7 @@ address = "http://{web_at}"
   set(&mut script);
   let at = listen(router(Arc::new(script))).await;
 
-  (DataRoot(root), at)
+  (data_root, at)
 }
 
 async fn log_in(at: SocketAddr, password: &str) -> reqwest::Response {

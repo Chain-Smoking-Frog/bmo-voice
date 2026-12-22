@@ -3,6 +3,7 @@
 
 use std::collections::HashMap;
 use std::io::Write;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use serde_json::{Value, json};
@@ -63,13 +64,57 @@ pub fn tool(request: &str, env: &HashMap<String, String>) -> Ran {
 /// An environment naming a settings file that does not stand, under the tests' own scratch folder, so no call
 /// reaches an engine.
 pub fn env_without_settings(name: &str) -> (HashMap<String, String>, String) {
-  let missing = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
+  let missing = Path::new(env!("CARGO_TARGET_TMPDIR"))
     .join(format!("voice-servers-tool-{name}"))
     .join("settings.toml")
     .to_string_lossy()
     .into_owned();
 
   (HashMap::from([("BMO_VOICE_SETTINGS".to_owned(), missing.clone())]), missing)
+}
+
+/// The voice's settings file in `folder`: the engine at `address`, its data under `data_root`, and each unit at an
+/// address nothing answers.
+pub fn write_settings(folder: &Path, data_root: &Path, address: &str) -> PathBuf {
+  let settings = folder.join("settings.toml");
+
+  std::fs::write(
+    &settings,
+    format!(
+      r#"listen = "127.0.0.1:0"
+address = "{address}"
+token_file = "voice.token"
+database = "postgres:///unused"
+data_root = "{}"
+
+[units.node]
+address = "http://[::1]:9"
+
+[units.arbiter]
+address = "http://[::1]:9"
+
+[units.web]
+address = "http://[::1]:9"
+"#,
+      data_root.display()
+    ),
+  )
+  .expect("the settings are written");
+
+  settings
+}
+
+/// A scratch folder of the test's own, its settings naming the stand-in engine at `at` with a token.
+pub fn settings_at(name: &str, at: &str) -> (PathBuf, PathBuf) {
+  let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("voice-{name}-{}", std::process::id()));
+  let _ = std::fs::remove_dir_all(&root);
+
+  std::fs::create_dir_all(root.join("env")).expect("the data root is made");
+  std::fs::write(root.join("env").join("voice.token"), "a-token\n").expect("the voice token is kept");
+
+  let settings = write_settings(&root, &root, &format!("http://{at}"));
+
+  (root, settings)
 }
 
 /// The text of an answer's pieces, joined.

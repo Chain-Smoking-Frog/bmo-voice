@@ -13,7 +13,6 @@ use axum::http::{Request, StatusCode};
 use bmo_voice::context::{Clocks, Context};
 use bmo_voice::events::Events;
 use bmo_voice::http::{Served, router};
-use bmo_voice::settings::Settings;
 use bmo_voice::units::Units;
 use serde_json::{Value, json};
 use sqlx::postgres::PgConnection;
@@ -88,32 +87,15 @@ pub(crate) async fn served_with(
   node: Option<std::net::SocketAddr>,
   clocks: Clocks,
 ) -> Served {
-  let master = master.map_or_else(|| "[::1]:9".to_owned(), |at| at.to_string());
-  let node = node.map_or_else(|| "[::1]:9".to_owned(), |at| at.to_string());
-  let settings_path = scratch.root.join("env").join("voice.toml");
-  let settings = format!(
-    r#"listen = "127.0.0.1:0"
-address = "http://127.0.0.1:0"
-token_file = "voice.token"
-database = "{}"
-data_root = "{}"
-
-[units.node]
-address = "http://{node}"
-
-[units.arbiter]
-address = "http://{master}"
-
-[units.web]
-address = "http://[::1]:9"
-"#,
-    address_of(&scratch.name),
-    scratch.root.display()
-  );
-
-  std::fs::write(&settings_path, settings).expect("the settings are written");
-
-  let settings = Settings::read(&settings_path).expect("the settings read");
+  let master = master.map_or_else(|| NOWHERE.to_owned(), |at| format!("http://{at}"));
+  let node = node.map_or_else(|| NOWHERE.to_owned(), |at| format!("http://{at}"));
+  let settings = SettingsText {
+    database: &address_of(&scratch.name),
+    node: &node,
+    arbiter: &master,
+    ..SettingsText::default()
+  }
+  .read(&scratch.root);
   let db = bmo_voice::store::connect(&settings.database, 4).await.expect("the store opens");
 
   bmo_voice::store::migrate(&db).await.expect("the store migrates");
@@ -170,6 +152,7 @@ address = "http://[::1]:9"
   }
 }
 
+use super::support::{NOWHERE, SettingsText};
 use sea_orm::ConnectionTrait;
 
 pub(crate) async fn call(

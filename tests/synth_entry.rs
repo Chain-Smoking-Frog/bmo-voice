@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
+use super::support::SettingsText;
 use bmo_voice::settings::Settings;
 use bmo_voice::speech::synth;
 use tokio::io::AsyncReadExt;
@@ -28,34 +29,13 @@ fn settings_running(script: &str) -> (PathBuf, Settings) {
   std::fs::create_dir_all(&synth_folder).expect("the synth folder is made");
   std::fs::write(synth_folder.join("voice-tool.py"), script).expect("the entry is written");
 
-  let path = root.join("env").join("voice.toml");
+  let settings = SettingsText {
+    top: &format!("synth = \"{}\"\n", synth_folder.display()),
+    ..SettingsText::default()
+  }
+  .read(&root);
 
-  std::fs::write(
-    &path,
-    format!(
-      r#"listen = "127.0.0.1:0"
-address = "http://127.0.0.1:0"
-token_file = "voice.token"
-database = "postgres:///unused"
-data_root = "{}"
-synth = "{}"
-
-[units.node]
-address = "http://[::1]:9"
-
-[units.arbiter]
-address = "http://[::1]:9"
-
-[units.web]
-address = "http://[::1]:9"
-"#,
-      root.display(),
-      synth_folder.display()
-    ),
-  )
-  .expect("the settings are written");
-
-  (root.clone(), Settings::read(&path).expect("the settings read"))
+  (root.clone(), settings)
 }
 
 #[tokio::test]

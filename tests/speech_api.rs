@@ -581,7 +581,14 @@ async fn three_hundred_lines_waiting_for_a_card_share_one_read_of_the_master() {
     .collect();
 
   until("some line never asked its card", async || stand.asked.lock().unwrap().len() == 300).await;
-  tokio::time::sleep(Duration::from_secs(3)).await;
+
+  // Two further reads of the master: every waiting line has been through one by then.
+  let read = stand.listed.load(Ordering::SeqCst);
+
+  until("the master was not read again", async || {
+    stand.listed.load(Ordering::SeqCst) >= read + 2
+  })
+  .await;
 
   let during = open_files();
 

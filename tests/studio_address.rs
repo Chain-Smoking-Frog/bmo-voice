@@ -4,61 +4,18 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::atomic::{AtomicU32, Ordering};
 
-use bmo_voice::settings::{SETTINGS_VARIABLE, Settings, Studio};
+use bmo_voice::settings::SETTINGS_VARIABLE;
 
-static MADE: AtomicU32 = AtomicU32::new(0);
+use super::support::{DataRoot, SettingsText};
 
-/// A scratch folder of this test's own, removed once dropped.
-struct Scratch(PathBuf);
-
-impl Scratch {
-  fn new() -> Self {
-    let made = MADE.fetch_add(1, Ordering::SeqCst);
-    let dir =
-      std::env::temp_dir().join(format!("bmo_voice_studio_address_test_{}_{made}", std::process::id()));
-    std::fs::create_dir_all(&dir).expect("the scratch folder is made");
-    Self(dir)
+/// Settings of `root` holding `studio`, the `[studio]` table's lines.
+fn settings_in(root: &DataRoot, studio: &str) -> PathBuf {
+  SettingsText {
+    more: &format!("[studio]\n{studio}\n"),
+    ..SettingsText::default()
   }
-
-  fn path(&self) -> &Path {
-    &self.0
-  }
-}
-
-impl Drop for Scratch {
-  fn drop(&mut self) {
-    let _ = std::fs::remove_dir_all(&self.0);
-  }
-}
-
-/// Settings in `dir` holding `studio`, the `[studio]` table's lines, and the keys every settings file needs.
-fn settings_in(dir: &Path, studio: &str) -> PathBuf {
-  let path = dir.join("voice.toml");
-  let text = format!(
-    r#"listen = "127.0.0.1:0"
-address = "http://127.0.0.1:0"
-token_file = "voice.token"
-database = "postgres:///unused"
-data_root = "{}"
-
-[units.node]
-address = "http://[::1]:9"
-
-[units.arbiter]
-address = "http://[::1]:9"
-
-[units.web]
-address = "http://[::1]:9"
-
-[studio]
-{studio}
-"#,
-    dir.display()
-  );
-  std::fs::write(&path, text).expect("the settings are written");
-  path
+  .write(&root.0)
 }
 
 fn address_by(settings: &Path, named_port: Option<&str>) -> String {
@@ -76,24 +33,12 @@ fn address_by(settings: &Path, named_port: Option<&str>) -> String {
 }
 
 #[test]
-fn the_settings_port_stands_over_the_default_and_the_environment_over_both() {
-  let dir = Scratch::new();
-  let named = Settings::read(&settings_in(dir.path(), "port = 4321")).expect("the settings read");
-  let unnamed = Settings::read(&settings_in(dir.path(), "")).expect("the settings read");
-
-  assert_eq!(named.studio.listen_port(None), 4321);
-  assert_eq!(named.studio.listen_port(Some(5000)), 5000);
-  assert_eq!(unnamed.studio.listen_port(None), Studio::PORT);
-  assert_eq!(Studio::PORT, 3214);
-}
-
-#[test]
 fn the_studios_address_is_the_port_its_settings_name() {
-  let dir = Scratch::new();
+  let root = DataRoot::new("studio_address_test");
 
-  let settings = settings_in(dir.path(), "port = 4321");
+  let settings = settings_in(&root, "port = 4321");
   assert_eq!(address_by(&settings, None), "http://127.0.0.1:4321\n");
   assert_eq!(address_by(&settings, Some("5000")), "http://127.0.0.1:5000\n");
-  let settings = settings_in(dir.path(), "");
+  let settings = settings_in(&root, "");
   assert_eq!(address_by(&settings, None), "http://127.0.0.1:3214\n");
 }

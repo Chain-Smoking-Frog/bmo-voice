@@ -10,10 +10,6 @@ use sqlx::{Connection, Executor, Row};
 
 /// What every scratch database's name starts with, followed by the harness's process id and a count.
 const PREFIX: &str = "bmo_voice_test_";
-/// What the sweep drops besides `PREFIX`: the names a checkout behind this module still makes its store tests'
-/// databases under, each followed by the process id and a count as `PREFIX` is.
-const OTHER_PREFIXES: [&str; 3] =
-  ["bmo_voice_briefings_test_", "bmo_voice_spoken_test_", "bmo_item_1923_voice_test_"];
 /// How many times a drop clears the database's sessions and tries again before it gives up.
 const DROP_ATTEMPTS: usize = 3;
 
@@ -163,9 +159,7 @@ async fn sweep() {
 
 /// The process id a scratch database's name carries, if the name is one the sweep drops.
 fn process_of(name: &str) -> Option<u32> {
-  let rest = std::iter::once(PREFIX)
-    .chain(OTHER_PREFIXES)
-    .find_map(|prefix| name.strip_prefix(prefix))?;
+  let rest = name.strip_prefix(PREFIX)?;
   let (process, count) = rest.split_once('_')?;
   count.parse::<u32>().ok()?;
 

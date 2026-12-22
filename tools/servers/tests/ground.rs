@@ -13,6 +13,8 @@ use axum::{Json, Router};
 use serde_json::{Value, json};
 use voice_servers_tool::Ground;
 
+use crate::stand::write_settings;
+
 /// The one sentence every path the caller's ground does not reach is answered with.
 const OUTSIDE: &str = "path-outside: the path is not one of the caller's own";
 
@@ -63,32 +65,7 @@ impl Scratch {
 
   /// The voice's settings file, whose data root is this folder's own.
   fn settings(&self) -> PathBuf {
-    let settings = self.0.join("settings.toml");
-
-    std::fs::write(
-      &settings,
-      format!(
-        r#"listen = "127.0.0.1:0"
-address = "http://[::1]:9"
-token_file = "voice.token"
-database = "postgres:///unused"
-data_root = "{}"
-
-[units.node]
-address = "http://[::1]:9"
-
-[units.arbiter]
-address = "http://[::1]:9"
-
-[units.web]
-address = "http://[::1]:9"
-"#,
-        self.data().display()
-      ),
-    )
-    .expect("the settings are written");
-
-    settings
+    write_settings(&self.0, &self.data(), "http://[::1]:9")
   }
 }
 

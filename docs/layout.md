@@ -102,6 +102,4 @@ the drop does: the drop first ends the suite role's own sessions on the database
 since forcing needs the right to end other roles' processes, an autovacuum worker's among them, which the suite's
 role need not hold. Before a harness process makes its first database it drops every one whose process no longer
 runs on this machine and that no session is on, with its data root, so a harness killed before its teardown leaves
-nothing behind past the next run. The sweep reads that name and the three a checkout behind this rule still makes
-its store tests' databases under, `bmo_voice_briefings_test_`, `bmo_voice_spoken_test_` and
-`bmo_item_1923_voice_test_`, each followed by a process id and a count, and no other.
+nothing behind past the next run. The sweep reads that name and no other.

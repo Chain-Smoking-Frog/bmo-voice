@@ -28,8 +28,7 @@ use serde_json::{Value, json};
 use super::briefings::{TOKEN, served_with};
 use super::scratch::Scratch;
 use super::speech_api::{asked_for, code, name_server, say};
-
-static MADE: AtomicU32 = AtomicU32::new(0);
+use super::support::{DataRoot, SettingsText};
 
 const WAITING: &str = "Every card of voice is in use: song.";
 
@@ -51,6 +50,8 @@ pub(crate) struct Stand {
   pub(crate) asked: Mutex<Vec<Value>>,
   reads: Mutex<VecDeque<Answer>>,
   pub(crate) given: Mutex<Vec<i64>>,
+  // How many reads of every demand were asked.
+  pub(crate) listed: AtomicU32,
   first: Mutex<Option<Answer>>,
   // The answers the first asks take, one each, before every ask takes `first`.
   then: Mutex<VecDeque<Answer>>,
@@ -181,6 +182,8 @@ async fn read(State(stand): State<Arc<Stand>>, Path(id): Path<i64>) -> Response 
 // Every demand the stand-in holds, as one read answers them: each read takes the next answer, and a demand gone is
 // one the page holds no more. A stand-in that omits leaves out every demand asked of it and takes no answer.
 async fn list(State(stand): State<Arc<Stand>>) -> Response {
+  stand.listed.fetch_add(1, Ordering::SeqCst);
+
   if stand.refuses {
     return (StatusCode::BAD_REQUEST, Json(json!({ "code": "bad-request", "error": "refused" })))
       .into_response();
@@ -270,48 +273,15 @@ pub(crate) async fn turning_down() -> SocketAddr {
 }
 
 /// A data root of this test's own, with settings naming the stand-in master and a node service nothing answers.
-struct Root(std::path::PathBuf);
-
-impl Drop for Root {
-  fn drop(&mut self) {
-    let _ = std::fs::remove_dir_all(&self.0);
+fn settings(at: SocketAddr) -> (DataRoot, Settings) {
+  let root = DataRoot::new("demands_test");
+  let settings = SettingsText {
+    arbiter: &format!("http://{at}"),
+    ..SettingsText::default()
   }
-}
+  .read(&root.0);
 
-fn settings(at: SocketAddr) -> (Root, Settings) {
-  let made = MADE.fetch_add(1, Ordering::SeqCst);
-  let root = std::env::temp_dir().join(format!("bmo_voice_demands_test_{}_{made}", std::process::id()));
-
-  std::fs::create_dir_all(root.join("env")).expect("the data root is made");
-
-  let path = root.join("env").join("voice.toml");
-
-  std::fs::write(
-    &path,
-    format!(
-      r#"listen = "127.0.0.1:0"
-address = "http://127.0.0.1:0"
-token_file = "voice.token"
-database = "postgres:///unused"
-data_root = "{}"
-
-[units.node]
-address = "http://[::1]:9"
-
-[units.arbiter]
-address = "http://{at}"
-
-[units.web]
-address = "http://[::1]:9"
-"#,
-      root.display()
-    ),
-  )
-  .expect("the settings are written");
-
-  let settings = Settings::read(&path).expect("the settings read");
-
-  (Root(root), settings)
+  (root, settings)
 }
 
 fn asking() -> Ask {

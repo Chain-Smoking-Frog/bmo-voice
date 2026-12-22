@@ -3,7 +3,7 @@
 //! where the caller names, a voice no list holds refused with the served voices named, a failed synthesis refused
 //! with its failure, and one still waiting at its bound let go.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -14,6 +14,8 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde_json::{Value, json};
 use voice_servers_tool::{GenerateAsked, Ground, Pace, generate_at, read_generate_arguments};
+
+use crate::stand::settings_at;
 
 /// The sound the stand-in engine answers.
 const SOUND: &[u8] = b"OggS a sound";
@@ -87,43 +89,6 @@ async fn voices() -> Json<Value> {
   Json(
     json!({ "items": [voice("alpha", true), voice("beta", false), voice("gamma", true)], "more": false }),
   )
-}
-
-/// A scratch folder of the test's own, its settings naming the stand-in engine at `at` with a token.
-fn settings_at(name: &str, at: &str) -> (PathBuf, PathBuf) {
-  let root =
-    Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("voice-generate-{name}-{}", std::process::id()));
-  let _ = std::fs::remove_dir_all(&root);
-
-  std::fs::create_dir_all(root.join("env")).unwrap();
-  std::fs::write(root.join("env").join("voice.token"), "a-token\n").unwrap();
-
-  let settings = root.join("settings.toml");
-
-  std::fs::write(
-    &settings,
-    format!(
-      r#"listen = "127.0.0.1:0"
-address = "http://{at}"
-token_file = "voice.token"
-database = "postgres:///unused"
-data_root = "{}"
-
-[units.node]
-address = "http://[::1]:9"
-
-[units.arbiter]
-address = "http://[::1]:9"
-
-[units.web]
-address = "http://[::1]:9"
-"#,
-      root.display()
-    ),
-  )
-  .unwrap();
-
-  (root, settings)
 }
 
 /// The stand-in engine served on the loopback for the test's runtime, its synthesis ending as `ends` says.

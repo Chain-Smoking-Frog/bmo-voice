@@ -16,7 +16,7 @@ use bmo_voice::wire::PageQuery;
 use reqwest::Method;
 use serde_json::{Value, json};
 
-use super::support::{DataRoot, keep_key};
+use super::support::{DataRoot, SettingsText, keep_key};
 
 /// Each call as the stand-in heard it: its bearer and its `Caller-Key`, either empty where absent.
 type Heard = Arc<Mutex<Vec<(String, String)>>>;
@@ -58,34 +58,17 @@ async fn stood(name: &str) -> (Stand, String, DataRoot) {
 }
 
 fn settings(root: &DataRoot, address: &str) -> Settings {
-  let path = root.0.join("env/voice.toml");
-
-  std::fs::write(
-    &path,
-    format!(
-      r#"listen = "127.0.0.1:0"
-address = "{address}"
-token_file = "unit.token"
-database = "postgres:///unused"
-data_root = "{}"
-
-[units.node]
-address = "{address}"
-token_file = "unit.token"
-
-[units.arbiter]
-address = "{address}"
-
-[units.web]
-address = "{address}"
-token_file = "unit.token"
-"#,
-      root.0.display()
-    ),
-  )
-  .expect("the settings are written");
-
-  Settings::read(&path).expect("the settings read")
+  SettingsText {
+    address,
+    token_file: "unit.token",
+    node: address,
+    node_token: Some("unit.token"),
+    arbiter: address,
+    web: address,
+    web_token: Some("unit.token"),
+    ..SettingsText::default()
+  }
+  .read(&root.0)
 }
 
 fn taken(stand: &Stand) -> Vec<(String, String)> {

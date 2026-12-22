@@ -4,9 +4,9 @@
 //! its name put anew in place of that one.
 
 use std::net::SocketAddr;
-use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
+use super::support::{DataRoot, SettingsText};
 use axum::extract::Path;
 use axum::extract::State;
 use axum::http::HeaderMap;
@@ -16,8 +16,6 @@ use bmo_voice::settings::Settings;
 use bmo_voice::units::Caller;
 use bmo_voice::units::artifact::{Artifact, Kept, NewAttachment, OWNER_ACCOUNT, OWNER_UNIT, Owner};
 use serde_json::{Value, json};
-
-static MADE: AtomicU32 = AtomicU32::new(0);
 
 /// The owner headers each attachment came with, `Owner-Key` then `Owner-Unit`.
 type Heard = Arc<Mutex<Vec<(Option<String>, Option<String>)>>>;
@@ -48,14 +46,6 @@ async fn replaced(Path((document, attachment)): Path<(i64, i64)>, Json(body): Js
 }
 
 /// A data root of this test's own, with settings naming the stand-in archive.
-struct DataRoot(std::path::PathBuf);
-
-impl Drop for DataRoot {
-  fn drop(&mut self) {
-    let _ = std::fs::remove_dir_all(&self.0);
-  }
-}
-
 async fn archive() -> (DataRoot, Settings, Heard) {
   let heard = Heard::default();
   let router = Router::new()
@@ -67,42 +57,14 @@ async fn archive() -> (DataRoot, Settings, Heard) {
 
   tokio::spawn(async move { axum::serve(listener, router).await });
 
-  let made = MADE.fetch_add(1, Ordering::SeqCst);
-  let root = std::env::temp_dir().join(format!("bmo_voice_narration_owner_{}_{made}", std::process::id()));
+  let root = DataRoot::new("narration_owner");
+  let settings = SettingsText {
+    more: &format!("[units.artifact]\naddress = \"http://{at}\"\n"),
+    ..SettingsText::default()
+  }
+  .read(&root.0);
 
-  std::fs::create_dir_all(root.join("env")).expect("the data root is made");
-
-  let path = root.join("env").join("voice.toml");
-
-  std::fs::write(
-    &path,
-    format!(
-      r#"listen = "127.0.0.1:0"
-address = "http://127.0.0.1:0"
-token_file = "voice.token"
-database = "postgres:///unused"
-data_root = "{}"
-
-[units.node]
-address = "http://[::1]:9"
-
-[units.arbiter]
-address = "http://[::1]:9"
-
-[units.web]
-address = "http://[::1]:9"
-
-[units.artifact]
-address = "http://{at}"
-"#,
-      root.display()
-    ),
-  )
-  .expect("the settings are written");
-
-  let settings = Settings::read(&path).expect("the settings read");
-
-  (DataRoot(root), settings, heard)
+  (root, settings, heard)
 }
 
 fn environment(pairs: &[(&str, &str)]) -> impl Fn(&str) -> Option<String> {

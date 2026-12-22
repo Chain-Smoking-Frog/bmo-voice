@@ -13,7 +13,7 @@ use voice_servers_tool::{
   hearing_forget, hearing_learn, hearings_learned, read_forget_arguments, read_learn_arguments,
 };
 
-use super::convert::settings_at;
+use crate::stand::settings_at;
 
 /// The paths the stand-in engine was asked to write and take off.
 type Asked = Arc<Mutex<Vec<(String, Value)>>>;

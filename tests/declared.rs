@@ -15,7 +15,7 @@ use bmo_voice::declared::{declare, lines};
 use bmo_voice::settings::Settings;
 use serde_json::{Value, json};
 
-use super::support::{DataRoot, keep_key};
+use super::support::{DataRoot, SettingsText, keep_key};
 
 #[test]
 fn every_line_stands_in_the_units_own_namespace_with_a_subject_a_declaration_may_name() {
@@ -75,33 +75,12 @@ async fn accounts(statuses: Vec<u16>) -> (String, Declared) {
 fn settings(root: &Path, address: &str) -> Settings {
   std::fs::write(root.join("env/voice-web.token"), "web-token\n").expect("the token is kept");
 
-  let path = root.join("env/voice.toml");
-
-  std::fs::write(
-    &path,
-    format!(
-      r#"listen = "127.0.0.1:0"
-address = "http://127.0.0.1:0"
-token_file = "voice.token"
-database = "postgres:///unused"
-data_root = "{}"
-
-[units.node]
-address = "http://[::1]:9"
-
-[units.arbiter]
-address = "http://[::1]:9"
-
-[units.web]
-address = "{address}"
-token_file = "voice-web.token"
-"#,
-      root.display()
-    ),
-  )
-  .expect("the settings are written");
-
-  Settings::read(&path).expect("the settings read")
+  SettingsText {
+    web: address,
+    web_token: Some("voice-web.token"),
+    ..SettingsText::default()
+  }
+  .read(root)
 }
 
 #[tokio::test]
