@@ -530,8 +530,19 @@ pub(super) async fn test(
   }
 }
 
-// Bare 16-bit mono samples as a WAV.
-fn wav(samples: &[u8]) -> Result<Vec<u8>, hound::Error> {
+/// The head of a WAV of bare samples whose length is not yet known: its two sizes are the largest there are.
+pub(super) fn endless_wav() -> Result<Vec<u8>, hound::Error> {
+  let mut head = wav(&[])?;
+  let data = head.len() - 4;
+
+  head[4..8].fill(0xff);
+  head[data..].fill(0xff);
+
+  Ok(head)
+}
+
+/// Bare 16-bit mono samples as a WAV.
+pub(super) fn wav(samples: &[u8]) -> Result<Vec<u8>, hound::Error> {
   let spec = hound::WavSpec {
     channels: 1,
     sample_rate: SPOKEN_RATE,

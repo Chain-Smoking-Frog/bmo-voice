@@ -23,6 +23,7 @@ async fn taken() -> (syntheses::Row, Scratch) {
   let id = match syntheses::insert(
     &db,
     &syntheses::Asked {
+      service: None,
       voice_name: "voice-a",
       text: "브리핑입니다.",
       spoken: None,

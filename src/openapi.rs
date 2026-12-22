@@ -13,12 +13,12 @@ use crate::mcp::{ENTRY, MCP, PLUGIN, generator, tools};
 use crate::speech::services::{BAD_ANSWER, KEY_REFUSED, OVER_LIMIT, REFUSED, SLOW, UNREACHABLE};
 use crate::wire::{
   AccountCounts, AccountRemoved, Briefing, BriefingLine, BriefingQuery, BriefingStop, Encoding, Event,
-  EventQuery, Health, Hearing, HearingCorrection, ModelList, NewBriefing, NewEncoding,
-  NewHearingCorrection, NewLearning, NewScriptReading, NewSpeech, NewSpeechService, NewSpeechStream,
-  NewSpokenConversion, NewSynthesis, NewTranscription, NewVoiceName, Page, ScriptReading, SpeechProvider,
-  SpeechService, SpeechServiceChange, SpeechServiceQuery, SpeechServiceTest, SpeechServiceTested,
-  SpokenConversion, Synthesis, Transcription, TurnEnd, Voice, VoiceName, VoicePrint, VoiceServer,
-  WireError,
+  EventQuery, Health, Hearing, HearingControl, HearingCorrection, HearingEvent, ModelList, NewBriefing,
+  NewEncoding, NewHearingCorrection, NewLearning, NewScriptReading, NewSpeech, NewSpeechService,
+  NewSpeechStream, NewSpokenConversion, NewSynthesis, NewTranscription, NewVoiceName, Page, ScriptReading,
+  SpeechProvider, SpeechService, SpeechServiceChange, SpeechServiceQuery, SpeechServiceTest,
+  SpeechServiceTested, SpokenConversion, Synthesis, Transcription, Voice, VoiceName, VoicePrint,
+  VoiceServer, WireError,
 };
 
 /// Where the schemas the routes refer to stand in the document.
@@ -383,6 +383,8 @@ pub fn openapi() -> Value {
         "retired-voice",
         "unknown-emotion",
         "unconverted-run",
+        "service-gone",
+        "service-not-allowed",
       ],
     ),
   );
@@ -456,7 +458,7 @@ pub fn openapi() -> Value {
     operation(
       "readBriefingSound",
       "briefings",
-      "A briefing's sound, OGG/Opus, with Range.",
+      "A briefing's sound, OGG/Opus, with Range; `audio/wav` while a registered service is saying the line.",
       Asked {
         parameters: vec![briefing_key()],
         body: None,
@@ -704,24 +706,39 @@ pub fn openapi() -> Value {
   });
   path("/hearings", "post", hearing);
 
-  let mut turn_end = operation(
-    "createTurnEnd",
+  let asked = |name: &str, required: bool, kind: &str, description: &str| {
+    json!({ "name": name, "in": "query", "required": required, "description": description,
+            "schema": { "type": kind } })
+  };
+  let mut stream = operation(
+    "openHearingStream",
     "speech",
-    "Whether the speaker of a 16 kHz mono 16-bit WAV is done, judged from its sound.",
+    "A socket a live talk is heard over: 16 kHz mono 16-bit sound and `pause` and `resume` in, the words so far and each finished part out.",
     Asked {
-      parameters: Vec::new(),
+      parameters: vec![
+        asked("language", true, "string", "The spoken language's code."),
+        asked("talk", true, "string", "The talk, a name its caller chooses, 1 to 64 characters."),
+        asked("silenceMs", true, "integer", "The silence after which the caller tells `pause`."),
+        asked("patienceMs", true, "integer", "The pause that ends a part whatever it sounds like."),
+        asked(
+          "service",
+          false,
+          "integer",
+          "The registered speech service that hears, for the person `Owner-Key` names.",
+        ),
+      ],
       body: None,
     },
-    200,
-    json_answer::<TurnEnd>(&mut generator),
-    &["unauthorized", "bad-request", "failed"],
+    101,
+    json!({}),
+    &calling(&["unauthorized", "bad-request", "failed", "service-gone", "service-not-allowed"]),
   );
 
-  turn_end["requestBody"] = json!({
-    "required": true,
-    "content": { "audio/wav": { "schema": { "type": "string", "contentEncoding": "binary" } } },
+  stream["x-messages"] = json!({
+    "in": generator.subschema_for::<HearingControl>(),
+    "out": generator.subschema_for::<HearingEvent>(),
   });
-  path("/turn-ends", "post", turn_end);
+  path("/hearing-streams", "get", stream);
 
   path(
     "/voiceprints/{key}/learnings",

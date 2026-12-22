@@ -328,15 +328,55 @@ pub struct VoicePrint {
   pub consented_at: i64,
 }
 
-/// Whether a speaker is done (`POST /turn-ends`).
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
-pub struct TurnEnd {
-  /// Whether the turn has ended: its probability reaches the policy's `talk.probability`.
-  pub ended: bool,
-  /// How probable the model holds it that the turn has ended.
-  pub probability: f32,
-  /// What judging took, in milliseconds.
-  pub ms: u64,
+/// What a hearing stream (`GET /hearing-streams`) is told beside its sound.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "type", rename_all = "camelCase", deny_unknown_fields)]
+pub enum HearingControl {
+  /// The speaker fell silent the talk's `silenceMs` ago.
+  Pause,
+  /// The speaker speaks again.
+  Resume,
+}
+
+/// What a hearing stream (`GET /hearing-streams`) tells.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum HearingEvent {
+  /// The words so far of the part being said.
+  Partial { text: String },
+  /// A part the speaker finished.
+  Part {
+    /// A number no other part of this service holds.
+    id: i64,
+    text: String,
+    /// Where its sound begins, a sample number of the sound sent over this socket.
+    from: u64,
+    /// Where its sound ends, the sample the next part begins with.
+    to: u64,
+    /// Whether the speaker did not sound finished, or speaks on already.
+    more: bool,
+    /// The silence between the part told before and this one, in milliseconds; absent from the first.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    after_ms: Option<u64>,
+    timings: serde_json::Value,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    speaker: Option<Speaker>,
+  },
+  /// Something of the talk could not be done.
+  Failed {
+    code: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    reason: Option<String>,
+  },
+}
+
+impl HearingEvent {
+  pub fn failed(code: &str, reason: String) -> Self {
+    Self::Failed {
+      code: code.to_owned(),
+      reason: Some(reason),
+    }
+  }
 }
 
 /// A line to be said as it is made (`POST /speech-streams`).
@@ -716,6 +756,9 @@ pub struct NewBriefing {
   /// Who asks the line, an opaque name kept with the line as given.
   #[serde(default)]
   pub asked_by: Option<String>,
+  /// The registered speech service that says the line, in its own voice, for the person `Owner-Key` names.
+  #[serde(default)]
+  pub service: Option<i64>,
 }
 
 /// A page of briefings, narrowed.

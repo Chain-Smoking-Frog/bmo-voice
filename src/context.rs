@@ -36,7 +36,7 @@ pub struct Context {
   pub stops: Stops,
   pub cards: crate::speech::card::Shared,
   pub sounds: crate::speech::growing::Growing,
-  pub turns: crate::speech::turn::TurnModel,
+  pub turns: crate::speech::turn::Turns,
   pub speakers: crate::speech::speaker::Speakers,
   pub services: crate::speech::services::Services,
 }

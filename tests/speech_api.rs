@@ -59,7 +59,7 @@ pub(crate) struct Server {
   /// Set once a sound sent in halves is let go of.
   let_go: Arc<AtomicBool>,
   /// Each hearing's content type, query and sound.
-  heard: Mutex<Vec<(String, String, Vec<u8>)>>,
+  pub(crate) heard: Mutex<Vec<(String, String, Vec<u8>)>>,
 }
 
 /// A stand-in hearing: the language `xx` is refused and `zz` is never answered.
@@ -514,7 +514,7 @@ async fn every_other_model_is_forwarded_to_the_speech_server_on_the_node_of_the_
 }
 
 /// Ends once `holds` does, looked at again for a bounded while.
-async fn until(what: &str, mut holds: impl AsyncFnMut() -> bool) {
+pub(crate) async fn until(what: &str, mut holds: impl AsyncFnMut() -> bool) {
   for _ in 0..400 {
     if holds().await {
       return;
@@ -946,45 +946,6 @@ async fn a_second_call_uses_the_held_card_with_no_demand_of_its_own_and_the_last
   assert!(waiting.await.is_err_and(|why| why.is_cancelled()));
 
   until("the last call kept the card", async || *stand.given.lock().unwrap() == [101]).await;
-}
-
-/// A WAV of a tenth of a second of silence at `rate`.
-fn wav(rate: u32) -> Vec<u8> {
-  let spec = hound::WavSpec {
-    channels: 1,
-    sample_rate: rate,
-    bits_per_sample: 16,
-    sample_format: hound::SampleFormat::Int,
-  };
-  let mut sound = std::io::Cursor::new(Vec::new());
-  let mut writer = hound::WavWriter::new(&mut sound, spec).expect("a WAV");
-
-  for _ in 0..rate / 10 {
-    writer.write_sample(0_i16).expect("a sample");
-  }
-
-  writer.finalize().expect("the WAV ends");
-  sound.into_inner()
-}
-
-#[tokio::test]
-async fn a_turn_end_takes_a_16_khz_wav_and_fails_without_its_model() {
-  let scratch = Scratch::new().await;
-  let engine = router(served_with(&scratch, None, None, Clocks::default()).await);
-
-  for (sound, status, code) in [
-    (Vec::new(), StatusCode::BAD_REQUEST, "bad-request"),
-    (vec![7; 100], StatusCode::BAD_REQUEST, "bad-request"),
-    (wav(24_000), StatusCode::BAD_REQUEST, "bad-request"),
-    (wav(16_000), StatusCode::INTERNAL_SERVER_ERROR, "failed"),
-  ] {
-    let answer = posted(&engine, "/turn-ends", "audio/wav", sound).await;
-    let answered = answer.status();
-    let body = String::from_utf8_lossy(&body_of(answer).await).into_owned();
-
-    assert_eq!(answered, status, "{body}");
-    assert!(body.contains(code), "{body}");
-  }
 }
 
 #[tokio::test]

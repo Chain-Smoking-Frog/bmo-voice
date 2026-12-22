@@ -120,6 +120,7 @@ One row per text handed to the engine.
 | `sound_at` | when the first sound stood, in epoch milliseconds; null before |
 | `timings` | what each stage took up to the first sound, as JSON; null before |
 | `created_at` | when it was taken in, in epoch milliseconds |
+| `service` | the registered speech service the line was asked of; null where its voice speaks it |
 
 - **The row keeps what each stage of a line gave,** so a word the room heard said wrongly is traced to the stage
   that said it. `text` is the script the words were given as; `converted`, `changed` and `left_words` are what the

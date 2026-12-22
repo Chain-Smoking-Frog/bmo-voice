@@ -6,17 +6,18 @@ use std::time::Duration;
 use axum::Json;
 use axum::extract::rejection::{JsonRejection, QueryRejection};
 use axum::extract::{Path, Query, Request, State};
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use tokio_util::sync::CancellationToken;
 
-use super::speaking::{HeldBy, failed, sound_path, speak, speak_apart};
+use super::speaking::{ByService, HeldBy, failed, sound_path, speak, speak_apart};
 use super::syntheses::{
   Words, asked_voice, growing, held_under, keep_record, line_language, origin, record, served_voice,
   sound_file, within_bounds, words_of,
 };
 use super::words::script_of;
-use super::{Refused, Served, body_of, page, page_size, query_of};
+use super::{Refused, Served, body_of, page, page_size, query_of, speech_services};
+use crate::callers;
 use crate::context::Context;
 use crate::events::{
   BRIEFING_CHANGED, BRIEFING_CREATED, BRIEFING_ENDED, BRIEFINGS_STOPPED, Events, SYNTHESIS_CREATED,
@@ -25,7 +26,8 @@ use crate::events::{
 use crate::script::reading::Language;
 use crate::store::{self, StoreError, voices};
 use crate::wire::{
-  Briefing, BriefingLine, BriefingQuery, BriefingStop, BriefingsStopped, NewBriefing, Page, SynthesisState,
+  Briefing, BriefingLine, BriefingQuery, BriefingStop, BriefingsStopped, NewBriefing, Page, SpeechKind,
+  SynthesisState,
 };
 
 // The briefing whose synthesis holds a key, answered 200; a key a synthesis that speaks no briefing holds is a
@@ -51,6 +53,7 @@ async fn held_briefing(served: &Served, held: &store::syntheses::Row) -> Result<
 /// as `briefing.ended`.
 pub(super) async fn create_briefing(
   State(served): State<Served>,
+  headers: HeaderMap,
   read: Result<Json<NewBriefing>, JsonRejection>,
 ) -> Result<Response, Refused> {
   let asked = body_of(read)?;
@@ -64,6 +67,22 @@ pub(super) async fn create_briefing(
   if asked.kind.names_its_line() && asked.message_id.is_none() {
     return Err(Refused::bad_request("a full reading names the line it reads"));
   }
+
+  // Settled before anything is taken in, so a service the person may not use takes no line.
+  let by = match asked.service {
+    Some(id) => {
+      let person = callers::owner(&headers)?;
+
+      drop(speech_services::used(&served, person, id, SpeechKind::Speech).await?);
+
+      Some(ByService {
+        served: served.clone(),
+        person,
+        id,
+      })
+    }
+    None => None,
+  };
 
   let (key, held) = held_under(&served, asked.key.as_deref()).await?;
 
@@ -90,6 +109,7 @@ pub(super) async fn create_briefing(
     emotion: asked.emotion.as_deref(),
     key,
     asked_by: asked.asked_by.as_deref(),
+    service: asked.service,
     at,
   };
   let synthesis_id = match store::syntheses::insert(db, &taken).await? {
@@ -132,7 +152,14 @@ pub(super) async fn create_briefing(
     keep_record(&served.context, synthesis_id, &record(conversion, words.found.clone(), words.from)).await;
   }
 
-  speak_apart(Arc::clone(&served.context), served.events.clone(), synthesis_id, Some(id), voice, words);
+  speak_apart(
+    Arc::clone(&served.context),
+    served.events.clone(),
+    synthesis_id,
+    Some(id),
+    voice,
+    Words { by, ..words },
+  );
 
   Ok((StatusCode::CREATED, Json(briefing)).into_response())
 }
@@ -148,8 +175,10 @@ pub async fn take_up(context: Arc<Context>, events: Events) -> Result<usize, Sto
     let id = row.id;
     let voice = voices::voice(db, &row.voice_name).await?.filter(|voice| served_voice(voice).is_ok());
     let language = row.language.as_deref().and_then(Language::parse);
-    let (Some(voice), Some(language)) = (voice, language) else {
+    // A line of a registered service is not said in its voice's place, and whom it was said for is not kept.
+    let (Some(voice), Some(language), None) = (voice, language, row.service) else {
       let why = match row.language.as_deref() {
+        _ if row.service.is_some() => "it was being said by a registered speech service".to_owned(),
         None => "no language was recorded for it when it was taken in".to_owned(),
         Some(named) if Language::parse(named).is_none() => {
           format!("the language {named} it was taken in with is none the spoken words know")
@@ -186,6 +215,7 @@ pub async fn take_up(context: Arc<Context>, events: Events) -> Result<usize, Sto
       conversion: None,
       found: None,
       from: row.record.spoken_from,
+      by: None,
     };
 
     speak_apart(Arc::clone(&context), events.clone(), id, briefing, voice, words);
@@ -358,7 +388,7 @@ pub(super) async fn briefing_sound(
   };
   let kept = sound_path(&served.context, synthesis_id);
 
-  if let Some(growing) = growing(&served.context, synthesis_id, &kept) {
+  if let Some(growing) = growing(&served.context, synthesis_id) {
     return Ok(growing);
   }
 

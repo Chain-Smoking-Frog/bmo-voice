@@ -162,7 +162,7 @@ async fn each_unit_reaches_the_routes_its_lines_name_and_no_other() {
     ("POST", "/transcriptions", &[]),
     ("POST", "/hearings", &["receiver"]),
     ("POST", "/speech-streams", &["web"]),
-    ("POST", "/turn-ends", &["web"]),
+    ("GET", "/hearing-streams", &["web"]),
     ("POST", "/voiceprints/x/learnings", &["receiver"]),
     ("GET", "/voiceprints/x", &["receiver"]),
     ("DELETE", "/voiceprints/x", &["receiver"]),

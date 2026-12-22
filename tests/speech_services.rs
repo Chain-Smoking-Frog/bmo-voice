@@ -137,9 +137,10 @@ async fn objects(State(accounts): State<Arc<Accounts>>, Json(body): Json<Value>)
 
 /// The engine with the stand-in provider, over the stand-in account service.
 pub(crate) struct Engine {
+  pub(crate) served: Served,
   pub(crate) routes: Router,
   accounts: Arc<Accounts>,
-  context: Arc<Context>,
+  pub(crate) context: Arc<Context>,
 }
 
 pub(crate) async fn engine(scratch: &Scratch) -> Engine {
@@ -173,7 +174,8 @@ pub(crate) async fn engine_of(scratch: &Scratch, services: Services, clocks: Clo
   };
 
   Engine {
-    routes: router(served),
+    routes: router(served.clone()),
+    served,
     accounts,
     context,
   }

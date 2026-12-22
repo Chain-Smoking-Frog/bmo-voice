@@ -97,6 +97,11 @@ pub trait Provider: fmt::Debug + Send + Sync {
     Box::pin(async { Err(Failed::unserved("hears nothing")) })
   }
 
+  /// Whether the words so far are asked of it while a part of a live talk is being said.
+  fn hears_partials(&self) -> bool {
+    false
+  }
+
   /// A text said in `voice` as 24 kHz mono 16-bit samples, answered once its first sound is there; `language` is the
   /// text's where it is known.
   fn speak<'a>(

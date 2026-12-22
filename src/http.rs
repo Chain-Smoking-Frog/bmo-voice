@@ -21,6 +21,7 @@ use crate::wire::{Health, Page, WireError};
 
 mod briefings;
 mod events;
+mod hearing_streams;
 mod live_speech;
 mod speaking;
 mod speech_api;
@@ -37,9 +38,6 @@ pub use transcriptions::fail_left_transcriptions;
 
 /// The most a WAV to be heard holds, the speech server's own bound.
 const MOST_SOUND: usize = 10 * 1024 * 1024;
-
-/// The most a WAV whose turn end is judged holds: half a minute of 16 kHz mono sound.
-const MOST_TURN_SOUND: usize = 1024 * 1024;
 
 /// The page size of a list where none is asked.
 const PAGE: usize = 100;
@@ -179,7 +177,7 @@ pub fn router(served: Served) -> Router {
     )
     .route("/voice-servers", get(voices::list_voice_servers))
     .route("/hearings", post(live_speech::hearings).layer(DefaultBodyLimit::max(MOST_SOUND)))
-    .route("/turn-ends", post(live_speech::turn_ends).layer(DefaultBodyLimit::max(MOST_TURN_SOUND)))
+    .route("/hearing-streams", get(hearing_streams::hearing_streams))
     .route("/speech-streams", post(live_speech::speech_streams))
     .route("/voiceprints/{key}", get(voiceprints::read).delete(voiceprints::delete))
     .route("/voiceprints/{key}/learnings", post(voiceprints::learn))

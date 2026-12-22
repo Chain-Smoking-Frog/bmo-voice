@@ -10,7 +10,7 @@ use axum::response::{IntoResponse, Response};
 use tower::ServiceExt;
 use tower_http::services::ServeFile;
 
-use super::speaking::{sound_path, speak_apart};
+use super::speaking::{ByService, sound_path, speak_apart};
 use super::{Refused, Served, body_of};
 use crate::context::Context;
 use crate::events::SYNTHESIS_CREATED;
@@ -81,6 +81,7 @@ async fn take_in(
     emotion: emotion.as_deref(),
     key,
     asked_by: words.asked_by.as_deref(),
+    service: None,
     at,
   };
   let id = match store::syntheses::insert(&served.context.db, &taken).await? {
@@ -287,6 +288,7 @@ pub(super) async fn words_of(
     conversion,
     found,
     from,
+    by: None,
   })
 }
 
@@ -307,7 +309,7 @@ pub(super) fn unspeakable(why: crate::speech::spoken::Unspeakable) -> Refused {
 // A line's two texts, the written words and the spoken words where they already stand, the language the voice
 // says them in, who its caller said asks it, what the mechanical conversion gave for its written words where it ran,
 // what the check found in the spoken words the conversion gave, and the stage the spoken words came from where they
-// already stand.
+// already stand; and the registered service that says it, where one was asked.
 pub(super) struct Words {
   pub(super) text: String,
   pub(super) spoken: Option<String>,
@@ -316,6 +318,7 @@ pub(super) struct Words {
   pub(super) conversion: Option<Converted>,
   pub(super) found: Option<String>,
   pub(super) from: Option<SpokenFrom>,
+  pub(super) by: Option<ByService>,
 }
 
 // What the conversion gave for a line, as its row keeps it (`docs/store.md`, `voice_syntheses`), and what the check
@@ -422,11 +425,12 @@ pub(super) fn waited(context: &Context, mut synthesis: Synthesis) -> Synthesis {
 
 // The sound a synthesis is making as this process makes it, answered whole from its start and on as it grows, ended
 // where it ends and cut where it is broken off; it ignores a `Range`, since its length is not known.
-pub(super) fn growing(context: &Context, synthesis: i64, kept: &std::path::Path) -> Option<Response> {
+pub(super) fn growing(context: &Context, synthesis: i64) -> Option<Response> {
   let follow = context.sounds.follow(synthesis)?;
-  let body = axum::body::Body::from_stream(follow.stream(kept.to_path_buf()));
+  let kind = follow.kind();
+  let body = axum::body::Body::from_stream(follow.stream());
 
-  Some(([(header::CONTENT_TYPE, "audio/ogg")], body).into_response())
+  Some(([(header::CONTENT_TYPE, kind)], body).into_response())
 }
 
 // A kept sound's file answered as the request asks for it; `none` is the refusal where no file stands.
@@ -459,7 +463,7 @@ pub(super) async fn synthesis_sound(
 
   let kept = sound_path(&served.context, id);
 
-  if let Some(growing) = growing(&served.context, id, &kept) {
+  if let Some(growing) = growing(&served.context, id) {
     return Ok(growing);
   }
 

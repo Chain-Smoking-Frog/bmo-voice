@@ -72,7 +72,7 @@ csv = "1.4.0"
 http-range-header = "0.4.2"
 # The type of a file of the studio's generated screen.
 mime_guess = "2.0.5"
-# The turn model (`POST /turn-ends`): its ONNX session, the WAV it is asked about and the spectrum it is fed.
+# The turn model (`GET /hearing-streams`): its ONNX session, the WAV it is asked about and the spectrum it is fed.
 # The ONNX runtime is loaded from the release as the first model opens, never linked into a binary.
 ort = { version = "2.0.0-rc.15", default-features = false, features = ["std", "ndarray", "tracing", "load-dynamic", "api-31"] }
 hound = "3.5.1"
@@ -159,3 +159,6 @@ debug = false
 [profile.release]
 debug = false
 strip = "debuginfo"
+
+[dev-dependencies]
+tokio-tungstenite = "0.29"

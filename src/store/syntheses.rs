@@ -96,6 +96,7 @@ pub struct Row {
   pub emotion: Option<String>,
   pub key: Option<String>,
   pub asked_by: Option<String>,
+  pub service: Option<i64>,
   pub state: SynthesisState,
   pub failure: Option<String>,
   pub record: Record,
@@ -134,7 +135,7 @@ macro_rules! selected {
     concat!(
       r#"SELECT "id", "voice_name", "text", "spoken", "language", "emotion", "key", "asked_by", "state", "failure",
          "converted", "changed", "left_words", "found", "spoken_from",
-         "duration_ms", "sound_at", "timings", "created_at"
+         "duration_ms", "sound_at", "timings", "created_at", "service"
        FROM "voice_syntheses" "#,
       $rest
     )
@@ -157,6 +158,7 @@ fn row_of(row: &QueryResult) -> Result<Row, StoreError> {
     emotion: row.try_get("", "emotion")?,
     key: row.try_get("", "key")?,
     asked_by: row.try_get("", "asked_by")?,
+    service: row.try_get("", "service")?,
     state,
     failure: row.try_get("", "failure")?,
     record: Record {
@@ -191,6 +193,8 @@ pub struct Asked<'a> {
   pub emotion: Option<&'a str>,
   pub key: Option<&'a str>,
   pub asked_by: Option<&'a str>,
+  /// The registered speech service that says it, its voice's speech API where none.
+  pub service: Option<i64>,
   pub at: i64,
 }
 
@@ -201,8 +205,8 @@ pub async fn insert(db: &DatabaseConnection, asked: &Asked<'_>) -> Result<Taken,
   let row = one(
     db,
     r#"INSERT INTO "voice_syntheses"
-         ("voice_name", "text", "spoken", "language", "emotion", "key", "asked_by", "state", "created_at")
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+         ("voice_name", "text", "spoken", "language", "emotion", "key", "asked_by", "state", "created_at", "service")
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
        ON CONFLICT ("key") WHERE "key" IS NOT NULL AND "state" <> 'failed' DO NOTHING
        RETURNING "id""#,
     vec![
@@ -215,6 +219,7 @@ pub async fn insert(db: &DatabaseConnection, asked: &Asked<'_>) -> Result<Taken,
       nullable(asked.asked_by),
       SynthesisState::Waiting.as_str().into(),
       asked.at.into(),
+      asked.service.map_or(Value::BigInt(None), Into::into),
     ],
   )
   .await?;

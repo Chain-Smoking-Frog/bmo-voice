@@ -1,5 +1,5 @@
-//! The three routes a spoken talk stands on (`docs/boundary-api.md`, 「Spoken talk」): an utterance heard by the speech
-//! server on the voice node of a card the arbiter's master grants, whether a speaker is done judged in this process,
+//! The two routes of whole lines a spoken talk stands on (`docs/boundary-api.md`, 「Spoken talk」): an utterance heard
+//! by the speech server on the voice node of a card the arbiter's master grants,
 //! and a line said in a voice by name, its written words made spoken words first, as bare samples from its first sound
 //! on. A hearing or a line that names a registered speech service is asked of that service, with no card.
 
@@ -27,7 +27,7 @@ use crate::speech::correction;
 use crate::speech::speaker::{Rules, Who, long_enough};
 use crate::speech::turn::{self, SAMPLE_RATE};
 use crate::store::{hearing_corrections, voices};
-use crate::wire::{Hearing, NewSpeechStream, Speaker, SpeechKind, TurnEnd};
+use crate::wire::{Hearing, NewSpeechStream, Speaker, SpeechKind};
 
 /// The most characters a talk's name may run to.
 pub(super) const MOST_TALK: usize = 64;
@@ -196,7 +196,7 @@ async fn heard_on_a_node(
 }
 
 // The heard text put right by the table as it stands now, each row that changed it counted once.
-async fn put_right(context: &Context, text: &str) -> Result<String, Refused> {
+pub(super) async fn put_right(context: &Context, text: &str) -> Result<String, Refused> {
   let rows = hearing_corrections::corrections(&context.db).await?;
   let (written, hit) = correction::corrected(text, &rows)
     .map_err(|why| Refused::failed(format!("the hearing corrections were not applied: {why}")))?;
@@ -211,7 +211,11 @@ async fn put_right(context: &Context, text: &str) -> Result<String, Refused> {
 // Who spoke `sound` in `talk`, and what judging took in milliseconds. A sound that is not a 16 kHz mono 16-bit WAV, or
 // is shorter than the policy's `min_seconds`, is not judged: it answers nobody and counts for no voice. Where the
 // speaker cannot be told apart at all, the sentence says why and the hearing goes without one.
-async fn speaker_of(context: &Context, talk: &str, sound: &[u8]) -> (Result<Option<Speaker>, String>, u64) {
+pub(super) async fn speaker_of(
+  context: &Context,
+  talk: &str,
+  sound: &[u8],
+) -> (Result<Option<Speaker>, String>, u64) {
   let called = std::time::Instant::now();
   let judged = async {
     let speakers = &POLICY.speakers;
@@ -254,28 +258,6 @@ fn not_judged(context: &Context, talk: &str) -> Option<Speaker> {
     voices: context.speakers.voices(talk) as u32,
     utterance: None,
   })
-}
-
-/// `POST /turn-ends`: whether the speaker of a 16 kHz mono 16-bit WAV is done, asking for no card and no node.
-pub(super) async fn turn_ends(
-  State(served): State<Served>,
-  sound: Result<Bytes, BytesRejection>,
-) -> Result<Json<TurnEnd>, Refused> {
-  let sound = sound.map_err(|why| Refused::bad_request(format!("the sound was not taken: {why}")))?;
-  let called = std::time::Instant::now();
-  let samples = turn::samples(&sound).map_err(Refused::bad_request)?;
-  let context = &served.context;
-  let probability = context
-    .turns
-    .judge(context.settings.turn_model_file(), samples)
-    .await
-    .map_err(Refused::failed)?;
-
-  Ok(Json(TurnEnd {
-    ended: probability >= POLICY.talk.probability,
-    probability,
-    ms: called.elapsed().as_millis() as u64,
-  }))
 }
 
 /// `POST /speech-streams`: a written line said as 24 kHz mono 16-bit samples by a voice's speech API, or by the

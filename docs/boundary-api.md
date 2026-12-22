@@ -365,11 +365,11 @@ any other way.
 
 | Route | Body or query | Answer |
 |---|---|---|
-| `POST /briefings` | `voiceName`, `text`, `spoken?`, `language?`, `chatId`, `messageId?`, `kind`, `title?`, `emotion?`, `plays?`, `key?`, `askedBy?` | 201, the briefing; 200, the one its `key` already names |
+| `POST /briefings` | `voiceName`, `text`, `spoken?`, `language?`, `chatId`, `messageId?`, `kind`, `title?`, `emotion?`, `plays?`, `key?`, `askedBy?`, `service?` | 201, the briefing; 200, the one its `key` already names |
 | `GET /briefings` | `chatId?`, `messageId?`, `kind?`, `awaitsLine?`, `after`, `limit` | a page of briefings, newest first |
 | `GET /briefings/{briefingId}` | | one briefing |
 | `POST /briefings/{briefingId}/line` | `messageId`, a number or null | the briefing |
-| `GET /briefings/{briefingId}/sound` | | the sound, OGG/Opus, with `Range` once the briefing is done; while it is being made, as its synthesis's |
+| `GET /briefings/{briefingId}/sound` | | the sound, OGG/Opus, with `Range` once the briefing is done; while it is being made, as its synthesis's, `audio/wav` where a registered service says it |
 | `POST /briefings/stop` | `chatId?`, `kind?` | the briefings it stopped, a page whose `more` is false |
 
 - **A briefing is a line spoken for a room in a voice,** kept with the room and the line it speaks: `id`,
@@ -397,6 +397,11 @@ any other way.
   of those words, is told without reading past it. `text` must hold something to say, within a synthesis's bounds (「Syntheses」); a `spoken` that is empty or
   fails the check is 422 `unconverted-run`, a voice no list holds is 404 `not-found`, a voice that is not served is
   422 `retired-voice`, and an emotion outside the policy's is 422 `unknown-emotion`.
+- **A briefing that names `service`** is said by that registered service in its voice (「Using a service」), for the
+  person `Owner-Key` names; one the person may not use is refused before anything is taken. Its words are made and
+  kept as any briefing's, `voiceName` naming the voice they are written for. Its sound is a 24 kHz mono 16-bit WAV
+  that grows as the service gives it, its header's two sizes the largest there are, and once the service ends it is
+  kept as OGG/Opus where every synthesis's sound is. A restart does not say such a line again: it ends `failed`.
 - **A key makes a briefing once,** as it does a synthesis (「Syntheses」): the key is its synthesis's, and a `POST`
   naming a key the synthesis of a briefing holds, not yet `failed`, is answered 200 with that briefing. A key a
   synthesis holds that speaks no briefing is answered 409 `conflict`.
@@ -472,13 +477,13 @@ API's own, and its failures are this engine's (`code` and `error`).
 
 ## Spoken talk
 
-A talk said aloud stands on three routes: one hears what a person said, one judges whether they are done, one says a
-written line as it is made.
+A talk said aloud stands on three routes: one hears what a person said, one hears a live talk as it is said, one says
+a written line as it is made.
 
 | Route | Body | Answer |
 |---|---|---|
 | `POST /hearings?language=<code>&talk=<name>&service=<id>` | a WAV of at most 10 MiB | 200, `{text, seconds, timings, speaker?}`: what was heard, the sound's length, the stages of the hearing, and who spoke where a talk is named |
-| `POST /turn-ends` | a 16 kHz mono 16-bit WAV of at most 1 MiB | 200, `{ended, probability, ms}`: whether the speaker is done, how probable that is, and what judging took |
+| `GET /hearing-streams?language=<code>&talk=<name>&silenceMs=<n>&patienceMs=<n>&service=<id>` | a WebSocket upgrade | 101, the socket a live talk is heard over |
 | `POST /speech-streams` | `voiceName?`, `text`, `language?`, `passage?`, `service?` | 200, `audio/pcm` (24 kHz mono 16-bit little-endian) from the line's first sound on, the stages up to it in the `Speech-Timing` header |
 
 - **A hearing that names `service`** is heard by that registered service (「Using a service」) with no card and no
@@ -504,9 +509,33 @@ written line as it is made.
   it counts for no voice. Where the speaker cannot be told apart at all, the print key is missing or the model is not
   installed, the hearing is answered without `speaker` and `timings.speakerFailed` says why; otherwise `timings.speakerMs`
   is what judging took. Telling a voice apart grants nothing, and the engine answers a key and never a name.
-- **A turn end** is judged by the turn model, which the service runs itself, on the last eight seconds of the sound; it
-  asks for no card, node or database. `ended` is a `probability` that reaches the policy's `talk.probability`. Any other sound, or an empty one, is
-  400 `bad-request`; where the model is not installed (`install.toml`, `turn-model`) it is 500 `failed`.
+- **A hearing stream** takes `language` and `talk` as a hearing does, both required, `silenceMs`, the silence after
+  which its caller tells a pause, and `patienceMs`, the pause that ends a part whatever it sounds like, at least
+  `silenceMs` and at most 60000. A call that could not be heard is refused before the upgrade, as a hearing is.
+- **In,** binary messages are the talk's sound, 16 kHz mono 16-bit little-endian, sent on through its pauses; the
+  text messages `{"type":"pause"}`, sent once the speaker has been silent `silenceMs`, and `{"type":"resume"}`, sent
+  when they speak again. Any other text closes the socket. One message holds at most 1 MiB.
+- **A part** is a stretch of the talk the speaker finished, told as `{"type":"part","id","text","from","to","more",
+  "afterMs","timings","speaker"}`, in the order said. At a pause the words are heard and the turn model judges, again
+  every `judge_again_ms` of the pause, whether the speaker is done (「The policy」); the part ends once it is judged
+  ended or the pause lasts `patienceMs`, and a `resume` before that goes on with it. It is cut in the middle of the
+  pause, so no word is split: `from` and `to` are sample numbers of the sound sent, and each part's `to` is the next
+  one's `from`, but for silence before speech. A part said five minutes long is cut where it stands. `more` is true
+  where the pause reached `patienceMs` judged not ended, the part was cut at its length, or the speaker speaks on
+  already. `afterMs` is the silence between the part
+  told before and this one, absent from the first. `id` is never given twice. `text` is put right and `speaker`
+  judged as a hearing's are; a part with no words is not told. `timings` is a hearing's, with `speakerMs` or
+  `speakerFailed` and `settledMs`, from the cut to the telling.
+- **The words so far** are told as `{"type":"partial","text"}`: the part is heard again once `partial_new_ms` of new
+  sound stands and no hearing of it is out, after its first two hearings going on from the words last heard. A talk
+  whose service cannot go on from words is told no partial, and hears each part whole once it ends.
+- **What could not be done** is told as `{"type":"failed","code","reason"}`: a part that could not be heard, which is
+  dropped, or `turn-unjudged`, told once, where the turn model is not installed or does not run, parts then ending
+  at `patienceMs`.
+- **The turn model** is run by the service itself, on the last eight seconds of the part; where it is not installed
+  (`install.toml`, `turn-model`) no pause is judged.
+- **The card** is held from the talk's first sound until `card_hold_seconds` after its last, so no hearing of the
+  talk waits for one; a talk that names a service asks none.
 - **A speech stream that names `service`** is said by that registered service in its voice (「Using a service」).
   The words are made as below, in `language`, else the one they are written in, else that of the voice
   `voiceName` names where one is given; where none of these says it, the script is handed on unconverted. An
@@ -661,7 +690,8 @@ The hearing and speech services registered for a talk, a person's own or the pla
 
 ### Using a service
 
-A hearing or a speech stream that names a service (「Spoken talk」) calls it for the person `Owner-Key` names.
+A hearing, a hearing stream or a speech stream that names a service (「Spoken talk」), or a briefing that names one
+(「Briefings」), calls it for the person `Owner-Key` names.
 
 - **A person's own is theirs alone.** A platform one is used by everyone where it is `everyone`, else by its
   `member`s; where the account service does not answer, the call is 502 `access-unchecked`.

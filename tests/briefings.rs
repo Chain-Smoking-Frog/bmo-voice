@@ -34,6 +34,7 @@ pub(crate) fn left_line<'a>(
   language: &'a str,
 ) -> bmo_voice::store::syntheses::Asked<'a> {
   bmo_voice::store::syntheses::Asked {
+    service: None,
     voice_name,
     text,
     spoken: Some(SPOKEN),

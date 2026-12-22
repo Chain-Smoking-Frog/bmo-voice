@@ -5,16 +5,47 @@ use std::sync::Arc;
 
 use tokio_util::sync::CancellationToken;
 
-use super::Refused;
 use super::briefings::brief;
 use super::syntheses::{Words, keep_record, record};
+use super::{Refused, Served, speech_services};
 use crate::context::{Clocks, Context, Reads, Wait};
 use crate::events::{BRIEFING_SOUNDING, Events, SYNTHESIS_ENDED, SYNTHESIS_SOUNDING, Writing};
+use crate::script::reading::Language;
 use crate::speech::growing::Sounding;
 use crate::speech::{api, node, synth};
 use crate::store::syntheses::SpokenFrom;
 use crate::store::{self, voices};
-use crate::wire::{SoundTimings, SynthesisState};
+use crate::wire::{SoundTimings, SpeechKind, SynthesisState, WaitOn};
+
+// The most a registered service's line holds, half an hour of 24 kHz mono 16-bit sound.
+const MOST_SERVICE_SOUND: usize = 30 * 60 * 24_000 * 2;
+
+// Files removed as this goes.
+struct Unkept(Vec<PathBuf>);
+
+impl Drop for Unkept {
+  fn drop(&mut self) {
+    for file in &self.0 {
+      let _ = std::fs::remove_file(file);
+    }
+  }
+}
+
+// A line asked of a registered speech service: the service, and whom it is used for.
+pub(super) struct ByService {
+  pub(super) served: Served,
+  pub(super) person: Option<i64>,
+  pub(super) id: i64,
+}
+
+impl ByService {
+  fn wait(&self) -> Wait {
+    Wait {
+      on: WaitOn::Speech,
+      said: format!("asked of the speech service {}", self.id),
+    }
+  }
+}
 
 // The words a synthesis taken in without them, its name table not answering then, is spoken with (docs/boundary-api.md,
 // 「How the engine derives the spoken words」): the conversion's own, made once the table answers, the name table asked
@@ -61,7 +92,10 @@ pub(super) fn speak_apart(
 
   // Named before the speaking first tells it, so no read finds a synthesis that has not ended waiting on nothing.
   let first = match words.spoken {
-    Some(_) => first_wait(&voice),
+    Some(_) => match &words.by {
+      Some(by) => Some(by.wait()),
+      None => first_wait(&voice),
+    },
     None => Some(Wait::words(crate::speech::spoken::CONVERTING)),
   };
 
@@ -204,7 +238,10 @@ async fn speak_line(context: &Context, events: Events, id: i64, voice: voices::V
     let _ = tokio::fs::create_dir_all(folder).await;
   }
 
-  let spoken = speak_by_api(context, &events, id, &voice, &text, &out).await;
+  let spoken = match &words.by {
+    Some(by) => speak_by_service(by, &events, id, words.language, &text, &out).await,
+    None => speak_by_api(context, &events, id, &voice, &text, &out).await,
+  };
 
   context.waits.clear(id);
 
@@ -227,7 +264,7 @@ async fn speak_line(context: &Context, events: Events, id: i64, voice: voices::V
     Ok(true) => {
       let sound_ms = duration_ms.unwrap_or_default();
 
-      eprintln!("voice: synthesis {id} done by the speech API at {address}: {sound_ms} ms of sound");
+      eprintln!("voice: synthesis {id} done by {address}: {sound_ms} ms of sound");
 
       let _ = ended_synthesis(&writing, &context.db, id).await;
 
@@ -238,7 +275,7 @@ async fn speak_line(context: &Context, events: Events, id: i64, voice: voices::V
   }
 }
 
-// A line's sound kept at its place, its speech API's address, and the writer a reader of the growing file follows
+// A line's sound kept at its place, what said it, and the writer a reader of the growing file follows
 // until it is finished.
 struct Spoken {
   address: String,
@@ -296,7 +333,79 @@ async fn speak_by_api(
   }
 
   Ok(Spoken {
-    address: speech.address,
+    address: format!("the speech API at {}", speech.address),
+    sound,
+  })
+}
+
+// The line said by the registered service and heard as it comes: a WAV grows that readers follow, and the line's OGG
+// is made at its place from the whole of it once the service ends. The WAV goes with the writer.
+async fn speak_by_service(
+  by: &ByService,
+  events: &Events,
+  id: i64,
+  language: Language,
+  text: &str,
+  out: &std::path::Path,
+) -> Result<Spoken, String> {
+  let context = &by.served.context;
+  let reached = speech_services::used(&by.served, by.person, by.id, SpeechKind::Speech)
+    .await
+    .map_err(|refused| refused.error)?;
+
+  context.waits.set(id, by.wait());
+  eprintln!("voice: synthesis {id} asked of the speech service {}", by.id);
+
+  let _ = store::syntheses::set_state(&context.db, id, SynthesisState::Speaking, None).await;
+  let asked = std::time::Instant::now();
+  let mut answering = reached
+    .provider
+    .speak(reached.call(), &reached.voice, text, Some(language.code()))
+    .await
+    .map_err(|why| reached.failed(why).error)?;
+  let unwritten = |why: std::io::Error| format!("the speech service's sound could not be written: {why}");
+  let growing = out.with_extension("wav");
+  let mut sound = context.sounds.begin(id, &growing).await.map_err(unwritten)?;
+
+  sound.pass();
+
+  let mut samples = std::mem::take(&mut answering.first);
+  let header = speech_services::endless_wav().map_err(|why| format!("no WAV was begun: {why}"))?;
+
+  sound.write(&header).await.map_err(unwritten)?;
+  sound.write(&samples).await.map_err(unwritten)?;
+
+  let timings = SoundTimings {
+    asked_ms: Some(asked.elapsed().as_millis() as i64),
+    ..SoundTimings::default()
+  };
+
+  told_sounding(context, events, id, &timings).await;
+
+  while let Some(bytes) = answering.next(&reached.clocks).await.map_err(|why| why.to_string())? {
+    if samples.len() + bytes.len() > MOST_SERVICE_SOUND {
+      return Err("the speech service's sound is too long".to_owned());
+    }
+
+    sound.write(&bytes).await.map_err(unwritten)?;
+    samples.extend_from_slice(&bytes);
+  }
+
+  sound.end();
+
+  let whole = out.with_extension("whole.wav");
+  // A stop drops this wherever it stands, so the files leave with the guard.
+  let mut unkept = Unkept(vec![whole.clone(), out.to_path_buf()]);
+  let written =
+    speech_services::wav(&samples).map_err(|why| format!("the sound was not written: {why}"))?;
+
+  tokio::fs::write(&whole, written).await.map_err(unwritten)?;
+
+  synth::encode(&whole, out, &context.settings).await?;
+  unkept.0.pop();
+
+  Ok(Spoken {
+    address: format!("the speech service {}", by.id),
     sound,
   })
 }

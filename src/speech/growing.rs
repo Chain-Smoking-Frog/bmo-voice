@@ -28,9 +28,12 @@ struct Growth {
   end: End,
 }
 
+// Each sound being made: its file, and how far it has come.
+type Sounds = HashMap<i64, (PathBuf, watch::Receiver<Growth>)>;
+
 /// The sounds being made in this process, by their synthesis.
 #[derive(Clone, Debug, Default)]
-pub struct Growing(Arc<Mutex<HashMap<i64, watch::Receiver<Growth>>>>);
+pub struct Growing(Arc<Mutex<Sounds>>);
 
 impl Growing {
   /// The file of `synthesis` made at `path`, and the writer that grows it.
@@ -41,7 +44,11 @@ impl Growing {
       end: End::Going,
     });
 
-    self.0.lock().unwrap_or_else(PoisonError::into_inner).insert(synthesis, receiver);
+    self
+      .0
+      .lock()
+      .unwrap_or_else(PoisonError::into_inner)
+      .insert(synthesis, (path.to_path_buf(), receiver));
 
     Ok(Sounding {
       registry: self.clone(),
@@ -51,6 +58,7 @@ impl Growing {
       sender,
       written: 0,
       finished: false,
+      passing: false,
     })
   }
 
@@ -62,7 +70,7 @@ impl Growing {
       .unwrap_or_else(PoisonError::into_inner)
       .get(&synthesis)
       .cloned()
-      .map(|growth| Follow { growth })
+      .map(|(path, growth)| Follow { path, growth })
   }
 
   fn forget(&self, synthesis: i64) {
@@ -71,7 +79,7 @@ impl Growing {
 }
 
 /// The writer of a sound being made. Dropped before it is finished, it breaks the sound off for its followers and
-/// removes the file, so no half a sound is kept.
+/// removes the file, so no half a sound is kept; a passing file, one another is made from, is removed however it ends.
 pub struct Sounding {
   registry: Growing,
   synthesis: i64,
@@ -80,6 +88,7 @@ pub struct Sounding {
   sender: watch::Sender<Growth>,
   written: u64,
   finished: bool,
+  passing: bool,
 }
 
 impl Sounding {
@@ -96,13 +105,23 @@ impl Sounding {
     Ok(())
   }
 
-  /// The sound ended whole: its followers read to its end, and the file stays.
-  pub fn finish(mut self) {
+  /// The file is kept only while the sound is made.
+  pub fn pass(&mut self) {
+    self.passing = true;
+  }
+
+  /// The sound is whole: its followers read to its end, while those who come still find it here.
+  pub fn end(&mut self) {
     self.finished = true;
     self.sender.send_replace(Growth {
       written: self.written,
       end: End::Finished,
     });
+  }
+
+  /// The sound ended whole: its followers read to its end, and the file stays.
+  pub fn finish(mut self) {
+    self.end();
   }
 }
 
@@ -113,6 +132,9 @@ impl Drop for Sounding {
         written: self.written,
         end: End::Broken,
       });
+    }
+
+    if !self.finished || self.passing {
       let _ = std::fs::remove_file(&self.path);
     }
 
@@ -122,14 +144,24 @@ impl Drop for Sounding {
 
 /// A reader of a sound being made.
 pub struct Follow {
+  path: PathBuf,
   growth: watch::Receiver<Growth>,
 }
 
 impl Follow {
+  /// The media type of the sound, by its file.
+  pub fn kind(&self) -> &'static str {
+    if self.path.extension().is_some_and(|extension| extension == "wav") {
+      "audio/wav"
+    } else {
+      "audio/ogg"
+    }
+  }
+
   /// The sound's bytes as they are written, ended with the sound; a sound broken off ends the stream in an error, so
   /// the connection carrying it is cut and no half a sound reads as a whole one.
-  pub fn stream(self, path: PathBuf) -> impl Stream<Item = io::Result<Bytes>> {
-    futures_util::stream::unfold(Some((self.growth, None::<File>, 0_u64, path)), |state| async move {
+  pub fn stream(self) -> impl Stream<Item = io::Result<Bytes>> {
+    futures_util::stream::unfold(Some((self.growth, None::<File>, 0_u64, self.path)), |state| async move {
       let (mut growth, file, mut read, path) = state?;
       let mut file = match file {
         Some(file) => file,

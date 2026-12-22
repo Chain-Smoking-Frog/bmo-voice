@@ -425,6 +425,8 @@
           "retired-voice",
           "unknown-emotion",
           "unconverted-run",
+          "service-gone",
+          "service-not-allowed",
           "forbidden",
           "access-unchecked"
         ],
@@ -699,10 +701,10 @@
         "tags": [
           "briefings"
         ],
-        "summary": "A briefing's sound, OGG/Opus, with Range.",
+        "summary": "A briefing's sound, OGG/Opus, with Range; `audio/wav` while a registered service is saying the line.",
         "responses": {
           "200": {
-            "description": "A briefing's sound, OGG/Opus, with Range.",
+            "description": "A briefing's sound, OGG/Opus, with Range; `audio/wav` while a registered service is saying the line.",
             "content": {
               "application/octet-stream": {
                 "schema": {
@@ -1340,23 +1342,17 @@
         }
       }
     },
-    "/turn-ends": {
-      "post": {
-        "operationId": "createTurnEnd",
+    "/hearing-streams": {
+      "get": {
+        "operationId": "openHearingStream",
         "tags": [
           "speech"
         ],
-        "summary": "Whether the speaker of a 16 kHz mono 16-bit WAV is done, judged from its sound.",
+        "summary": "A socket a live talk is heard over: 16 kHz mono 16-bit sound and `pause` and `resume` in, the words so far and each finished part out.",
         "responses": {
-          "200": {
-            "description": "Whether the speaker of a 16 kHz mono 16-bit WAV is done, judged from its sound.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/TurnEnd"
-                }
-              }
-            }
+          "101": {
+            "description": "A socket a live talk is heard over: 16 kHz mono 16-bit sound and `pause` and `resume` in, the words so far and each finished part out.",
+            "content": {}
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -1366,18 +1362,70 @@
           "unauthorized",
           "bad-request",
           "failed",
+          "service-gone",
+          "service-not-allowed",
+          "service-key-refused",
+          "service-over-limit",
+          "service-refused",
+          "service-slow",
+          "service-unreachable",
+          "service-bad-answer",
           "forbidden",
           "access-unchecked"
         ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "audio/wav": {
-              "schema": {
-                "type": "string",
-                "contentEncoding": "binary"
-              }
+        "parameters": [
+          {
+            "name": "language",
+            "in": "query",
+            "required": true,
+            "description": "The spoken language's code.",
+            "schema": {
+              "type": "string"
             }
+          },
+          {
+            "name": "talk",
+            "in": "query",
+            "required": true,
+            "description": "The talk, a name its caller chooses, 1 to 64 characters.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "silenceMs",
+            "in": "query",
+            "required": true,
+            "description": "The silence after which the caller tells `pause`.",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "patienceMs",
+            "in": "query",
+            "required": true,
+            "description": "The pause that ends a part whatever it sounds like.",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "service",
+            "in": "query",
+            "required": false,
+            "description": "The registered speech service that hears, for the person `Owner-Key` names.",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "x-messages": {
+          "in": {
+            "$ref": "#/components/schemas/HearingControl"
+          },
+          "out": {
+            "$ref": "#/components/schemas/HearingEvent"
           }
         }
       }
@@ -2821,6 +2869,15 @@
             ],
             "description": "Who asks the line, an opaque name kept with the line as given.",
             "default": null
+          },
+          "service": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The registered speech service that says the line, in its own voice, for the person `Owner-Key` names.",
+            "default": null
           }
         },
         "required": [
@@ -3603,31 +3660,146 @@
         ],
         "description": "Who spoke a sound in a talk (`POST /hearings`). Recognising a voice grants nothing."
       },
-      "TurnEnd": {
-        "type": "object",
-        "properties": {
-          "ended": {
-            "type": "boolean",
-            "description": "Whether the turn has ended: its probability reaches the policy's `talk.probability`."
+      "HearingControl": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "pause"
+              }
+            },
+            "required": [
+              "type"
+            ],
+            "additionalProperties": false,
+            "description": "The speaker fell silent the talk's `silenceMs` ago."
           },
-          "probability": {
-            "type": "number",
-            "format": "float",
-            "description": "How probable the model holds it that the turn has ended."
-          },
-          "ms": {
-            "type": "integer",
-            "format": "uint64",
-            "minimum": 0,
-            "description": "What judging took, in milliseconds."
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "resume"
+              }
+            },
+            "required": [
+              "type"
+            ],
+            "additionalProperties": false,
+            "description": "The speaker speaks again."
           }
-        },
-        "required": [
-          "ended",
-          "probability",
-          "ms"
         ],
-        "description": "Whether a speaker is done (`POST /turn-ends`)."
+        "description": "What a hearing stream (`GET /hearing-streams`) is told beside its sound."
+      },
+      "HearingEvent": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "partial"
+              },
+              "text": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "type",
+              "text"
+            ],
+            "description": "The words so far of the part being said."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "part"
+              },
+              "id": {
+                "type": "integer",
+                "format": "int64",
+                "description": "A number no other part of this service holds."
+              },
+              "text": {
+                "type": "string"
+              },
+              "from": {
+                "type": "integer",
+                "format": "uint64",
+                "minimum": 0,
+                "description": "Where its sound begins, a sample number of the sound sent over this socket."
+              },
+              "to": {
+                "type": "integer",
+                "format": "uint64",
+                "minimum": 0,
+                "description": "Where its sound ends, the sample the next part begins with."
+              },
+              "more": {
+                "type": "boolean",
+                "description": "Whether the speaker did not sound finished, or speaks on already."
+              },
+              "afterMs": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "uint64",
+                "minimum": 0,
+                "description": "The silence between the part told before and this one, in milliseconds; absent from the first."
+              },
+              "timings": true,
+              "speaker": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/Speaker"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "type",
+              "id",
+              "text",
+              "from",
+              "to",
+              "more",
+              "timings"
+            ],
+            "description": "A part the speaker finished."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "failed"
+              },
+              "code": {
+                "type": "string"
+              },
+              "reason": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "type",
+              "code"
+            ],
+            "description": "Something of the talk could not be done."
+          }
+        ],
+        "description": "What a hearing stream (`GET /hearing-streams`) tells."
       },
       "NewLearning": {
         "type": "object",

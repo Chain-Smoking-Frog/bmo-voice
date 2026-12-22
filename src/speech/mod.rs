@@ -8,6 +8,7 @@ pub mod card;
 pub mod correction;
 pub mod growing;
 pub mod node;
+pub mod parts;
 pub mod runtime;
 pub mod services;
 pub mod speaker;

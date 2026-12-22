@@ -1,4 +1,4 @@
-//! The turn model (`POST /turn-ends`): whether a speaker is done, judged from the sound of what they said, by an ONNX
+//! The turn model (`GET /hearing-streams`): whether a speaker is done, judged from the sound of what they said, by an ONNX
 //! model run in this process. The model reads the last eight seconds of 16 kHz sound as a Whisper log-mel spectrum
 //! and answers the probability that the turn has ended.
 
@@ -6,6 +6,7 @@ use std::io::Cursor;
 use std::path::PathBuf;
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 
+use futures_util::future::BoxFuture;
 use ort::session::Session;
 use ort::value::Tensor;
 use rustfft::num_complex::Complex;
@@ -25,6 +26,28 @@ pub const MELS: usize = 80;
 /// The frames of the spectrum.
 pub const FRAMES: usize = WINDOW / HOP;
 
+/// 16 kHz mono samples as a WAV.
+pub fn wav(samples: &[i16]) -> Vec<u8> {
+  let spec = hound::WavSpec {
+    channels: 1,
+    sample_rate: SAMPLE_RATE,
+    bits_per_sample: 16,
+    sample_format: hound::SampleFormat::Int,
+  };
+  let mut file = Cursor::new(Vec::new());
+  let written = hound::WavWriter::new(&mut file, spec).and_then(|mut writer| {
+    for &sample in samples {
+      writer.write_sample(sample)?;
+    }
+
+    writer.finalize()
+  });
+
+  written.expect("a WAV is written into memory");
+
+  file.into_inner()
+}
+
 /// The samples of a 16 kHz mono 16-bit WAV, as the model hears them.
 pub fn samples(sound: &[u8]) -> Result<Vec<f32>, String> {
   let unread = |why: hound::Error| format!("the sound is not a WAV: {why}");
@@ -34,7 +57,7 @@ pub fn samples(sound: &[u8]) -> Result<Vec<f32>, String> {
   if (spec.channels, spec.sample_rate, spec.bits_per_sample, spec.sample_format)
     != (1, SAMPLE_RATE, 16, hound::SampleFormat::Int)
   {
-    return Err("a turn end is judged from a 16 kHz mono 16-bit WAV".to_owned());
+    return Err("a sound is judged as a 16 kHz mono 16-bit WAV".to_owned());
   }
 
   let samples = reader
@@ -44,7 +67,7 @@ pub fn samples(sound: &[u8]) -> Result<Vec<f32>, String> {
     .map_err(unread)?;
 
   if samples.is_empty() {
-    return Err("a turn end is judged from a sound; this WAV holds none".to_owned());
+    return Err("a sound is judged from samples; this WAV holds none".to_owned());
   }
 
   Ok(samples)
@@ -159,14 +182,35 @@ fn filters() -> Vec<[f64; BINS]> {
     .collect()
 }
 
+/// What judges whether a speaker is done.
+pub trait Judge: std::fmt::Debug + Send + Sync {
+  /// The probability that the turn of `samples` has ended, judged with the model in `file`.
+  fn judge(&self, file: PathBuf, samples: Vec<f32>) -> BoxFuture<'_, Result<f32, String>>;
+}
+
+/// The judge the service's talks are judged by.
+#[derive(Clone, Debug)]
+pub struct Turns(pub Arc<dyn Judge>);
+
+impl Default for Turns {
+  fn default() -> Self {
+    Self(Arc::new(TurnModel::default()))
+  }
+}
+
 /// The turn model's session, opened from its file on the first sound judged and kept for the process; a file that
 /// did not open is tried again on the next.
 #[derive(Clone, Debug, Default)]
 pub struct TurnModel(Arc<Mutex<Option<Session>>>);
 
+impl Judge for TurnModel {
+  fn judge(&self, file: PathBuf, samples: Vec<f32>) -> BoxFuture<'_, Result<f32, String>> {
+    Box::pin(self.run_model(file, samples))
+  }
+}
+
 impl TurnModel {
-  /// The probability the model in `file` holds that the turn of `samples` has ended.
-  pub async fn judge(&self, file: PathBuf, samples: Vec<f32>) -> Result<f32, String> {
+  async fn run_model(&self, file: PathBuf, samples: Vec<f32>) -> Result<f32, String> {
     let held = Arc::clone(&self.0);
 
     tokio::task::spawn_blocking(move || {
