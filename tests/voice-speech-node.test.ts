@@ -4,11 +4,14 @@
 
 import { Database } from "bun:sqlite";
 import { afterEach, beforeEach, expect, test } from "bun:test";
+import { createHash } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
-import { environment, environmentDigest } from "../scripts/lib/speech-environment";
+import { environment, environmentDigest, placeWeights, speechDigest } from "../scripts/lib/speech-environment";
+
+import type { NodeShell } from "../scripts/lib/node-shell";
 
 const script = join(import.meta.dir, "../scripts/voice-speech.ts");
 // Nothing on this machine listens here.
@@ -84,13 +87,17 @@ function makeNode(node: string, built: boolean): void {
 
   write(join(at, "bin/curl"), `#!/bin/bash\nexec ${Bun.which("curl")} "\${@/${address}/127.0.0.1:${hub.port}/at/${node}}"\n`, 0o755);
   write(join(at, "bin/systemctl"), `#!/bin/sh\necho "$*" >> "$HOME/systemctl.log"\n`, 0o755);
-  write(join(at, "bin/git"), `#!/bin/sh\n[ "$1" = clone ] && mkdir -p applio/.git\nexit 0\n`, 0o755);
-  write(join(at, ".local/bin/uv"), `#!/bin/sh\necho "$*" >> "$HOME/uv.log"\n[ "$1" = pip ] && echo "$UV_HTTP_TIMEOUT $UV_HTTP_RETRIES" > "$HOME/uv-pip.env"\n[ "$1" = venv ] && mkdir -p .venv/bin && printf '#!/bin/sh\\n' > .venv/bin/python && chmod 755 .venv/bin/python\nexit 0\n`, 0o755);
+  write(join(at, "bin/git"), `#!/bin/sh\n[ "$1" = clone ] && mkdir -p "$4/.git"\nexit 0\n`, 0o755);
+  write(join(at, ".local/bin/uv"), `#!/bin/sh\necho "$*" >> "$HOME/uv.log"\n[ "$1" = pip ] && echo "$UV_HTTP_TIMEOUT $UV_HTTP_RETRIES" > "$HOME/uv-pip.env"\n{ [ "$1" = venv ] || [ "$1" = sync ]; } && mkdir -p .venv/bin && printf '#!/bin/sh\\n' > .venv/bin/python && chmod 755 .venv/bin/python\nexit 0\n`, 0o755);
+
+  // Every weight file is answered as the pinned one, so none is carried.
+  const pinned = environment.reader.weights.file.map((file) => `  */${file.name}) echo "${file.sha256}  $1";;`);
+  write(join(at, "bin/sha256sum"), `#!/bin/sh\ncase "$1" in\n${pinned.join("\n")}\nesac\n`, 0o755);
 
   if (built) {
     write(join(at, "bmo-voice/applio/.venv/bin/python"), "#!/bin/sh\n", 0o755);
     write(join(at, "bmo-voice/speech-setup.code"), "0\n");
-    write(join(at, "bmo-voice/speech-environment"), `${environmentDigest()}\n`);
+    write(join(at, "bmo-voice/speech-environment"), `${speechDigest()}\n`);
   }
 }
 
@@ -103,15 +110,15 @@ function listed(names: string[]): void {
   database.close();
 }
 
-function voiceAt(folder: string): void {
-  write(join(folder, "voice.toml"), 'engine = "supertonic-rvc"\n');
+function voiceAt(folder: string, more = ""): void {
+  write(join(folder, "voice.toml"), `engine = "supertonic-rvc"\n${more}`);
   write(join(folder, "model.pth"), "weights");
   write(join(folder, "model.index"), "index");
 }
 
 async function run(...args: string[]): Promise<{ code: number; stdout: string; stderr: string }> {
   const ran = Bun.spawn([process.execPath, script, ...args], {
-    env: { ...process.env, BMO_VOICE_SETTINGS: join(scratch, "settings.toml") },
+    env: { ...process.env, BMO_VOICE_SETTINGS: join(scratch, "settings.toml"), HF_HUB_CACHE: join(scratch, "cache") },
     stdout: "pipe",
     stderr: "pipe",
   });
@@ -265,6 +272,94 @@ test("an install is kept in the data root and confirmed on every node", async ()
   }
 
   expect((await run("voices", "--node", "n2")).stdout).toBe("voice-speech: n2: added, kept\n");
+});
+
+const reading = "[reading]\n";
+const uvLines = (node: string): string[] => read(join(home(node), "uv.log")).split("\n").filter((line) => line !== "");
+
+test("a sync builds the reader's environment only while a voice reads, leaving Applio's as it stands", async () => {
+  makeNode("n1", true);
+  await run("sync", "--node", "n1");
+
+  expect(uvLines("n1")).toEqual([]);
+  expect(existsSync(join(home("n1"), "bmo-voice/reader-environment"))).toBe(false);
+
+  voiceAt(join(scratch, "data/voice/speech-voices/reader"), reading);
+
+  const synced = await run("sync", "--node", "n1");
+
+  expect(synced.stderr).toBe("");
+  expect(uvLines("n1")).toEqual([
+    `sync --frozen --python ${environment.reader.python} --extra ${environment.reader.extra} --no-install-package pyaudio`,
+    `pip install --python .venv/bin/python --no-deps torchao==${environment.reader.torchao}`,
+  ]);
+  expect(synced.stdout).toContain("n1: pushed and restarted");
+  expect(environmentDigest(true)).not.toBe(speechDigest());
+
+  const again = await run("sync", "--node", "n1");
+
+  expect(again.stdout).toContain("n1: the node already holds what a push would bring");
+});
+
+test("an install of a reading voice needs its clip, sets the node up and lays the clip and the adapter there", async () => {
+  makeNode("n1", true);
+  listed(["n1"]);
+  const from = join(scratch, "read voice");
+  voiceAt(from, reading);
+  write(join(from, "lora.pt"), "adapter");
+
+  const refused = await run("install", "kept", "--from", from);
+
+  expect(refused.code).toBe(1);
+  expect(refused.stderr).toContain("holds no reference.wav");
+  expect(read(join(scratch, "data/voice/speech-voices/kept/voice.toml"))).not.toContain("[reading]");
+
+  write(join(from, "reference.wav"), "clip");
+
+  const installed = await run("install", "kept", "--from", from);
+
+  expect(installed.stderr).toBe("");
+  expect(installed.stdout.indexOf("n1: the reader of fish-speech")).toBeGreaterThan(-1);
+  expect(installed.stdout.indexOf("n1: the reader of fish-speech")).toBeLessThan(installed.stdout.indexOf("n1: pushed and restarted"));
+  expect(read(join(home("n1"), "bmo-voice/speech-voices/kept/reference.wav"))).toBe("clip");
+  expect(read(join(home("n1"), "bmo-voice/speech-voices/kept/lora.pt"))).toBe("adapter");
+});
+
+test("the reader's weights are carried only where the node's copy is missing or another one", async () => {
+  const node = home("n1");
+  const snapshot = join(scratch, "snapshot");
+  const sent: string[] = [];
+  const shell: NodeShell = {
+    async run(command) {
+      const ran = Bun.spawn(["bash", "-c", command], { env: { HOME: node, PATH: process.env.PATH }, stdout: "pipe", stderr: "pipe" });
+      const [stdout, stderr, code] = await Promise.all([new Response(ran.stdout).text(), new Response(ran.stderr).text(), ran.exited]);
+
+      return { code, stdout, stderr };
+    },
+    async put(path, bytes) {
+      sent.push(path);
+      writeFileSync(path, bytes);
+    },
+    get: () => Promise.reject(new Error("nothing is read back")),
+  };
+  const files = ["same", "differs", "missing"].map((name) => {
+    write(join(snapshot, name), `${name} weights`);
+
+    return { name, bytes: `${name} weights`.length, sha256: createHash("sha256").update(`${name} weights`).digest("hex") };
+  });
+  write(join(node, "bmo-voice/s2-pro/same"), "same weights");
+  write(join(node, "bmo-voice/s2-pro/differs"), "older weights");
+
+  await placeWeights(shell, files, snapshot, () => {});
+
+  expect(sent.map((path) => path.split("/").at(-1))).toEqual(["differs.0000", "missing.0000"]);
+  expect(read(join(node, "bmo-voice/s2-pro/differs"))).toBe("differs weights");
+  expect(read(join(node, "bmo-voice/s2-pro/missing"))).toBe("missing weights");
+
+  write(join(snapshot, "missing"), "another file");
+  rmSync(join(node, "bmo-voice/s2-pro/missing"));
+
+  await expect(placeWeights(shell, files, snapshot, () => {})).rejects.toThrow("is missing or is not the file");
 });
 
 test("a node out of reach fails the verb, and the others are still asked", async () => {

@@ -873,6 +873,20 @@ class CardTurnTest(unittest.TestCase):
         self.assertEqual(self.turn.state(), card_turn.OFF)
 
 
+def tables(reading: dict, effect: dict) -> str:
+    """A voice's two tables, each field as given here where it is and as a whole voice has it otherwise; None leaves
+    the field out."""
+    whole = {
+        "reading": {"reference_words": '"Good morning."', "temperature": "0.7", "top_p": "0.7", "breaths": "true",
+                    "gain_db": "0"} | reading,
+        "effect": {"filter": '"highpass=f=420"', "delay_ms": "5", "gain_db": "-3", "low_db": "-42", "high_db": "-34",
+                   "hold_ms": "40"} | effect,
+    }
+
+    return "".join(f"[{name}]\n" + "".join(f"{field} = {value}\n" for field, value in fields.items() if value is not None)
+                   for name, fields in whole.items())
+
+
 class SpeechServerTest(unittest.TestCase):
     def setUp(self) -> None:
         self.servers: list[subprocess.Popen] = []
@@ -1197,6 +1211,31 @@ class SpeechServerTest(unittest.TestCase):
 
         self.assertEqual(self.speak(input="word " * 120)[0], 200)
         self.assertEqual(len(self.converts()), 5)
+
+    def test_a_voice_with_whole_reading_and_effect_tables_is_spoken(self) -> None:
+        self.install("tester", tables({}, {}))
+        self.write("voices/tester/reference.wav", "clip")
+        self.start()
+
+        self.assertEqual(json.loads(self.call("/v1/voices")[2]), {"voices": ["tester"]})
+        self.assertEqual(self.speak()[0], 200)
+
+    def test_a_voice_whose_reading_or_effect_is_not_whole_and_in_range_is_no_voice(self) -> None:
+        refused = [({name: value}, {}) for name, value in (
+            ("reference_words", '" "'), ("temperature", "0.05"), ("temperature", "1.5"), ("temperature", "nan"),
+            ("top_p", "0"), ("top_p", '"high"'), ("breaths", "1"), ("gain_db", "25"), ("gain_db", None))]
+        refused += [({}, {name: value}) for name, value in (
+            ("filter", '""'), ("delay_ms", "-1"), ("delay_ms", "501"), ("gain_db", "-25"), ("low_db", "-91"),
+            ("high_db", "1"), ("low_db", "-30"), ("hold_ms", "inf"), ("hold_ms", None))]
+
+        for at, (reading, effect) in enumerate(refused):
+            self.install(f"refused{at}", tables(reading, effect))
+            self.write(f"voices/refused{at}/reference.wav", "clip")
+
+        self.install("unclipped", tables({}, {}))
+        self.start()
+
+        self.assertEqual(json.loads(self.call("/v1/voices")[2]), {"voices": ["tester"]})
 
     def test_a_folder_put_among_the_voices_is_a_voice_from_then_on(self) -> None:
         self.start()

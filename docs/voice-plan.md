@@ -360,6 +360,12 @@ A live hearing (`POST /hearings`) is corrected by the hearing corrections (`docs
   (Supertonic's reading speed, 0.7 to 2.0, 1.05 where left out) and `intonation` (the factor the read's pitch movement
   is widened by, above 0 and 3 at most, 1 where left out). The folders are
   read at every call, so an installed or replaced voice is spoken in from the next line on.
+- **A voice's `voice.toml` may hold two more tables,** each given whole; a value out of its range leaves the folder
+  no voice. `[reading]` is how Fish S2-Pro reads after the folder's `reference.wav`, with the adapter `lora.pt` where
+  one stands: `reference_words` (what the clip says), `temperature` and `top_p` (0.1 to 1.0), `breaths` (true or false)
+  and `gain_db` (-24 to 24). `[effect]` is a filter laid over the speech: `filter` (an ffmpeg filter graph),
+  `delay_ms` and `hold_ms` (0 to 500), `gain_db` (-24 to 24), and `low_db` below `high_db` (-90 to 0). The present
+  keys and both `model` files stay required.
 - **The data root's `voice/speech-voices/` is the record of the voices** (`weights/checkpoints.toml`), and each voice
   node's `bmo-voice/speech-voices/` a copy of it: a push packs the folder whole and unpacks it beside the node's,
   which then takes the directory's place, so a voice the data root no longer holds is gone from the node. A pack that
@@ -395,23 +401,28 @@ A live hearing (`POST /hearings`) is corrected by the hearing corrections (`docs
 - **Its environment** is `bmo-voice/applio/`, Applio checked out at the commit `synth/speech.toml` pins with its
   virtual environment inside, which also holds the Supertonic package that file pins and, in place of the runtime
   that package asks for, the `onnxruntime-gpu` it pins; Supertonic's model stands in
-  `bmo-voice/supertonic/`.
+  `bmo-voice/supertonic/`. While a voice has a `[reading]` table the node also holds the reader's environment,
+  fish-speech at the commit `synth/speech.toml` pins with torchao added, in `bmo-voice/fish-speech/`, and Fish
+  S2-Pro's weights in `bmo-voice/s2-pro/`.
 - **`scripts/voice-speech.ts` builds, feeds and places it,** each verb on every node of the voice node list side by
   side, or on the one `--node` names, each output line naming its node; a node that fails is said and the others
   finish.
   - `setup` builds the environment and fetches the models, apart on the node, its output in
     `bmo-voice/speech-setup.log`; the build is waited for until it writes its exit, or until its process has gone
     without one, which fails the setup. A setup that ended well leaves the digest of its steps in
-    `bmo-voice/speech-environment` and empties the push stamp.
+    `bmo-voice/speech-environment` and empties the push stamp. The reader's environment is built after it the same way
+    (`reader-setup.log`, `bmo-voice/reader-environment`), each weight file carried from this machine's Hugging Face
+    cache where the node's copy is missing or differs.
   - `push` copies the server's four files (`voice-speech.py` and the `card_turn.py`,
     `level.py` and `intonation.py` it imports), the voices and the token, writes the unit, restarts it, waits until it answers on
     its node and leaves the stamp `bmo-voice/speech-pushed`.
   - `sync` first stops and disables a Fish S2-Pro server's unit `bmo-voice-server.service` where the node still
-    carries one, its files left, then runs `setup` where no setup ended well on the node or its environment's digest
-    differs, and pushes only where the stamp, which counts that digest, differs. Every deployment runs it once the
+    carries one, its files left, then builds each environment the node lacks, left half built or holds under another
+    digest, and pushes only where the stamp, which counts that digest, differs. Every deployment runs it once the
     service answers (`docs/deploy.md`).
-  - `install <name> --from <folder>` keeps a voice's three files in the data root's folder, pushes and asks each
-    server to list the name; `voices` and `health` ask the running servers; `nodes` shows the list.
+  - `install <name> --from <folder>` keeps a voice's files in the data root's folder, builds on each node what it
+    lacks as `sync` does, pushes and asks each server to list the name; `voices` and `health` ask the running servers;
+    `nodes` shows the list.
   - `adapter` answers the card arbiter: `install` puts the node last on the list, runs `sync` on it, enables its unit
     and asks the server for its models; `uninstall` takes it off the list and stops and disables its unit, keeping its
     installation; `start` brings the unit up and allows the card back, and `stop` bans the card and leaves the unit

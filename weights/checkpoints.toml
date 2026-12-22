@@ -19,7 +19,8 @@ speaker_model = "voice/speaker/speaker-model.onnx"
 references = "voice/voices/reference"
 
 # Under the same root: the speech server's voices, one folder each, holding `voice.toml`, `model.pth` and
-# `model.index`. This is the record every voice node's copy is pushed from.
+# `model.index`, and a reading voice's `reference.wav` and `lora.pt`. This is the record every voice node's copy is
+# pushed from.
 speech_voices = "voice/speech-voices"
 
 # Under the account's home on a voice node: the speech server's folder, its environment and models beneath.

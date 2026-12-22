@@ -4,25 +4,27 @@
 //   bun scripts/voice-speech.ts nodes   the voice node list
 //   bun scripts/voice-speech.ts adapter install|uninstall|start|stop|health --node <name> --placed <name,...> | placed
 //       the voice's adapter, which the card arbiter runs for every placement of the voice
-//   bun scripts/voice-speech.ts setup  [--node <name>]   the node's Applio environment and the models
+//   bun scripts/voice-speech.ts setup  [--node <name>]   the node's Applio environment and the models, and where a
+//       voice has a `[reading]` table the reader's environment and weights
 //   bun scripts/voice-speech.ts push   [--node <name>]   the server, the voices, the token and the unit; restarts it
-//   bun scripts/voice-speech.ts sync   [--node <name>]   setup where the node has no environment or another one, then
-//                                                        push where the stamp the last one left differs
+//   bun scripts/voice-speech.ts sync   [--node <name>]   set up what the node lacks or holds another of, then push
+//                                                        where the stamp the last one left differs
 //   bun scripts/voice-speech.ts health [--node <name>]   the server's models and voices
 //   bun scripts/voice-speech.ts voices [--node <name>]   the installed voices
 //   bun scripts/voice-speech.ts install <name> --from <folder> [--node <name>]
-//       the folder's `voice.toml`, `model.pth` and `model.index` kept as the voice `<name>` and pushed
+//       the folder's `voice.toml`, `model.pth` and `model.index`, with a reading voice's `reference.wav` and `lora.pt`,
+//       kept as the voice `<name>`, the nodes set up where they lack what it needs, and pushed
 //
 // Every verb but nodes and adapter acts on every node of the voice node list, side by side, unless `--node` names
 // one. The server listens on the address `[speech_server]` names, on each node's own loopback, and is asked only
 // through that node's shell; with no such table `sync` does nothing.
 
-import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync } from "node:fs";
 import { basename, join } from "node:path";
 
 import { awaitBuild, mustRun, nodeHome, shellWord, startBuild, untilAnswers } from "./lib/node-shell";
 import { nodeSpeechVoices, releaseRoot, settings, speechTokenPath, speechVoicesFolder } from "./lib/settings";
-import { applioPlace, environment, environmentDigest, setupSteps, supertonicPlace, hearingPlace } from "./lib/speech-environment";
+import { applioPlace, environment, environmentDigest, hearingPlace, placeWeights, readerDigest, readerPlace, readerSteps, setupSteps, speechDigest, supertonicPlace, weightsSnapshot } from "./lib/speech-environment";
 import { nowSeconds, store } from "./lib/store";
 import { anyNodeShell, keptNodeToken, VOICE_PLACE, VOICE_SERVICE, voiceNodeNames, voiceNodeShell, voicePushStamp, voicesLaying, voicesManifest, voicesPack } from "./lib/voice-node";
 
@@ -50,12 +52,16 @@ const retiredUnit = "bmo-voice-server.service";
 // The model a voice's `voice.toml` names for this server, and the files a voice is made of.
 const engine = "supertonic-rvc";
 const voiceFiles = ["voice.toml", "model.pth", "model.index"];
+// What a voice with a `[reading]` table is made of besides: its delivery clip, and its adapter where it has one.
+const referenceFile = "reference.wav";
+const adapterFile = "lora.pt";
 // Where things stand under the account's home on the node.
 const voicesPlace = `${VOICE_PLACE}/${nodeSpeechVoices}`;
 const tokenPlace = `.config/${VOICE_PLACE}/speech.token`;
 const stampPlace = `${VOICE_PLACE}/speech-pushed`;
-const environmentPlace = `${VOICE_PLACE}/speech-environment`;
-const setupBuild = "speech-setup";
+// Each build of the environment, and where the digest it was made of is left once it ended well.
+const speechBuild = { name: "speech-setup", left: `${VOICE_PLACE}/speech-environment`, steps: setupSteps, digest: speechDigest };
+const readerBuild = { name: "reader-setup", left: `${VOICE_PLACE}/reader-environment`, steps: readerSteps, digest: readerDigest };
 // How long one question of the running server waits for its answer before it counts as unanswered.
 const askMs = 10_000;
 // How long the card policy call waits: a ban is answered only once the card stands empty, and the piece in
@@ -191,28 +197,76 @@ function unitText(): string {
   ].join("\n");
 }
 
-async function setup(node: Node): Promise<void> {
+// Whether a voice folder's `voice.toml` has a `[reading]` table; one that does not read is no voice, as the server holds.
+function reads(folder: string): boolean {
+  try {
+    return (Bun.TOML.parse(readFileSync(join(folder, "voice.toml"), "utf8")) as { reading?: unknown }).reading !== undefined;
+  } catch {
+    return false;
+  }
+}
+
+// Whether the data root holds a voice the reader speaks.
+function readingWanted(): boolean {
+  const folder = speechVoicesFolder();
+
+  return existsSync(folder) && readdirSync(folder).some((name) => !name.startsWith(".") && reads(join(folder, name)));
+}
+
+// One build run on the node, `meanwhile` done beside it; its digest is left only once both ended well.
+async function build(node: Node, what: typeof speechBuild, meanwhile: () => Promise<void> = async () => {}): Promise<void> {
+  await startBuild(node.shell, VOICE_PLACE, what.name, what.steps());
+  say(node, `building on the node; its output is ~/${VOICE_PLACE}/${what.name}.log there`);
+  await meanwhile();
+  await awaitBuild(node.shell, VOICE_PLACE, what.name);
+  // The stamp is emptied, so the next sync restarts a server still running on the environment as it was.
+  await mustRun(node.shell, `: > ~/${stampPlace} && cat > ~/${what.left}`, `${what.digest()}\n`);
+}
+
+async function buildSpeech(node: Node): Promise<void> {
   const { applio, supertonic } = environment;
 
-  await startBuild(node.shell, VOICE_PLACE, setupBuild, setupSteps());
-  say(node, `building on the node; its output is ~/${VOICE_PLACE}/${setupBuild}.log there`);
-  await awaitBuild(node.shell, VOICE_PLACE, setupBuild);
-  // The stamp is emptied, so the next sync restarts a server still running on the environment as it was.
-  await mustRun(node.shell, `: > ~/${stampPlace} && cat > ~/${environmentPlace}`, `${environmentDigest()}\n`);
+  await build(node, speechBuild);
   say(node, `the environment of Applio@${applio.commit.slice(0, 8)} and supertonic ${supertonic.version} is on the node`);
 }
 
-// Whether the node's environment stands built as a setup would build it now: a setup that ended early leaves the
-// interpreter and no exit of 0, and one of other steps leaves another digest.
-async function built(node: Node): Promise<boolean> {
-  const said = await mustRun(node.shell, `test -x ~/${applioPlace}/.venv/bin/python && [ "$(cat ~/${VOICE_PLACE}/${setupBuild}.code 2>/dev/null)" = 0 ] && cat ~/${environmentPlace} 2>/dev/null || true`);
+async function buildReader(node: Node): Promise<void> {
+  const { commit, weights } = environment.reader;
 
-  return said.trim() === environmentDigest();
+  await build(node, readerBuild, () => placeWeights(node.shell, weights.file, weightsSnapshot(), (what) => say(node, what)));
+  say(node, `the reader of fish-speech@${commit.slice(0, 8)} and ${weights.repository}@${weights.revision.slice(0, 8)} is on the node`);
+}
+
+async function setup(node: Node): Promise<void> {
+  await buildSpeech(node);
+
+  if (readingWanted()) {
+    await buildReader(node);
+  }
+}
+
+// Whether a build stands as it would be made now: one that ended early leaves the interpreter and no exit of 0, and
+// one of other steps leaves another digest.
+async function stands(node: Node, what: typeof speechBuild, checkoutPlace: string): Promise<boolean> {
+  const said = await mustRun(node.shell, `test -x ~/${checkoutPlace}/.venv/bin/python && [ "$(cat ~/${VOICE_PLACE}/${what.name}.code 2>/dev/null)" = 0 ] && cat ~/${what.left} 2>/dev/null || true`);
+
+  return said.trim() === what.digest();
+}
+
+// What the node lacks of its environment built, and nothing that stands: the server running on it goes on speaking.
+async function prepare(node: Node): Promise<void> {
+  if (!(await stands(node, speechBuild, applioPlace))) {
+    await buildSpeech(node);
+  }
+
+  if (readingWanted() && !(await stands(node, readerBuild, readerPlace))) {
+    await buildReader(node);
+  }
 }
 
 // What a push would bring a node now, as the stamp it leaves there.
 function stampNow(): string {
-  return voicePushStamp({ server: readFileSync(serverFile), turn: readFileSync(turnFile), level: readFileSync(levelFile), intonation: readFileSync(intonationFile), unit: unitText(), environment: environmentDigest(), token: token(), voices: voicesManifest(speechVoicesFolder()) });
+  return voicePushStamp({ server: readFileSync(serverFile), turn: readFileSync(turnFile), level: readFileSync(levelFile), intonation: readFileSync(intonationFile), unit: unitText(), environment: environmentDigest(readingWanted()), token: token(), voices: voicesManifest(speechVoicesFolder()) });
 }
 
 // The data root's speech voices, packed once for every node a verb pushes to.
@@ -260,9 +314,7 @@ async function sync(node: Node): Promise<void> {
   // Ahead of the build, so a node whose build fails does not go on running it.
   await mustRun(node.shell, `if [ -f ~/.config/systemd/user/${retiredUnit} ]; then systemctl --user disable --quiet --now ${retiredUnit}; fi`);
 
-  if (!(await built(node))) {
-    await setup(node);
-  }
+  await prepare(node);
 
   const standing = (await mustRun(node.shell, `cat ~/${stampPlace} 2>/dev/null || true`)).trim();
 
@@ -285,7 +337,9 @@ async function install(): Promise<void> {
     fail("install takes a voice's name, one plain folder name, and --from <folder>");
   }
 
-  const missing = voiceFiles.filter((file) => !existsSync(join(from, file)));
+  const reading = reads(from);
+  const needed = reading ? [...voiceFiles, referenceFile] : voiceFiles;
+  const missing = needed.filter((file) => !existsSync(join(from, file)));
 
   if (missing.length > 0) {
     fail(`${from} holds no ${missing.join(" and no ")}`);
@@ -294,6 +348,8 @@ async function install(): Promise<void> {
   if ((Bun.TOML.parse(readFileSync(join(from, "voice.toml"), "utf8")) as { engine?: unknown }).engine !== engine) {
     fail(`${from}/voice.toml does not name the engine ${engine}`);
   }
+
+  const files = reading && existsSync(join(from, adapterFile)) ? [...needed, adapterFile] : needed;
 
   // Said before anything is kept: without the server's address the install could not be confirmed.
   address();
@@ -305,7 +361,7 @@ async function install(): Promise<void> {
   rmSync(incoming, { recursive: true, force: true });
   mkdirSync(incoming, { recursive: true });
 
-  for (const file of voiceFiles) {
+  for (const file of files) {
     copyFileSync(join(from, file), join(incoming, file));
   }
 
@@ -314,10 +370,11 @@ async function install(): Promise<void> {
   console.log(`voice-speech: ${name} is kept under ${folder}`);
 
   await everyNode(async (node) => {
+    await prepare(node);
     await push(node);
 
     if (!(await installedVoices(node)).includes(name)) {
-      throw new Error(`the server does not list ${name}: its voice.toml needs base_voice, language, f0_median_hz, index_rate and protect, and a speed or intonation it gives must be within range (the server's journal says which)`);
+      throw new Error(`the server does not list ${name}: its voice.toml needs base_voice, language, f0_median_hz, index_rate and protect, and a speed or intonation it gives, and every value of its [reading] and [effect] tables, must be within range (the server's journal says which)`);
     }
 
     say(node, `${name} is installed and the server lists it`);

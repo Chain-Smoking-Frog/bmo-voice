@@ -29,7 +29,8 @@ never a stream cut short; a failure after the first byte leaves the stream unter
 does, and the line's whole time goes to the journal.
 
 A voice is a folder under `--voices` holding `voice.toml`, `model.pth` and `model.index`, read at every request, so
-a voice put there or replaced is spoken in from the next line on.
+a voice put there or replaced is spoken in from the next line on. Its `voice.toml` may also hold a `[reading]` table,
+beside which `reference.wav` stands (and `lora.pt` where the voice has an adapter), and an `[effect]` table.
 
 usage: <applio>/.venv/bin/python voice-speech.py --voices <dir> --applio <dir> --token-file <file>
            --listen <address> --port <port> [--gpu-lock ~/.gpu.lock]
@@ -98,6 +99,13 @@ CARD_FIELDS = {"use"}
 SLOWEST_SPEED, FASTEST_SPEED, USUAL_SPEED = 0.7, 2.0, 1.05
 # The most a voice may widen the pitch movement of its reads by.
 MOST_INTONATION = 3.0
+# The clip a reading voice reads after.
+REFERENCE_CLIP = "reference.wav"
+# The numbers of a voice's `[reading]` and `[effect]` tables with the least and most each takes; the sampling bounds
+# are fish-speech's own request schema's.
+READING_NUMBERS = {"temperature": (0.1, 1.0), "top_p": (0.1, 1.0), "gain_db": (-24.0, 24.0)}
+EFFECT_NUMBERS = {"delay_ms": (0.0, 500.0), "gain_db": (-24.0, 24.0), "low_db": (-90.0, 0.0),
+                  "high_db": (-90.0, 0.0), "hold_ms": (0.0, 500.0)}
 # Supertonic reads on four threads on the node's processor, where it was measured as fast as any setting.
 SUPERTONIC_THREADS = 4
 # Supertonic's card sessions: cuDNN's default convolution search makes every read of a new length take ten times as long,
@@ -117,6 +125,29 @@ class Gone(Exception):
 
 
 @dataclass(frozen=True)
+class Reading:
+    """A voice's `[reading]` table: how the reader reads after the voice's clip."""
+
+    reference_words: str
+    temperature: float
+    top_p: float
+    breaths: bool
+    gain_db: float
+
+
+@dataclass(frozen=True)
+class Effect:
+    """A voice's `[effect]` table: the filter graph laid over its speech, and the levels it is blended in by."""
+
+    filter: str
+    delay_ms: float
+    gain_db: float
+    low_db: float
+    high_db: float
+    hold_ms: float
+
+
+@dataclass(frozen=True)
 class Voice:
     """One installed voice, as its folder declares it."""
 
@@ -128,6 +159,8 @@ class Voice:
     protect: float
     speed: float = USUAL_SPEED
     intonation: float = 1.0
+    reading: Reading | None = None
+    effect: Effect | None = None
 
 
 class Refused(Exception):
@@ -139,6 +172,33 @@ class Refused(Exception):
 
 def journal(said: str) -> None:
     print(f"voice-speech: {said}", file=sys.stderr, flush=True)
+
+
+def table_of(said: dict, name: str, texts: tuple[str, ...], numbers: dict, flags: tuple[str, ...] = ()) -> dict | None:
+    """The fields of the voice's table `name`, every one of them given and within its range; None where the voice has
+    no such table."""
+    table = said.get(name)
+
+    if table is None:
+        return None
+
+    if not isinstance(table, dict):
+        raise ValueError(f"its voice.toml gives a {name} that is no table")
+
+    for field in texts:
+        if not isinstance(table.get(field), str) or not table[field].strip():
+            raise ValueError(f"its voice.toml names no {name}.{field}")
+
+    for field in flags:
+        if type(table.get(field)) is not bool:
+            raise ValueError(f"its voice.toml gives no true or false for {name}.{field}")
+
+    for field, (least, most) in numbers.items():
+        if type(table.get(field)) not in (int, float) or not least <= table[field] <= most:
+            raise ValueError(f"its voice.toml gives a {name}.{field} that is not a number from {least} to {most}")
+
+    return ({field: table[field] for field in (*texts, *flags)}
+            | {field: float(table[field]) for field in numbers})
 
 
 def voice_at(folder: Path) -> Voice:
@@ -172,8 +232,18 @@ def voice_at(folder: Path) -> Voice:
     if type(intonation) not in (int, float) or not 0 < intonation <= MOST_INTONATION:
         raise ValueError(f"its voice.toml gives an intonation that is not a number above 0, {MOST_INTONATION} at most")
 
+    reading = table_of(said, "reading", ("reference_words",), READING_NUMBERS, ("breaths",))
+    effect = table_of(said, "effect", ("filter",), EFFECT_NUMBERS)
+
+    if reading is not None and not (folder / REFERENCE_CLIP).is_file():
+        raise ValueError(f"it holds no {REFERENCE_CLIP}")
+
+    if effect is not None and not effect["low_db"] < effect["high_db"]:
+        raise ValueError("its voice.toml gives an effect.low_db that is not below effect.high_db")
+
     return Voice(folder, said["base_voice"], said["language"], float(said["f0_median_hz"]),
-                 float(said["index_rate"]), float(said["protect"]), float(speed), float(intonation))
+                 float(said["index_rate"]), float(said["protect"]), float(speed), float(intonation),
+                 None if reading is None else Reading(**reading), None if effect is None else Effect(**effect))
 
 
 def voice_named(voices: Path, name: str) -> Voice:

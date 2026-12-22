@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+
 import { hubDownload, hubExec, hubUpload } from "./hub";
 import { nodeLogin } from "./node";
 
@@ -214,6 +216,8 @@ export class NodeRefused extends Error {}
 
 // How often a freshly restarted server is asked again whether it answers, until it does or its process has ended.
 const upPollMs = 1_000;
+// What one command carries of a large file to a node; a hub node takes a transfer this size whole.
+const sliceBytes = 256 * 1024 * 1024;
 // The longest one command waits on the node for a build, which downloads torch and a model's packages, to end.
 const buildWaitSeconds = 30;
 
@@ -232,6 +236,50 @@ export async function mustRun(shell: NodeShell, command: string, input?: string)
   }
 
   return ran.stdout;
+}
+
+export async function digestOf(path: string): Promise<string> {
+  const hash = createHash("sha256");
+
+  for await (const chunk of Bun.file(path).stream()) {
+    hash.update(chunk);
+  }
+
+  return hash.digest("hex");
+}
+
+// A file of this machine carried into `folder`, an absolute path on the node, under `name`: sent a slice a command,
+// joined apart and checked by its digest before it takes the name.
+export async function carryFile(shell: NodeShell, source: string, folder: string, name: string, sha256: string): Promise<void> {
+  const file = Bun.file(source);
+  const apart = `${shellWord(folder)}/.incoming`;
+  const word = shellWord(name);
+
+  await mustRun(shell, `mkdir -p ${apart}`);
+
+  for (let at = 0; at < Math.max(1, Math.ceil(file.size / sliceBytes)); at++) {
+    const bytes = new Uint8Array(await file.slice(at * sliceBytes, Math.min(file.size, (at + 1) * sliceBytes)).arrayBuffer());
+
+    try {
+      await shell.put(`${folder}/.incoming/${name}.${String(at).padStart(4, "0")}`, bytes);
+    } catch (error) {
+      throw new NodeRefused(error instanceof Error ? error.message : String(error));
+    }
+  }
+
+  const joined = (await mustRun(shell, [
+    `cd ${apart}`,
+    `cat ${word}.[0-9][0-9][0-9][0-9] > ${word}`,
+    `rm -f ${word}.[0-9][0-9][0-9][0-9]`,
+    `sha256sum ${word} | cut -c1-64`,
+  ].join(" && "))).trim();
+
+  if (joined !== sha256) {
+    await mustRun(shell, `rm -f ${apart}/${word}`);
+    throw new NodeRefused(`${name} arrived with another digest than it left with`);
+  }
+
+  await mustRun(shell, `mv ${apart}/${word} ${shellWord(folder)}/${word}`);
 }
 
 // Building takes longer than a hub node lets one command run, so `steps` run apart on the node, in `place` under the
