@@ -5,7 +5,7 @@
 
 use super::numbers::CODE_MARKS;
 use super::reading::Language;
-use super::spoken::{CODE_CLOSE, CODE_OPEN, holds_korean, is_syllable, particle_forms};
+use super::spoken::{CODE_CLOSE, CODE_OPEN, holds_korean, is_syllable, particle_forms, syllables};
 
 /// A word of the written words that the spoken words leave out, or say out of its place.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -215,7 +215,7 @@ impl KeptWords for Korean {
   }
 
   fn plain(&self, spoken: &str) -> Vec<char> {
-    spoken.chars().filter(|&character| is_syllable(character)).collect()
+    syllables(spoken).collect()
   }
 }
 

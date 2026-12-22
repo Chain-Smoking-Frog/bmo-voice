@@ -375,22 +375,27 @@ fn abbreviation(characters: &[char], word: &Word) -> Option<Spelled> {
   line.push_str(&reading);
 
   if let Some(particle) = particle {
-    let fitted = fitted_particle(&reading, particle);
-
-    if fitted != particle {
-      changed.push(Change {
-        written: particle.to_owned(),
-        said: fitted.clone(),
-        rule: Rule::Particle,
-      });
-    }
-
-    line.push_str(&fitted);
+    line.push_str(&fitted_onto(&reading, particle, &mut changed));
   }
 
   line.extend(characters[ends..word.end].iter());
 
   Some(Spelled { line, changed })
+}
+
+// A particle as it is said after `reading`, the change recorded where it differs from the one written.
+fn fitted_onto(reading: &str, particle: &str, changed: &mut Vec<Change>) -> String {
+  let fitted = fitted_particle(reading, particle);
+
+  if fitted != particle {
+    changed.push(Change {
+      written: particle.to_owned(),
+      said: fitted.clone(),
+      rule: Rule::Particle,
+    });
+  }
+
+  fitted
 }
 
 // One word the conversion says whole: every reading put in its place, the particle written onto a name fitted to the
@@ -428,17 +433,7 @@ fn said(
       continue;
     };
 
-    let fitted = fitted_particle(reading, particle);
-
-    if fitted != particle {
-      changed.push(Change {
-        written: particle.to_owned(),
-        said: fitted.clone(),
-        rule: Rule::Particle,
-      });
-    }
-
-    out.push_str(&fitted);
+    out.push_str(&fitted_onto(reading, particle, changed));
     at += particle.chars().count();
   }
 

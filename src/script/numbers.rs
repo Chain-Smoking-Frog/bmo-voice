@@ -10,7 +10,7 @@ use regex::Regex;
 
 use super::figures;
 use super::reading::Language;
-use super::spoken::{carried, is_syllable};
+use super::spoken::{carried, syllables};
 use super::words::{FigureWords, Unfilled, VOICE_SCRIPT};
 
 /// A number of the written words that the spoken words do not say, and the reading the language's rules give it
@@ -199,7 +199,7 @@ fn spelled_in_english(figures: &str) -> String {
 
 impl NumberWords for Korean {
   fn plain(&self, text: &str) -> String {
-    text.chars().filter(|&character| is_syllable(character)).collect()
+    syllables(text).collect()
   }
 
   fn whole(&self, figures: &str, after: &str) -> Vec<String> {

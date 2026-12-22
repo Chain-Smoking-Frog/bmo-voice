@@ -3,14 +3,15 @@
 //! and answers the probability that the turn has ended.
 
 use std::io::Cursor;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 
 use ort::session::Session;
-use ort::session::builder::GraphOptimizationLevel;
 use ort::value::Tensor;
 use rustfft::num_complex::Complex;
 use rustfft::{Fft, FftPlanner};
+
+use super::runtime;
 
 /// The rate of the sound the model hears.
 pub const SAMPLE_RATE: u32 = 16_000;
@@ -180,7 +181,7 @@ impl TurnModel {
       let mut held = held.lock().unwrap_or_else(PoisonError::into_inner);
       let session = match &mut *held {
         Some(session) => session,
-        empty => empty.insert(opened(&file)?),
+        empty => empty.insert(runtime::opened(&file, "turn", None)?),
       };
 
       run(session, input).map_err(|why| format!("the turn model did not run: {why}"))
@@ -188,23 +189,6 @@ impl TurnModel {
     .await
     .map_err(|why| format!("the turn model did not run: {why}"))?
   }
-}
-
-fn opened(file: &Path) -> Result<Session, String> {
-  if !file.is_file() {
-    return Err(format!("the turn model is not installed: there is no {}", file.display()));
-  }
-
-  let session = || -> ort::Result<Session> {
-    let environment = super::runtime::environment()?;
-
-    Session::builder(&environment)?
-      .with_optimization_level(GraphOptimizationLevel::All)?
-      .with_inter_threads(1)?
-      .commit_from_file(file)
-  };
-
-  session().map_err(|why| format!("the turn model did not open: {why}"))
 }
 
 fn run(session: &mut Session, input: Vec<f32>) -> ort::Result<Judged> {

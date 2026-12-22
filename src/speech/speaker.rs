@@ -5,16 +5,16 @@
 //! person's print can be learned from what they said in it.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use ort::session::Session;
-use ort::session::builder::GraphOptimizationLevel;
 use ort::value::Tensor;
 use sea_orm::DatabaseConnection;
 
+use super::runtime;
 use super::turn::SAMPLE_RATE;
 use crate::policy::POLICY;
 use crate::store::voiceprints::{self, Addition, Seal};
@@ -337,7 +337,7 @@ impl Speakers {
       let mut held = held.lock().unwrap_or_else(PoisonError::into_inner);
       let session = match &mut *held {
         Some(session) => session,
-        empty => empty.insert(opened(&file)?),
+        empty => empty.insert(runtime::opened(&file, "speaker", Some(INTRA_THREADS))?),
       };
 
       run(session, samples)
@@ -463,24 +463,6 @@ impl Speakers {
       .retain(|_, held| held.used.is_some_and(|used| now.saturating_duration_since(used) < rules.forget));
     talks
   }
-}
-
-fn opened(file: &Path) -> Result<Session, String> {
-  if !file.is_file() {
-    return Err(format!("the speaker model is not installed: there is no {}", file.display()));
-  }
-
-  let session = || -> ort::Result<Session> {
-    let environment = super::runtime::environment()?;
-
-    Session::builder(&environment)?
-      .with_optimization_level(GraphOptimizationLevel::All)?
-      .with_inter_threads(1)?
-      .with_intra_threads(INTRA_THREADS)?
-      .commit_from_file(file)
-  };
-
-  session().map_err(|why| format!("the speaker model did not open: {why}"))
 }
 
 fn run(session: &mut Session, samples: Vec<f32>) -> ort::Result<Vec<f32>> {

@@ -49,6 +49,11 @@ pub(crate) fn is_syllable(character: char) -> bool {
   ('가'..='힣').contains(&character)
 }
 
+/// A text's Korean syllables alone.
+pub(crate) fn syllables(text: &str) -> impl Iterator<Item = char> {
+  text.chars().filter(|&character| is_syllable(character))
+}
+
 // JavaScript's line terminators, which its `.` does not match.
 fn ends_line(character: char) -> bool {
   matches!(character, '\n' | '\r' | '\u{2028}' | '\u{2029}')

@@ -341,8 +341,7 @@ async fn speech_check(settings: &Settings, voice: &str, json: bool) -> Result<()
 
 // The service's `GET /health`, at its own address and with its token as the settings name them.
 async fn health(settings: &Settings) -> Result<(), String> {
-  let token = settings.token(&settings.token_file).map_err(|why| why.to_string())?;
-  let client = VoiceClient::new(&settings.address, token).map_err(|why| why.to_string())?;
+  let client = connect(settings)?;
   let answer = client.health().await.map_err(|why| why.to_string())?;
 
   if answer.ready {
