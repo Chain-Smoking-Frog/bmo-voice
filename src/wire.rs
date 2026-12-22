@@ -343,7 +343,9 @@ pub struct TurnEnd {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct NewSpeechStream {
-  pub voice_name: String,
+  /// The voice the line is said in; needed where no `service` is named.
+  #[serde(default)]
+  pub voice_name: Option<String>,
   /// The written words, at most 10,000 characters.
   pub text: String,
   /// The language they are said in; the one they are written in where absent.
@@ -352,6 +354,53 @@ pub struct NewSpeechStream {
   /// The name of the passage the line is a sentence of, as `POST /v1/audio/speech` takes it.
   #[serde(default)]
   pub passage: Option<String>,
+  /// The registered speech service that says the line, in its own voice.
+  #[serde(default)]
+  pub service: Option<i64>,
+}
+
+/// A registered speech service, or one about to be, to be tried (`POST /speech-services/tests`). With `id`, the
+/// fields given stand over that registration's.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SpeechServiceTest {
+  #[serde(default)]
+  pub id: Option<i64>,
+  #[serde(default)]
+  pub kind: Option<SpeechKind>,
+  #[serde(default)]
+  pub provider: Option<String>,
+  #[serde(default)]
+  pub address: Option<String>,
+  #[serde(default)]
+  pub model: Option<String>,
+  #[serde(default)]
+  pub voice: Option<String>,
+  /// The key to try with; the registration's kept one where absent.
+  #[serde(default)]
+  pub key: Option<String>,
+  /// A hearing's WAV, in base64.
+  #[serde(default)]
+  pub sound: Option<String>,
+  /// What a speech service is asked to say.
+  #[serde(default)]
+  pub text: Option<String>,
+  /// The language heard or said.
+  #[serde(default)]
+  pub language: Option<String>,
+}
+
+/// What a tried service gave.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct SpeechServiceTested {
+  /// Milliseconds to the words heard, or to the first sound.
+  pub ms: u64,
+  /// The words heard.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub text: Option<String>,
+  /// The line said, a 24 kHz mono 16-bit WAV in base64.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub sound: Option<String>,
 }
 
 /// One model of the speech API, in the shape of OpenAI's.
@@ -722,4 +771,148 @@ pub struct BriefingsStopped {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct BriefingLine {
   pub message_id: Option<i64>,
+}
+
+/// What a registered speech service does: hears what is said, or says a text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum SpeechKind {
+  Hearing,
+  Speech,
+}
+
+impl SpeechKind {
+  pub fn as_str(self) -> &'static str {
+    match self {
+      Self::Hearing => "hearing",
+      Self::Speech => "speech",
+    }
+  }
+
+  /// The kind a word names, or none.
+  pub fn parse(word: &str) -> Option<Self> {
+    match word {
+      "hearing" => Some(Self::Hearing),
+      "speech" => Some(Self::Speech),
+      _ => None,
+    }
+  }
+}
+
+/// One kind a form serves.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SpeechOffer {
+  pub kind: SpeechKind,
+  /// The model the form recommends; null where the person writes it.
+  pub model: Option<String>,
+}
+
+/// A form a speech service is registered by.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SpeechProvider {
+  /// What a registration names as its `provider`.
+  pub key: String,
+  pub name: String,
+  pub offers: Vec<SpeechOffer>,
+  /// The provider's own address; null where the person writes it.
+  pub address: Option<String>,
+  pub key_needed: bool,
+}
+
+/// A registered speech service. A platform service answered to a person carries no `address`, `voice`, `everyone`
+/// or `people`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SpeechService {
+  pub id: i64,
+  pub kind: SpeechKind,
+  pub provider: String,
+  pub label: String,
+  pub model: String,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub address: Option<String>,
+  /// The voice a speech service speaks in.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub voice: Option<String>,
+  /// Whether everyone may use a platform service.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub everyone: Option<bool>,
+  /// The people and units who may use a platform service, `user:<id>` or `unit:<id>`; empty where everyone may.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub people: Option<Vec<String>>,
+  /// Whether it is the calling person's own.
+  pub mine: bool,
+  /// The name its key is kept under among the secrets of whoever registered it.
+  pub key_name: String,
+  /// Whether a key stands under that name.
+  pub key_held: bool,
+}
+
+/// A speech service to register. A person's own takes no `everyone` or `people`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct NewSpeechService {
+  pub kind: SpeechKind,
+  pub provider: String,
+  /// 1 to 64 characters.
+  pub label: String,
+  pub address: String,
+  /// 1 to 128 characters.
+  pub model: String,
+  /// The voice, 1 to 128 characters; named by a speech service and by no hearing service.
+  #[serde(default)]
+  pub voice: Option<String>,
+  #[serde(default)]
+  pub everyone: Option<bool>,
+  #[serde(default)]
+  pub people: Option<Vec<String>>,
+}
+
+/// What to change of a speech service; what is left out stays. Its kind never changes.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SpeechServiceChange {
+  #[serde(default)]
+  pub provider: Option<String>,
+  #[serde(default)]
+  pub label: Option<String>,
+  #[serde(default)]
+  pub address: Option<String>,
+  #[serde(default)]
+  pub model: Option<String>,
+  #[serde(default)]
+  pub voice: Option<String>,
+  #[serde(default)]
+  pub everyone: Option<bool>,
+  #[serde(default)]
+  pub people: Option<Vec<String>>,
+}
+
+/// A list of speech services, narrowed.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SpeechServiceQuery {
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub kind: Option<SpeechKind>,
+}
+
+/// What an account's permanent removal would take from the voice, by kind.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct AccountCounts {
+  pub counts: AccountHeld,
+}
+
+/// What an account's permanent removal took from the voice, by kind.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct AccountRemoved {
+  pub removed: AccountHeld,
+}
+
+/// How much the voice keeps of an account's own that goes with the account.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct AccountHeld {
+  pub speech_services: u64,
 }

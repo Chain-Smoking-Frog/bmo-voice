@@ -26,7 +26,7 @@ pub async fn admit(
   headers: &HeaderMap,
 ) -> Result<(), Refused> {
   let (relation, object) = asked(method, path);
-  let person = person(headers)?;
+  let person = owner(headers)?.map(|id| format!("voice/user:{id}"));
   // No person holds a voice route, so the unit's line and its acting for the person are each asked without `for`.
   let own = web.caller_holds(key, relation, &object);
   let acting = async {
@@ -56,8 +56,8 @@ fn asked(method: &Method, path: &str) -> (&'static str, String) {
   (relation, format!("voice/route:{segment}"))
 }
 
-/// The person `Owner-Key` names, as the object a unit acts for them on; none where the call names nobody.
-fn person(headers: &HeaderMap) -> Result<Option<String>, Refused> {
+/// The account `Owner-Key` names; none where the call names nobody, and a refusal where it names no account.
+pub fn owner(headers: &HeaderMap) -> Result<Option<i64>, Refused> {
   let Some(named) = headers.get("owner-key") else {
     return Ok(None);
   };
@@ -67,7 +67,7 @@ fn person(headers: &HeaderMap) -> Result<Option<String>, Refused> {
     .ok()
     .and_then(|value| value.trim().parse::<i64>().ok())
     .filter(|id| *id > 0)
-    .map(|id| Some(format!("voice/user:{id}")))
+    .map(Some)
     .ok_or_else(|| forbidden("the Owner-Key names no account".to_owned()))
 }
 

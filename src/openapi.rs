@@ -10,12 +10,15 @@ use serde_json::{Map, Value, json};
 
 use crate::events::KINDS;
 use crate::mcp::{ENTRY, MCP, PLUGIN, generator, tools};
+use crate::speech::services::{BAD_ANSWER, KEY_REFUSED, OVER_LIMIT, REFUSED, SLOW, UNREACHABLE};
 use crate::wire::{
-  Briefing, BriefingLine, BriefingQuery, BriefingStop, Encoding, Event, EventQuery, Health, Hearing,
-  HearingCorrection, ModelList, NewBriefing, NewEncoding, NewHearingCorrection, NewLearning,
-  NewScriptReading, NewSpeech, NewSpeechStream, NewSpokenConversion, NewSynthesis, NewTranscription,
-  NewVoiceName, Page, ScriptReading, SpokenConversion, Synthesis, Transcription, TurnEnd, Voice, VoiceName,
-  VoicePrint, VoiceServer, WireError,
+  AccountCounts, AccountRemoved, Briefing, BriefingLine, BriefingQuery, BriefingStop, Encoding, Event,
+  EventQuery, Health, Hearing, HearingCorrection, ModelList, NewBriefing, NewEncoding,
+  NewHearingCorrection, NewLearning, NewScriptReading, NewSpeech, NewSpeechService, NewSpeechStream,
+  NewSpokenConversion, NewSynthesis, NewTranscription, NewVoiceName, Page, ScriptReading, SpeechProvider,
+  SpeechService, SpeechServiceChange, SpeechServiceQuery, SpeechServiceTest, SpeechServiceTested,
+  SpokenConversion, Synthesis, Transcription, TurnEnd, Voice, VoiceName, VoicePrint, VoiceServer,
+  WireError,
 };
 
 /// Where the schemas the routes refer to stand in the document.
@@ -58,6 +61,28 @@ fn briefing_key() -> Value {
     "in": "path",
     "required": true,
     "description": "The briefing's id.",
+    "schema": { "type": "integer", "format": "int64" },
+  })
+}
+
+/// The path's speech service.
+fn service_key() -> Value {
+  json!({
+    "name": "serviceId",
+    "in": "path",
+    "required": true,
+    "description": "The speech service's id.",
+    "schema": { "type": "integer", "format": "int64" },
+  })
+}
+
+/// The path's account.
+fn account_key() -> Value {
+  json!({
+    "name": "account",
+    "in": "path",
+    "required": true,
+    "description": "The account's id.",
     "schema": { "type": "integer", "format": "int64" },
   })
 }
@@ -156,6 +181,13 @@ fn json_answer<T: JsonSchema>(generator: &mut SchemaGenerator) -> Value {
 struct Asked {
   parameters: Vec<Value>,
   body: Option<Value>,
+}
+
+/// `codes`, and every way a call of a registered speech service gives nothing.
+fn calling(codes: &[&'static str]) -> Vec<&'static str> {
+  let failed = [KEY_REFUSED, OVER_LIMIT, REFUSED, SLOW, UNREACHABLE, BAD_ANSWER];
+
+  codes.iter().copied().chain(failed).collect()
 }
 
 /// One operation, its success under `status` with `content`, its failure the document's one error answer.
@@ -651,12 +683,19 @@ pub fn openapi() -> Value {
           "description": "The talk the sound is spoken in, a name its caller chooses, 1 to 64 characters; the speaker is told apart only where one is named.",
           "schema": { "type": "string" },
         }),
+        json!({
+          "name": "service",
+          "in": "query",
+          "required": false,
+          "description": "The registered speech service that hears, for the person `Owner-Key` names.",
+          "schema": { "type": "integer", "format": "int64" },
+        }),
       ],
       body: None,
     },
     200,
     json_answer::<Hearing>(&mut generator),
-    &["unauthorized", "bad-request", "failed"],
+    &calling(&["unauthorized", "bad-request", "failed", "service-gone", "service-not-allowed"]),
   );
 
   hearing["requestBody"] = json!({
@@ -749,7 +788,16 @@ pub fn openapi() -> Value {
           "schema": { "type": "string", "contentEncoding": "binary" },
         },
       }),
-      &["unauthorized", "bad-request", "not-found", "retired-voice", "failed"],
+      &calling(&[
+        "unauthorized",
+        "bad-request",
+        "not-found",
+        "retired-voice",
+        "failed",
+        "spoken-too-long",
+        "service-gone",
+        "service-not-allowed",
+      ]),
     ),
   );
   path(
@@ -796,6 +844,132 @@ pub fn openapi() -> Value {
     ),
   );
 
+  path(
+    "/speech-providers",
+    "get",
+    operation(
+      "listSpeechProviders",
+      "speech-services",
+      "The forms a speech service is registered by.",
+      Asked::default(),
+      200,
+      json_answer::<Page<SpeechProvider>>(&mut generator),
+      &["unauthorized"],
+    ),
+  );
+  path(
+    "/speech-services",
+    "get",
+    operation(
+      "listSpeechServices",
+      "speech-services",
+      "The calling person's speech services and the platform's they may use, or every platform one.",
+      Asked {
+        parameters: query::<SpeechServiceQuery>(&mut generator),
+        body: None,
+      },
+      200,
+      json_answer::<Page<SpeechService>>(&mut generator),
+      &["unauthorized", "bad-request"],
+    ),
+  );
+  path(
+    "/speech-services",
+    "post",
+    operation(
+      "createSpeechService",
+      "speech-services",
+      "Register a speech service, the calling person's own or the platform's.",
+      Asked {
+        parameters: Vec::new(),
+        body: Some(generator.subschema_for::<NewSpeechService>().to_value()),
+      },
+      201,
+      json_answer::<SpeechService>(&mut generator),
+      &["unauthorized", "bad-request"],
+    ),
+  );
+  path(
+    "/speech-services/tests",
+    "post",
+    operation(
+      "testSpeechService",
+      "speech-services",
+      "Try a speech service, registered or about to be, once.",
+      Asked {
+        parameters: Vec::new(),
+        body: Some(generator.subschema_for::<SpeechServiceTest>().to_value()),
+      },
+      200,
+      json_answer::<SpeechServiceTested>(&mut generator),
+      &calling(&["unauthorized", "bad-request", "failed", "service-gone"]),
+    ),
+  );
+  path(
+    "/speech-services/{serviceId}",
+    "patch",
+    operation(
+      "changeSpeechService",
+      "speech-services",
+      "Change a speech service of the caller's.",
+      Asked {
+        parameters: vec![service_key()],
+        body: Some(generator.subschema_for::<SpeechServiceChange>().to_value()),
+      },
+      200,
+      json_answer::<SpeechService>(&mut generator),
+      &["unauthorized", "bad-request", "service-gone"],
+    ),
+  );
+  path(
+    "/speech-services/{serviceId}",
+    "delete",
+    operation(
+      "removeSpeechService",
+      "speech-services",
+      "Delete a speech service of the caller's.",
+      Asked {
+        parameters: vec![service_key()],
+        body: None,
+      },
+      204,
+      json!({}),
+      &["unauthorized", "bad-request", "service-gone"],
+    ),
+  );
+  path(
+    "/accounts/{account}/removal",
+    "get",
+    operation(
+      "readAccountRemoval",
+      "accounts",
+      "What an account's permanent removal would take from the voice.",
+      Asked {
+        parameters: vec![account_key()],
+        body: None,
+      },
+      200,
+      json_answer::<AccountCounts>(&mut generator),
+      &["unauthorized", "bad-request"],
+    ),
+  );
+  path(
+    "/accounts/{account}",
+    "delete",
+    operation(
+      "removeAccount",
+      "accounts",
+      "Delete what the voice keeps of an account's own.",
+      Asked {
+        parameters: vec![account_key()],
+        body: None,
+      },
+      200,
+      json_answer::<AccountRemoved>(&mut generator),
+      &["unauthorized", "bad-request"],
+    ),
+  );
+
   let x_tools: Vec<Value> = tools()
     .iter()
     .map(|tool| {
@@ -839,6 +1013,8 @@ pub fn openapi() -> Value {
       { "name": "script-readings" },
       { "name": "voice-servers" },
       { "name": "speech" },
+      { "name": "speech-services" },
+      { "name": "accounts" },
     ],
     "paths": paths,
     "x-events": KINDS,

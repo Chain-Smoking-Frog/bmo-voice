@@ -8,7 +8,7 @@ use axum::extract::{DefaultBodyLimit, Query, Request, State};
 use axum::http::{StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post, put};
+use axum::routing::{delete, get, patch, post, put};
 use axum::{Json, Router};
 use serde::de::DeserializeOwned;
 
@@ -24,6 +24,7 @@ mod events;
 mod live_speech;
 mod speaking;
 mod speech_api;
+mod speech_services;
 mod syntheses;
 mod transcriptions;
 mod voiceprints;
@@ -182,6 +183,19 @@ pub fn router(served: Served) -> Router {
     .route("/speech-streams", post(live_speech::speech_streams))
     .route("/voiceprints/{key}", get(voiceprints::read).delete(voiceprints::delete))
     .route("/voiceprints/{key}/learnings", post(voiceprints::learn))
+    .route("/speech-providers", get(speech_services::providers))
+    .route("/speech-services", get(speech_services::list).post(speech_services::add))
+    .route(
+      "/speech-services/tests",
+      // A hearing's WAV comes in base64 inside the JSON.
+      post(speech_services::test).layer(DefaultBodyLimit::max(MOST_SOUND.div_ceil(3) * 4 + 64 * 1024)),
+    )
+    .route(
+      "/speech-services/{serviceId}",
+      patch(speech_services::change).delete(speech_services::remove),
+    )
+    .route("/accounts/{account}", delete(speech_services::remove_account))
+    .route("/accounts/{account}/removal", get(speech_services::account_holds))
     .route("/v1/audio/speech", post(speech_api::speech))
     .route("/v1/models", get(speech_api::models))
     .fallback(no_route)

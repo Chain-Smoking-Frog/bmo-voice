@@ -139,34 +139,50 @@ pub async fn speak(
       return Err(refusal(address, status, &answer.text().await.unwrap_or_default()));
     }
 
-    let timing = answer
-      .headers()
-      .get("speech-timing")
-      .and_then(|said| said.to_str().ok())
-      .map(str::to_owned);
-    let mut rest = answer.bytes_stream().boxed();
-    let first = loop {
-      match rest.next().await {
-        Some(Ok(bytes)) if bytes.is_empty() => {}
-        Some(Ok(bytes)) => break bytes.to_vec(),
-        Some(Err(why)) => {
-          return Err(unanswered(format!("the speech API at {address} broke off its answer: {why}")));
-        }
-        None => return Err(no_sound(address)),
+    let answering = begun(address, answer).await.map_err(|why| match why {
+      NotBegun::BrokeOff(why) => {
+        unanswered(format!("the speech API at {address} broke off its answer: {why}"))
       }
-    };
+      NotBegun::NoSound => no_sound(address),
+    })?;
 
-    held_to_ogg(address, format, &first, Some(status))?;
+    held_to_ogg(address, format, &answering.first, Some(status))?;
 
-    Ok(Answering {
-      timing,
-      first,
-      rest,
-      address: address.to_owned(),
-    })
+    Ok(answering)
   };
 
   in_time(clocks, address, opened).await
+}
+
+/// Why an answer never came to its first sound.
+pub(crate) enum NotBegun {
+  BrokeOff(reqwest::Error),
+  NoSound,
+}
+
+/// The answer a speech API began, held once its first bytes of sound are there.
+pub(crate) async fn begun(address: &str, answer: reqwest::Response) -> Result<Answering, NotBegun> {
+  let timing = answer
+    .headers()
+    .get("speech-timing")
+    .and_then(|said| said.to_str().ok())
+    .map(str::to_owned);
+  let mut rest = answer.bytes_stream().boxed();
+  let first = loop {
+    match rest.next().await {
+      Some(Ok(bytes)) if bytes.is_empty() => {}
+      Some(Ok(bytes)) => break bytes.to_vec(),
+      Some(Err(why)) => return Err(NotBegun::BrokeOff(why)),
+      None => return Err(NotBegun::NoSound),
+    }
+  };
+
+  Ok(Answering {
+    timing,
+    first,
+    rest,
+    address: address.to_owned(),
+  })
 }
 
 /// A speech API's answer whose first sound is there: the server's own timing header where it sent one, the first bytes,
@@ -178,23 +194,34 @@ pub struct Answering {
   address: String,
 }
 
+/// Why a sound stopped before its end.
+pub(crate) enum Stopped {
+  StoodStill,
+  BrokeOff(reqwest::Error),
+}
+
 impl Answering {
   /// The next bytes of the sound, none once it ended; a sound the API does not go on with within the speech answer's
   /// clock, or breaks off, is the failure.
   pub async fn next(&mut self, clocks: &Clocks) -> Result<Option<axum::body::Bytes>, Unspoken> {
-    let address = &self.address;
-    let next = clocks.within(clocks.speech_answer, self.rest.next()).await;
+    self.piece(clocks).await.map_err(|why| {
+      let address = &self.address;
 
-    match next {
-      None => Err(unanswered(format!(
-        "the speech API at {address} stood still for {} in its sound",
-        node::span(clocks.speech_answer)
-      ))),
-      Some(None) => Ok(None),
-      Some(Some(Ok(bytes))) => Ok(Some(bytes)),
-      Some(Some(Err(why))) => {
-        Err(unanswered(format!("the speech API at {address} broke off its sound: {why}")))
-      }
+      unanswered(match why {
+        Stopped::StoodStill => format!(
+          "the speech API at {address} stood still for {} in its sound",
+          node::span(clocks.speech_answer)
+        ),
+        Stopped::BrokeOff(why) => format!("the speech API at {address} broke off its sound: {why}"),
+      })
+    })
+  }
+
+  /// `next`, its failure told apart.
+  pub(crate) async fn piece(&mut self, clocks: &Clocks) -> Result<Option<axum::body::Bytes>, Stopped> {
+    match clocks.within(clocks.speech_answer, self.rest.next()).await {
+      None => Err(Stopped::StoodStill),
+      Some(piece) => piece.transpose().map_err(Stopped::BrokeOff),
     }
   }
 }

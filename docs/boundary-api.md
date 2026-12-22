@@ -188,7 +188,7 @@ flowchart TD
 
 ### The clocks
 
-Three clocks end a synthesis that nothing else would end. Their spans are the policy's (「The policy」), as is
+Three clocks end a synthesis that nothing else would end, and a fourth a call of a registered speech service. Their spans are the policy's (「The policy」), as is
 `node_answer_seconds`, 60, within which each call made to reach a voice node answers: the node service's target for
 it, and each command on the node's shell (「The speech API」, 「Voice servers」).
 
@@ -196,6 +196,7 @@ it, and each command on the node's shell (「The speech API」, 「Voice servers
 |---|---|---|---|
 | the caller's | `caller_gone_seconds`, 120 | a synthesis taken in through `POST /syntheses` that its caller has not read for the span | its caller has gone, not having read it for the span |
 | the speech answer's | `speech_answer_seconds`, 600 | a call of a speech API to its first sound, and each piece of the sound after it | the API's address, and that it did not answer within the span |
+| a registered service's | `service_answer_seconds`, 10 | a call of a registered speech service to its words or first sound, and each piece of the sound after it (「Using a service」) | none; it ends a call, answered 502 `service-slow` |
 | the name table's tries | `names_first_wait_seconds`, 5, doubled up to `names_longest_wait_seconds`, 300, over `names_tries`, 10 | a line whose voice name table did not answer when it was converted: the wait after each try that failed and how many tries fail before the line does (「How the engine derives the spoken words」) | that its spoken words could not be converted after so many tries, and why the last one failed |
 
 - **A caller reads its synthesis** by `GET /syntheses/{synthesisId}`, by its sound, or by a `POST` naming its key;
@@ -476,11 +477,14 @@ written line as it is made.
 
 | Route | Body | Answer |
 |---|---|---|
-| `POST /hearings?language=<code>&talk=<name>` | a WAV of at most 10 MiB | 200, `{text, seconds, timings, speaker?}`: what was heard, the sound's length, the stages of the hearing, and who spoke where a talk is named |
+| `POST /hearings?language=<code>&talk=<name>&service=<id>` | a WAV of at most 10 MiB | 200, `{text, seconds, timings, speaker?}`: what was heard, the sound's length, the stages of the hearing, and who spoke where a talk is named |
 | `POST /turn-ends` | a 16 kHz mono 16-bit WAV of at most 1 MiB | 200, `{ended, probability, ms}`: whether the speaker is done, how probable that is, and what judging took |
-| `POST /speech-streams` | `voiceName`, `text`, `language?`, `passage?` | 200, `audio/pcm` (24 kHz mono 16-bit little-endian) from the line's first sound on, the stages up to it in the `Speech-Timing` header |
+| `POST /speech-streams` | `voiceName?`, `text`, `language?`, `passage?`, `service?` | 200, `audio/pcm` (24 kHz mono 16-bit little-endian) from the line's first sound on, the stages up to it in the `Speech-Timing` header |
 
-- **A hearing** is heard by the speech server on the node of a card the master grants it, as a forwarded line holds
+- **A hearing that names `service`** is heard by that registered service (「Using a service」) with no card and no
+  node, its corrections and speaker as any other's. `seconds` is measured from the WAV, a sound that is none being
+  400 `bad-request`, and `timings` carries `hearMs`, `service` and `provider`, the form's key.
+- **A hearing that names no service** is heard by the speech server on the node of a card the master grants it, as a forwarded line holds
   one (「The speech API」), and the card is given back as the hearing ends or its caller goes. `language` is a two or
   three letter code, detected where absent. `text` comes back put right by the hearing corrections (「Hearing corrections」), and is empty where the sound holds nothing to hear. `timings` carries
   the server's `hearMs` and `device` with `cardWaitMs`, `nodeMs` and `node`. A sound the node's command cannot
@@ -503,7 +507,12 @@ written line as it is made.
 - **A turn end** is judged by the turn model, which the service runs itself, on the last eight seconds of the sound; it
   asks for no card, node or database. `ended` is a `probability` above one half. Any other sound, or an empty one, is
   400 `bad-request`; where the model is not installed (`install.toml`, `turn-model`) it is 500 `failed`.
-- **A speech stream** says `text` in the voice of the table `voiceName` names, by the speech API its `voice.toml`
+- **A speech stream that names `service`** is said by that registered service in its voice (「Using a service」).
+  The words are made as below, in `language`, else the one they are written in, else that of the voice
+  `voiceName` names where one is given; where none of these says it, the script is handed on unconverted. An
+  unknown `voiceName` is 404 `not-found`.
+- **A speech stream that names no service** needs `voiceName`, else it is 400 `bad-request`. It says `text` in the
+  voice of the table `voiceName` names, by the speech API its `voice.toml`
   names, asked for `pcm`. The written words are made a script for the ear and converted as a synthesis's words are
   (「How the engine derives the spoken words」), in `language`, else the one they are written in, else the voice's.
   Nothing of it is kept. An unknown voice is 404 `not-found`; a text with nothing to say is 400 `bad-request`. A
@@ -619,6 +628,65 @@ It asks no model, takes no card turn and keeps nothing. A language other than `k
 - **Its callers** are the console, the hosted tool under agency's key, and the receiver, which writes the row of a
   word a person corrects in a talk.
 
+## Speech services
+
+The hearing and speech services registered for a talk, a person's own or the platform's (`docs/store.md`,
+`voice_speech_services`). The person is the one `Owner-Key` names; a call that names none is the platform's.
+
+| Route | Body or query | Answer |
+|---|---|---|
+| `GET /speech-providers` | | the forms a service is registered by |
+| `GET /speech-services` | `kind` | the person's own and the platform's they may use; with no person, every platform one |
+| `POST /speech-services` | `kind`, `provider`, `label`, `address`, `model`, `voice`, `everyone`, `people` | 201, the service |
+| `PATCH /speech-services/{serviceId}` | any of the fields but `kind` | 200, the service |
+| `DELETE /speech-services/{serviceId}` | | 204 |
+| `POST /speech-services/tests` | `id?`, `kind`, `provider`, `address`, `model`, `voice`, `key`, `sound`, `text`, `language` | 200, `{ms, text?, sound?}` |
+| `GET /accounts/{account}/removal` | | `counts.speechServices`, the account's own |
+| `DELETE /accounts/{account}` | | `removed.speechServices`, the account's own deleted |
+
+- **Both lists are whole,** in one page whose `more` is false.
+- **A form** is `key`, `name`, `offers` (each a `kind`, `hearing` or `speech`, with the model it recommends),
+  `address` where the provider has its own, and `keyNeeded`. Each form is its provider's own.
+- **A person changes and deletes their own alone,** and a call with no person the platform's alone; any other
+  service is 404 `service-gone`.
+- **A platform service is used by everyone, or by its `people`,** each `user:<id>` or `unit:<id>`, a unit
+  reaching the people under it. They are kept by the account service as `member`s of `voice/speech-service:<id>`;
+  where it does not answer, the call is 502 `access-unchecked`. A person is answered such a service without its
+  `address`, `voice`, `everyone` and `people`.
+- **No key is kept or answered by the voice.** `keyName` is the name a service's key is kept under among the
+  secrets of whoever registered it, and `keyHeld` whether one stands there.
+- **A person's own address is `https` and the internet's:** one written as a private, loopback or link-local
+  number is refused as it is saved, and a name that resolves to such an address is not called. The platform's may
+  be `http` and inside. No call follows a redirect.
+
+### Using a service
+
+A hearing or a speech stream that names a service (「Spoken talk」) calls it for the person `Owner-Key` names.
+
+- **A person's own is theirs alone.** A platform one is used by everyone where it is `everyone`, else by its
+  `member`s; where the account service does not answer, the call is 502 `access-unchecked`.
+- **A service that is not there** is 404 `service-gone`, one the caller may not use 409 `service-not-allowed`, and
+  one of the other kind 400 `bad-request`.
+- **A call that gives nothing** is 502, its sentence the service's `label` and what was said, at most 300
+  characters of it with neither the key nor the address: `service-key-refused` (401, 403, or no key kept where the
+  form needs one), `service-over-limit` (429), `service-refused` (any other refusal), `service-slow`,
+  `service-unreachable` and `service-bad-answer` (an answer with no words or sound). No other service is asked in
+  its place.
+- **The words heard or the first sound,** and each piece of sound after it, come within the policy's
+  `service_answer_seconds`.
+
+### Trying a service
+
+`POST /speech-services/tests` calls a service once, and keeps nothing.
+
+- **The fields are a registration's,** with `key` the key to try. With `id`, a registration of the caller's own to
+  change (else 404 `service-gone`), the fields given stand over its, and where `key` is absent its kept key is
+  used; its kind stays.
+- **A hearing** takes `sound`, a WAV in base64, and answers `text`, the words heard.
+- **A speech** takes `text`, said as it is written in `language`, else the language it shows, and answers
+  `sound`, a 24 kHz mono 16-bit WAV in base64.
+- **`ms`** is the time to the words heard, or to the first sound.
+
 ## Voice servers
 
 `GET /voice-servers` answers a page of the speech servers on the voice nodes, in the node list's order, each asked
@@ -641,6 +709,14 @@ its `GET /v1/voices` through its node's shell with no card.
 | `no-route` | 404 | no route answers the method and path |
 | `not-found` | 404 | nothing stands at the key the path names |
 | `conflict` | 409 | the change asked for does not fit the member as it stands |
+| `service-gone` | 404 | no speech service stands at the id, or none of the caller's to change |
+| `service-not-allowed` | 409 | the caller may not use the speech service |
+| `service-key-refused` | 502 | the speech service refused the key, or none is kept for it |
+| `service-over-limit` | 502 | the speech service is past a limit of its own |
+| `service-refused` | 502 | the speech service refused the call |
+| `service-slow` | 502 | the speech service did not answer in time |
+| `service-unreachable` | 502 | the speech service was not reached, or its answer broke off |
+| `service-bad-answer` | 502 | the speech service answered with no words and no sound |
 | `gone` | 410 | the events since the number asked for are no longer kept |
 | `unknown-emotion` | 422 | the emotion is not one of the engine's policy values |
 | `retired-voice` | 422 | the voice belongs to an engine the voice no longer speaks; it is kept and never spoken |
@@ -705,6 +781,21 @@ the address, the status and the start of the body; the synthesis asks no card fo
 The speech server is the one `[speech_server]` names, called on a voice node through that node's shell (「The speech
 API」).
 
+### A registered speech service
+
+| Form | Hearing | Speaking |
+|---|---|---|
+| `openai`, `groq` | `POST <address>/v1/audio/transcriptions`, multipart | |
+| `openai-compatible` | the same | `POST <address>/v1/audio/speech`, `response_format` `pcm` |
+| `elevenlabs` | `POST <address>/v1/speech-to-text`, multipart | `POST <address>/v1/text-to-speech/{voice}/stream`, `pcm_24000` |
+| `deepgram` | `POST <address>/v1/listen`, the WAV its body | |
+| `cartesia` | | `POST <address>/tts/bytes`, raw `pcm_s16le` at 24 kHz |
+
+A call follows no redirect. It comes to `service-key-refused` (401 or 403), `service-over-limit` (429),
+`service-refused` (any other status), `service-slow`, `service-unreachable` or `service-bad-answer` (an answer
+that holds no words, or no bare samples). What is told of it carries at most 300 characters of the service's words,
+and neither its key nor its address.
+
 ### bmo-node
 
 | Call | Route | Used for |
@@ -734,6 +825,7 @@ The arbiter's master (its `docs/api.md`, 「Demands」).
 
 | Call | Route | Used for |
 |---|---|---|
+| members | `PUT` and `DELETE /relations`, `POST /relations/subjects`, `POST /relations/objects` and `POST /relations/check`, the relation `member` on `voice/speech-service:<id>` | who may use a platform speech service (「Speech services」) |
 | sign-in | `POST /sumida/auth/session` with `username` and `password`, then `DELETE /sumida/auth/session` with the `bmo.sid` cookie it answered | the script studio's sign-in: a name and a password the account service takes are a login, a 401 is a wrong one; the studio keeps its own session after |
 
 ### bmo-artifact
@@ -919,7 +1011,7 @@ asked to speak with; `engines`, the engines a served voice may belong to (`opena
 `token_prefix`, what every token the voice makes as a credential opens with (`sk-bmo-`, 「Tokens」); and `clocks`, the
 spans of the clocks that end a synthesis (「Syntheses」, 「The clocks」) or a transcription (「Transcriptions」) and of each
 call to a voice node: `caller_gone_seconds`, `transcription_seconds`, `node_answer_seconds`,
-`speech_answer_seconds`, and the name table's `names_first_wait_seconds`, `names_longest_wait_seconds` and
+`speech_answer_seconds`, `service_answer_seconds`, and the name table's `names_first_wait_seconds`, `names_longest_wait_seconds` and
 `names_tries`; and `speakers`, how speakers are told apart: the `model` the embeddings come from, the cosine `threshold` and
 `margin` a speaker must clear to be taken for a registered person, `talk_threshold`, the cosine an utterance must
 reach against a voice of its talk to join it, `min_seconds`, the shortest sound that is judged,

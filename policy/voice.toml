@@ -26,6 +26,9 @@ node_answer_seconds = 60
 # A speech API asked for a line answers its first sound within this, and each piece after it, or the line fails: it did not
 # answer.
 speech_answer_seconds = 600
+# A registered speech service answers the words heard or a line's first sound within this, and each piece after it,
+# or the call fails: a talk waits on it.
+service_answer_seconds = 10
 # A line whose voice name table did not answer waits this long after its first try that failed, twice as long after
 # each one after it up to the longest wait, and fails once this many tries have failed: its words were not converted.
 names_first_wait_seconds = 5

@@ -6,14 +6,18 @@
 use std::sync::Arc;
 
 use axum::Router;
-use axum::http::StatusCode;
+use axum::body::Body;
+use axum::http::{Request, StatusCode};
 use bmo_voice::context::Context;
 use bmo_voice::http::router;
 use serde_json::{Value, json};
+use tower::ServiceExt;
 
+use super::briefings::TOKEN;
 use super::demands::{self, Answer};
 use super::scratch::Scratch;
-use super::speech_api::{Server, served_on_nodes, speech_server};
+use super::speech_api::{Server, body_of, posted, served_on_nodes, speech_server};
+use super::speech_providers::{self, Says};
 use super::voiceprints::{KEY, keyed, learn, send, sound, sound_of};
 
 pub(crate) struct Hearing {
@@ -151,4 +155,61 @@ async fn a_hearing_where_no_speaker_can_be_told_apart_is_heard_all_the_same() {
     assert!(said.get("speaker").is_none(), "{said}");
     assert!(said["timings"]["speakerFailed"].as_str().unwrap().contains(why), "{said}");
   }
+}
+
+#[tokio::test]
+async fn a_hearing_through_a_registered_service_asks_no_card_and_keeps_corrections_and_speaker() {
+  let scratch = Scratch::new().await;
+  let (address, asked) =
+    speech_providers::stand(Says::Body(StatusCode::OK, br#"{"text":"the bettor won"}"#.to_vec())).await;
+  let speech = speech_server(Arc::new(Server::default())).await;
+  let (stand, master) = demands::master(Answer::Granted, vec![]).await;
+  let (served, _node) = served_on_nodes(&scratch, speech, Some(master), &[]).await;
+  let engine = router(keyed(served, Some(KEY), true));
+  let service = json!({
+    "kind": "hearing", "provider": "openai-compatible", "label": "ears", "address": address,
+    "model": "model-h", "everyone": true,
+  });
+  let made =
+    posted(&engine, "/speech-services", "application/json", service.to_string().into_bytes()).await;
+
+  assert_eq!(made.status(), StatusCode::CREATED);
+
+  let id = serde_json::from_slice::<Value>(&body_of(made).await).expect("it reads")["id"].clone();
+  let put = Request::put("/hearing-corrections/bettor")
+    .header("authorization", format!("Bearer {TOKEN}"))
+    .header("content-type", "application/json")
+    .body(Body::from(json!({ "meant": "Beta" }).to_string()))
+    .expect("a request");
+  assert_eq!(engine.clone().oneshot(put).await.expect("an answer").status(), StatusCode::OK);
+
+  let (wav, _) = sound(3.0, 16_000);
+  let (status, heard) =
+    send(&engine, "POST", &format!("/hearings?talk=room-2&language=ko&service={id}"), wav.clone()).await;
+
+  assert_eq!(status, StatusCode::OK, "{heard}");
+  assert_eq!((&heard["text"], &heard["seconds"]), (&json!("the Beta won"), &json!(3.0)));
+  assert_eq!(
+    (&heard["timings"]["service"], &heard["timings"]["provider"]),
+    (&id, &json!("openai-compatible"))
+  );
+  assert!(heard["timings"]["hearMs"].is_u64() && heard["timings"]["speakerMs"].is_u64(), "{heard}");
+  assert_eq!(heard["speaker"]["unknown"], 1);
+  assert!(asked.lock().expect("the ledger").is_some());
+  assert!(
+    stand.given.lock().expect("the cards").is_empty(),
+    "a service's hearing asked for a card"
+  );
+
+  let (status, refused) = send(&engine, "POST", &format!("/hearings?service={id}"), vec![7]).await;
+  assert_eq!((status, &refused["code"]), (StatusCode::BAD_REQUEST, &json!("bad-request")));
+
+  // A hearing that names no service reads no `Owner-Key`, as before.
+  let plain = Request::post("/hearings")
+    .header("authorization", format!("Bearer {TOKEN}"))
+    .header("owner-key", "nobody")
+    .header("content-type", "audio/wav")
+    .body(Body::from(wav))
+    .expect("a request");
+  assert_eq!(engine.clone().oneshot(plain).await.expect("an answer").status(), StatusCode::OK);
 }

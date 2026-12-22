@@ -56,6 +56,12 @@
     },
     {
       "name": "speech"
+    },
+    {
+      "name": "speech-services"
+    },
+    {
+      "name": "accounts"
     }
   ],
   "paths": {
@@ -1608,6 +1614,292 @@
           "failed",
           "forbidden",
           "access-unchecked"
+        ]
+      }
+    },
+    "/speech-providers": {
+      "get": {
+        "operationId": "listSpeechProviders",
+        "tags": [
+          "speech-services"
+        ],
+        "summary": "The forms a speech service is registered by.",
+        "responses": {
+          "200": {
+            "description": "The forms a speech service is registered by.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpeechProviderPage"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "x-codes": [
+          "unauthorized",
+          "forbidden",
+          "access-unchecked"
+        ]
+      }
+    },
+    "/speech-services": {
+      "get": {
+        "operationId": "listSpeechServices",
+        "tags": [
+          "speech-services"
+        ],
+        "summary": "The calling person's speech services and the platform's they may use, or every platform one.",
+        "responses": {
+          "200": {
+            "description": "The calling person's speech services and the platform's they may use, or every platform one.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpeechServicePage"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "x-codes": [
+          "unauthorized",
+          "bad-request",
+          "forbidden",
+          "access-unchecked"
+        ],
+        "parameters": [
+          {
+            "name": "kind",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/SpeechKind"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "post": {
+        "operationId": "createSpeechService",
+        "tags": [
+          "speech-services"
+        ],
+        "summary": "Register a speech service, the calling person's own or the platform's.",
+        "responses": {
+          "201": {
+            "description": "Register a speech service, the calling person's own or the platform's.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpeechService"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "x-codes": [
+          "unauthorized",
+          "bad-request",
+          "forbidden",
+          "access-unchecked"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewSpeechService"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/speech-services/{serviceId}": {
+      "patch": {
+        "operationId": "changeSpeechService",
+        "tags": [
+          "speech-services"
+        ],
+        "summary": "Change a speech service of the caller's.",
+        "responses": {
+          "200": {
+            "description": "Change a speech service of the caller's.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpeechService"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "x-codes": [
+          "unauthorized",
+          "bad-request",
+          "service-gone",
+          "forbidden",
+          "access-unchecked"
+        ],
+        "parameters": [
+          {
+            "name": "serviceId",
+            "in": "path",
+            "required": true,
+            "description": "The speech service's id.",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SpeechServiceChange"
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "removeSpeechService",
+        "tags": [
+          "speech-services"
+        ],
+        "summary": "Delete a speech service of the caller's.",
+        "responses": {
+          "204": {
+            "description": "Delete a speech service of the caller's.",
+            "content": {}
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "x-codes": [
+          "unauthorized",
+          "bad-request",
+          "service-gone",
+          "forbidden",
+          "access-unchecked"
+        ],
+        "parameters": [
+          {
+            "name": "serviceId",
+            "in": "path",
+            "required": true,
+            "description": "The speech service's id.",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ]
+      }
+    },
+    "/accounts/{account}/removal": {
+      "get": {
+        "operationId": "readAccountRemoval",
+        "tags": [
+          "accounts"
+        ],
+        "summary": "What an account's permanent removal would take from the voice.",
+        "responses": {
+          "200": {
+            "description": "What an account's permanent removal would take from the voice.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountCounts"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "x-codes": [
+          "unauthorized",
+          "bad-request",
+          "forbidden",
+          "access-unchecked"
+        ],
+        "parameters": [
+          {
+            "name": "account",
+            "in": "path",
+            "required": true,
+            "description": "The account's id.",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ]
+      }
+    },
+    "/accounts/{account}": {
+      "delete": {
+        "operationId": "removeAccount",
+        "tags": [
+          "accounts"
+        ],
+        "summary": "Delete what the voice keeps of an account's own.",
+        "responses": {
+          "200": {
+            "description": "Delete what the voice keeps of an account's own.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountRemoved"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "x-codes": [
+          "unauthorized",
+          "bad-request",
+          "forbidden",
+          "access-unchecked"
+        ],
+        "parameters": [
+          {
+            "name": "account",
+            "in": "path",
+            "required": true,
+            "description": "The account's id.",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
         ]
       }
     }
@@ -3435,6 +3727,333 @@
           "id"
         ],
         "description": "One model of the speech API, in the shape of OpenAI's."
+      },
+      "SpeechProviderPage": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SpeechProvider"
+            }
+          },
+          "more": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "items",
+          "more"
+        ],
+        "description": "One page of a list: its items, and whether anything stands past the last of them."
+      },
+      "SpeechProvider": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "What a registration names as its `provider`."
+          },
+          "name": {
+            "type": "string"
+          },
+          "offers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SpeechOffer"
+            }
+          },
+          "address": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The provider's own address; null where the person writes it."
+          },
+          "keyNeeded": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "key",
+          "name",
+          "offers",
+          "keyNeeded"
+        ],
+        "description": "A form a speech service is registered by."
+      },
+      "SpeechOffer": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/SpeechKind"
+          },
+          "model": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The model the form recommends; null where the person writes it."
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "description": "One kind a form serves."
+      },
+      "SpeechKind": {
+        "type": "string",
+        "enum": [
+          "hearing",
+          "speech"
+        ],
+        "description": "What a registered speech service does: hears what is said, or says a text."
+      },
+      "SpeechServicePage": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SpeechService"
+            }
+          },
+          "more": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "items",
+          "more"
+        ],
+        "description": "One page of a list: its items, and whether anything stands past the last of them."
+      },
+      "SpeechService": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/SpeechKind"
+          },
+          "provider": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          },
+          "address": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "voice": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The voice a speech service speaks in."
+          },
+          "everyone": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Whether everyone may use a platform service."
+          },
+          "people": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "The people and units who may use a platform service, `user:<id>` or `unit:<id>`; empty where everyone may."
+          },
+          "mine": {
+            "type": "boolean",
+            "description": "Whether it is the calling person's own."
+          },
+          "keyName": {
+            "type": "string",
+            "description": "The name its key is kept under among the secrets of whoever registered it."
+          },
+          "keyHeld": {
+            "type": "boolean",
+            "description": "Whether a key stands under that name."
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "provider",
+          "label",
+          "model",
+          "mine",
+          "keyName",
+          "keyHeld"
+        ],
+        "description": "A registered speech service. A platform service answered to a person carries no `address`, `voice`, `everyone`\nor `people`."
+      },
+      "NewSpeechService": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/SpeechKind"
+          },
+          "provider": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string",
+            "description": "1 to 64 characters."
+          },
+          "address": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string",
+            "description": "1 to 128 characters."
+          },
+          "voice": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The voice, 1 to 128 characters; named by a speech service and by no hearing service.",
+            "default": null
+          },
+          "everyone": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "default": null
+          },
+          "people": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "default": null
+          }
+        },
+        "required": [
+          "kind",
+          "provider",
+          "label",
+          "address",
+          "model"
+        ],
+        "description": "A speech service to register. A person's own takes no `everyone` or `people`."
+      },
+      "SpeechServiceChange": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "provider": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "label": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "address": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "model": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "voice": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "everyone": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "default": null
+          },
+          "people": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "default": null
+          }
+        },
+        "description": "What to change of a speech service; what is left out stays. Its kind never changes."
+      },
+      "AccountCounts": {
+        "type": "object",
+        "properties": {
+          "counts": {
+            "$ref": "#/components/schemas/AccountHeld"
+          }
+        },
+        "required": [
+          "counts"
+        ],
+        "description": "What an account's permanent removal would take from the voice, by kind."
+      },
+      "AccountHeld": {
+        "type": "object",
+        "properties": {
+          "speechServices": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "speechServices"
+        ],
+        "description": "How much the voice keeps of an account's own that goes with the account."
+      },
+      "AccountRemoved": {
+        "type": "object",
+        "properties": {
+          "removed": {
+            "$ref": "#/components/schemas/AccountHeld"
+          }
+        },
+        "required": [
+          "removed"
+        ],
+        "description": "What an account's permanent removal took from the voice, by kind."
       }
     },
     "responses": {

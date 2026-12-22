@@ -214,6 +214,23 @@ One row per word or phrase the transcriber is known to mishear, with what was sa
 
 Writing a row over changes `meant` alone: its count and its moments are kept.
 
+### `voice_speech_services`
+
+One row per registered hearing or speech service (`docs/boundary-api.md`, 「Speech services」). No key stands here.
+
+| Column | What it holds |
+|---|---|
+| `id` | the service's number, the key; never given twice |
+| `kind` | `hearing` or `speech` |
+| `provider` | the key of the form it was registered by |
+| `label` | its name as people see it |
+| `address` | the service's base address |
+| `model` | the model it is asked for |
+| `voice` | the voice a speech service speaks in; null on a hearing service |
+| `owner` | the account that registered it for itself; null on the platform's |
+| `everyone` | whether everyone may use a platform service |
+| `created_at`, `changed_at` | when it was registered and last changed, in epoch milliseconds |
+
 ### `voice_events`
 
 The events the service publishes, for a reader resuming.

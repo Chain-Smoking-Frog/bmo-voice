@@ -74,6 +74,32 @@ relation = "editor"
 object = "voice/route:hearing-corrections"
 why = "The receiver writes what the transcriber mishears, as a person corrects it in a talk."
 
+# The console registers the speech services of a talk and takes a removed account's with it.
+[[relation]]
+subject = "service:web"
+relation = "viewer"
+object = "voice/route:speech-providers"
+why = "The console offers the forms a speech service is registered by."
+
+[[relation]]
+subject = "service:web"
+relation = "editor"
+object = "voice/route:speech-services"
+why = "The console lists, registers, tries, changes and deletes the speech services of a talk."
+
+[[relation]]
+subject = "service:web"
+relation = "editor"
+object = "voice/route:accounts"
+why = "The console's permanent removal of an account counts and deletes what the voice keeps of it."
+
+# The receiver hears a talk through the service its speaker may use.
+[[relation]]
+subject = "service:receiver"
+relation = "act_for"
+object = "voice/user:*"
+why = "The receiver names the person who spoke, whose speech service hears them."
+
 # The console asks whether a person talking is done.
 [[relation]]
 subject = "service:web"

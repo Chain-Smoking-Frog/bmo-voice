@@ -2,8 +2,8 @@
 //! before 1.0.0 is taken as it stands, and one holding part of it is refused.
 
 use bmo_voice::store::migration::{
-  BASELINE, BEFORE, HEARING_CORRECTIONS, MIGRATIONS_TABLE, NAME_SEEDS, PRINT_COUNTS, SOUNDING, STAGES,
-  VOICE_PRINTS,
+  BASELINE, BEFORE, HEARING_CORRECTIONS, MIGRATIONS_TABLE, NAME_SEEDS, PRINT_COUNTS, SOUNDING,
+  SPEECH_SERVICES, STAGES, VOICE_PRINTS,
 };
 use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, Statement};
 
@@ -80,7 +80,16 @@ async fn an_install_at_the_last_release_before_the_baseline_only_has_its_record_
   bmo_voice::store::migration::up(&db).await.unwrap();
   assert_eq!(
     recorded(&db).await,
-    [BASELINE, STAGES, NAME_SEEDS, SOUNDING, VOICE_PRINTS, PRINT_COUNTS, HEARING_CORRECTIONS]
+    [
+      BASELINE,
+      STAGES,
+      NAME_SEEDS,
+      SOUNDING,
+      VOICE_PRINTS,
+      PRINT_COUNTS,
+      HEARING_CORRECTIONS,
+      SPEECH_SERVICES
+    ]
   );
   assert_eq!(shape(&db).await, shape(&whole).await);
   assert_eq!(texts(&db, "SELECT COUNT(*)::text FROM voice_events").await, ["1"]);
@@ -89,7 +98,16 @@ async fn an_install_at_the_last_release_before_the_baseline_only_has_its_record_
   bmo_voice::store::migration::up(&db).await.unwrap();
   assert_eq!(
     recorded(&db).await,
-    [BASELINE, STAGES, NAME_SEEDS, SOUNDING, VOICE_PRINTS, PRINT_COUNTS, HEARING_CORRECTIONS]
+    [
+      BASELINE,
+      STAGES,
+      NAME_SEEDS,
+      SOUNDING,
+      VOICE_PRINTS,
+      PRINT_COUNTS,
+      HEARING_CORRECTIONS,
+      SPEECH_SERVICES
+    ]
   );
   assert_eq!(shape(&db).await, shape(&whole).await);
 }

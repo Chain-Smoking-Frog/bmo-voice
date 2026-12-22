@@ -6,6 +6,7 @@ pub mod encodings;
 pub mod events;
 pub mod hearing_corrections;
 pub mod migration;
+pub mod speech_services;
 pub mod syntheses;
 pub mod transcriptions;
 pub mod voiceprints;

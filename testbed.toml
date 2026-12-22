@@ -34,6 +34,11 @@ base_libraries = ["bmo-app-transport", "bmo-chain", "bmo-chat", "bmo-chat-client
 [check.shared_versions]
 repository = "bmo-chat"
 
+# A registered speech service is handed its sound as a multipart form, which this unit alone writes.
+[check.shared_versions.exceptions.reqwest]
+reason = "The speech services' transcription routes take the sound as multipart/form-data."
+line = 'reqwest = { version = "0.13.5", features = ["json", "multipart", "query", "stream"] }'
+
 # No static step is declared for the crate. The testbed's own Cargo workspace check formats and lints every
 # member, every target compiled, through its Cargo verb in the shared build directory, wherever a change marks a
 # crate, and the change check compiles every crate a change marks; a change that marks none has no Rust to judge.

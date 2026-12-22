@@ -38,6 +38,7 @@ pub struct Context {
   pub sounds: crate::speech::growing::Growing,
   pub turns: crate::speech::turn::TurnModel,
   pub speakers: crate::speech::speaker::Speakers,
+  pub services: crate::speech::services::Services,
 }
 
 /// What a synthesis waits on as its speaking tells it: its kind and an English sentence saying it.
@@ -180,6 +181,8 @@ pub struct Clocks {
   pub node_answer: Duration,
   /// How long a speech API may take to answer a line.
   pub speech_answer: Duration,
+  /// How long a registered speech service may take to answer a call.
+  pub service_answer: Duration,
   /// How a line whose voice name table does not answer is asked again, and how many tries fail before the line does.
   pub names: Retries,
   /// The clock every span is counted on.
@@ -208,6 +211,14 @@ impl Retries {
 }
 
 impl Clocks {
+  /// These clocks as a registered service's call stands on them: the speech answer's span is the service's.
+  pub fn of_services(&self) -> Self {
+    Self {
+      speech_answer: self.service_answer,
+      ..self.clone()
+    }
+  }
+
   /// This moment, as the spans are counted.
   pub fn now(&self) -> Instant {
     self.clock.now()
@@ -238,6 +249,7 @@ impl Default for Clocks {
       transcription: Duration::from_secs(spans.transcription_seconds),
       node_answer: Duration::from_secs(spans.node_answer_seconds),
       speech_answer: Duration::from_secs(spans.speech_answer_seconds),
+      service_answer: Duration::from_secs(spans.service_answer_seconds),
       names: Retries {
         first_wait: Duration::from_secs(spans.names_first_wait_seconds),
         longest_wait: Duration::from_secs(spans.names_longest_wait_seconds),
@@ -304,6 +316,7 @@ impl Context {
       sounds: Default::default(),
       turns: Default::default(),
       speakers: Default::default(),
+      services: Default::default(),
     })
   }
 }

@@ -77,6 +77,7 @@ pub(crate) fn long_on(hand: &Arc<HandClock>) -> Clocks {
     transcription: LONG,
     node_answer: LONG,
     speech_answer: LONG,
+    service_answer: LONG,
     names: Clocks::default().names,
     clock: Arc::clone(hand) as Arc<dyn Clock>,
   }

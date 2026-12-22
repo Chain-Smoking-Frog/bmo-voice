@@ -9,6 +9,7 @@ pub mod correction;
 pub mod growing;
 pub mod node;
 pub mod runtime;
+pub mod services;
 pub mod speaker;
 pub mod spoken;
 pub mod synth;
