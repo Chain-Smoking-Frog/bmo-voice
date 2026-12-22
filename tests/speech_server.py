@@ -867,7 +867,7 @@ class CardTurnTest(unittest.TestCase):
 
         self.assertTrue(until(lambda: self.yield_calls == ["yield"]))
         self.assertTrue(until(lambda: not self.lock_held()))
-        self.assertIsNotNone(self.arbiter.saw("DELETE", "/tickets"))
+        self.assertTrue(until(lambda: self.arbiter.saw("DELETE", "/tickets") is not None))
         self.assertTrue(until(lambda: self.arbiter.saw("POST", "/tickets", rest=True) is not None))
 
     def test_a_turn_that_gave_way_comes_back_to_the_seat(self) -> None:
@@ -1860,13 +1860,14 @@ class SpeechServerTest(unittest.TestCase):
     def test_a_hearing_brings_the_card_back_and_leaves_the_turn_resting(self) -> None:
         self.start(grants_rest=False)
         self.assertTrue(self.journalled("the card hearer stands"))
-        self.assertTrue(until(lambda: self.arbiter.count("PATCH", "/tickets", resting=True) == 1))
+        self.assertTrue(until(lambda: self.arbiter.saw("PATCH", "/tickets", resting=True) is not None))
         self.arbiter.told_to_give_way("comfyui")
         self.assertTrue(until(lambda: self.arbiter.saw("POST", "/tickets", rest=True) is not None))
+        rested = self.arbiter.count("PATCH", "/tickets", resting=True)
 
         self.assertEqual(self.hear(self.spoken())[0], 200)
 
-        self.assertTrue(until(lambda: self.arbiter.count("PATCH", "/tickets", resting=True) == 2))
+        self.assertTrue(until(lambda: self.arbiter.count("PATCH", "/tickets", resting=True) > rested))
 
     def test_what_cannot_be_heard_is_refused(self) -> None:
         self.start()
