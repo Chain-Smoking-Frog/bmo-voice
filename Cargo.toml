@@ -19,8 +19,6 @@ publish = false
 # 「Shared versions」), copied from its shared-versions.toml.
 [workspace.dependencies]
 axum = { version = "0.8.9", features = ["macros", "multipart", "ws"] }
-hyper = { version = "1.12.0", features = ["client", "http1", "http2", "server"] }
-hyper-util = { version = "0.1.21", features = ["client", "client-legacy", "client-proxy", "client-proxy-system", "http1", "http2", "server", "service", "tokio"] }
 reqwest = { version = "0.13.5", features = ["json", "query", "stream"] }
 tokio = { version = "1.53.3", features = ["fs", "io-std", "io-util", "macros", "net", "process", "rt", "rt-multi-thread", "signal", "sync", "test-util", "time"] }
 
@@ -105,10 +103,6 @@ futures-util = "0.3.34"
 bmo-text = { path = "../../base/text" }
 # The unit command's words, read by the maintained reader of command lines.
 clap = { version = "4.5.40", features = ["derive"] }
-# The tool host's control socket, HTTP/1.1 over a Unix socket.
-http-body-util = "0.1.3"
-hyper.workspace = true
-hyper-util.workspace = true
 regex = "1.11.1"
 reqwest.workspace = true
 # The harness plugin's MCP server.
