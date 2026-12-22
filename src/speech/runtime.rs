@@ -8,17 +8,27 @@ use ort::environment::Environment;
 use ort::session::Session;
 use ort::session::builder::GraphOptimizationLevel;
 
+use crate::settings::Settings;
+
+// Where the runtime's library stands in a release (testbed.toml, `onnx-runtime`).
+const LIBRARY: &str = "lib/onnxruntime/libonnxruntime.so";
+
 static HELD: Mutex<Option<Environment>> = Mutex::new(None);
 
 /// The process's environment, made on the first call.
-pub fn environment() -> ort::Result<Environment> {
+pub fn environment() -> Result<Environment, String> {
   let mut held = HELD.lock().unwrap_or_else(PoisonError::into_inner);
 
   if let Some(environment) = &*held {
     return Ok(environment.clone());
   }
 
-  let environment = ort::init().build()?;
+  // A library that did not load is told in words: an `ort::Error` cannot be made without one.
+  let library = Settings::release_folder().map_err(|why| why.to_string())?.join(LIBRARY);
+  let environment = ort::init_from(&library)
+    .map_err(|why| format!("the ONNX runtime did not load from {}: {why}", library.display()))?
+    .build()
+    .map_err(|why| format!("the ONNX runtime did not start: {why}"))?;
 
   *held = Some(environment.clone());
 
@@ -32,8 +42,9 @@ pub fn opened(file: &Path, model: &str, intra_threads: Option<usize>) -> Result<
     return Err(format!("the {model} model is not installed: there is no {}", file.display()));
   }
 
+  let refused = |why: String| format!("the {model} model did not open: {why}");
+  let environment = environment().map_err(refused)?;
   let session = || -> ort::Result<Session> {
-    let environment = environment()?;
     let mut builder = Session::builder(&environment)?
       .with_optimization_level(GraphOptimizationLevel::All)?
       .with_inter_threads(1)?;
@@ -45,5 +56,5 @@ pub fn opened(file: &Path, model: &str, intra_threads: Option<usize>) -> Result<
     builder.commit_from_file(file)
   };
 
-  session().map_err(|why| format!("the {model} model did not open: {why}"))
+  session().map_err(|why| refused(why.to_string()))
 }

@@ -1,6 +1,7 @@
 //! What tests share: a data root of a test's own, the keys kept in it, and the Python tests' interpreter.
 
 use std::path::{Path, PathBuf};
+use std::sync::Once;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use bmo_voice::settings::Settings;
@@ -118,6 +119,22 @@ pub(crate) fn voice_python() -> PathBuf {
     Some(named) => PathBuf::from(named),
     None => PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/.venv/bin/python"),
   }
+}
+
+/// Links the ONNX runtime the declaration's setup laid (README.md, 「Tests」) to where the running binary looks for
+/// its release's.
+pub(crate) fn lay_onnx_runtime() {
+  static LAID: Once = Once::new();
+
+  LAID.call_once(|| {
+    let laid = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/.onnxruntime/libonnxruntime.so");
+    let folder = Settings::release_folder().expect("the release folder").join("lib/onnxruntime");
+    let making = folder.join(format!("making_{}", std::process::id()));
+
+    std::fs::create_dir_all(&folder).expect("the folder is made");
+    std::os::unix::fs::symlink(laid, &making).expect("the runtime is linked");
+    std::fs::rename(making, folder.join("libonnxruntime.so")).expect("the runtime is laid");
+  });
 }
 
 /// The key `unit` calls under, kept where the data root's identity keys stand.

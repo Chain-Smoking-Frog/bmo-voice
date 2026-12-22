@@ -68,6 +68,9 @@ The Python tests (`tests/*.py`) run on an interpreter of their own, `tests/.venv
 makes with `uv` from `tests/python-requirements.txt`, the voice environment's own versions of the packages they read,
 so they run on whatever machine the suite is placed on; `BMO_VOICE_PYTHON` names another interpreter instead.
 
+The tests that run a model in the process load the ONNX runtime from `tests/.onnxruntime`, which the declaration's
+setup lays with `scripts/onnx-runtime.sh`, the script a release lays its own with.
+
 ## Personal data
 
 No file of the repository holds personal data. A value belongs to the installation's settings, an example uses

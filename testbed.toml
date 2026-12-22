@@ -15,6 +15,7 @@ setup = [
   "cd scripts && bun install --frozen-lockfile",
   "cd studio && bun install --frozen-lockfile",
   "cd studio/client && bun install --frozen-lockfile",
+  "sh scripts/onnx-runtime.sh tests/.onnxruntime",
 ]
 
 [check]
@@ -54,6 +55,12 @@ command = "bun install --frozen-lockfile --production && release=\"$(git rev-par
 id = "studio-screen"
 dir = "studio/client"
 command = "bun install --frozen-lockfile && release=\"$(git rev-parse --show-toplevel)/../deploy-releases/$(git rev-parse HEAD | cut -c1-12)/studio/client\" && mkdir -p \"$release\" && rm -rf \"$release/.output\" && BMO_VOICE_STUDIO_PACK=i18n/locales/ko.yaml BMO_VOICE_STUDIO_LANGUAGE=ko BMO_VOICE_STUDIO_OUTPUT_DIR=\"$release/.output\" bun run generate"
+
+# The ONNX runtime the service loads for the models it runs itself, Microsoft's own build at a pinned content, into
+# the release.
+[[build.step]]
+id = "onnx-runtime"
+command = "release=\"$(git rev-parse --show-toplevel)/../deploy-releases/$(git rev-parse HEAD | cut -c1-12)\" && sh scripts/onnx-runtime.sh \"$release/lib/onnxruntime\""
 
 # The voice's own deploy tree and the shared data root its settings and everything it keeps stand under
 # (docs/deploy.md).
@@ -179,8 +186,8 @@ fi
 # The release a person's machine runs, packed as an artifact (bmo-testbed's docs/artifacts.md): the binaries, the
 # node scripts with their packages and the tables, prompts and settings they read, the Python side under synth/,
 # the card declaration, the studio's generated screen and its tools, the harness plugin's skill, the placed tool
-# and the brain holder, with Bun to run the scripts.
+# and the brain holder, the ONNX runtime under lib/, with Bun to run the scripts.
 [artifact]
-keep = ["settings.toml", "scripts", "synth", "weights", "data", "prompts", "plugin", "studio/client/.output", "studio/lib", "studio/scripts", "studio/package.json"]
+keep = ["settings.toml", "scripts", "synth", "weights", "data", "prompts", "plugin", "studio/client/.output", "studio/lib", "studio/scripts", "studio/package.json", "lib"]
 drop = ["scripts/vendor", "tools/servers/src", "tools/servers/tests", "tools/servers/Cargo.toml"]
 runtimes = ["bun"]

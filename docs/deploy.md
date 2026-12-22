@@ -11,13 +11,14 @@ How a commit of this repository goes live. The testbed deploys it from the repos
   packed in their `vendor/` folders (`docs/layout.md`, 「The rules the layout keeps」), and links the settings
   from the data root's `env/voice.toml` as the release's `settings.toml`. Its build steps run on the building
   machine and write into the release: the node scripts' packages, installed without their development ones, as
-  `scripts/node_modules`, and the script studio's screen, generated into `studio/client/.output/public`, where the
+  `scripts/node_modules`; the pinned ONNX runtime with its licence files, under `lib/onnxruntime/`, which the service
+  loads as it first opens a model; and the script studio's screen, generated into `studio/client/.output/public`, where the
   studio's server serves it from. The screen is generated in Korean, from the Korean one of the packs this
   repository holds, `studio/client/i18n/locales/ko.yaml`. No deploy step builds anything.
 - **The artifact:** the same release, packed for a machine that builds nothing (bmo-testbed's
   `docs/artifacts.md`), keeps beside the binaries the node scripts with their packages, the `synth/`, `weights/`,
   `data/` and `prompts/` folders they and the service read, the studio's screen and its tools, the harness plugin's
-  skill, the hosted tool's placed files and the settings link, and carries Bun as `runtime/bun`. The deploy steps,
+  skill, the hosted tool's placed files, the ONNX runtime under `lib/` and the settings link, and carries Bun as `runtime/bun`. The deploy steps,
   the card adapter and the install's after-steps run that Bun where it stands, and the account's own otherwise.
 - **The hosted tool:** before the flip, the release's `voice-servers-tool`, the manifest and its entries' schemas
   and manuals of `tools/servers/` are copied into its `.placed/` and put into the tool host's registry for this

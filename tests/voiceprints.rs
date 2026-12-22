@@ -19,6 +19,7 @@ use tower::ServiceExt;
 
 use super::briefings::{TOKEN, served_with};
 use super::scratch::Scratch;
+use super::support::lay_onnx_runtime;
 
 pub(crate) const KEY: &str = "voice-print-key";
 
@@ -44,6 +45,8 @@ pub(crate) fn keyed(mut served: Served, key: Option<&str>, model: bool) -> Serve
   }
 
   if model {
+    lay_onnx_runtime();
+
     let file = context.settings.speaker_model_file();
 
     std::fs::create_dir_all(file.parent().expect("a folder")).expect("the folder is made");
