@@ -105,9 +105,10 @@ async fn a_dropped_call_ends_what_the_entry_runs() {
   let listener = TcpListener::bind("127.0.0.1:0").await.expect("a port");
   let port = listener.local_addr().expect("its address").port();
   // The entry's child holds a connection for as long as it lives: it waits on this end, which says nothing.
-  let held = format!("import socket; socket.create_connection((\'127.0.0.1\', {port})).recv(1)");
-  let (_, settings) =
-    settings_running(&format!("import subprocess, sys\nsubprocess.run([sys.executable, '-c', \"{held}\"])\n"));
+  let held = format!("import socket; socket.create_connection(('127.0.0.1', {port})).recv(1)");
+  let (_, settings) = settings_running(&format!(
+    "import subprocess, sys\nsubprocess.run([sys.executable, '-c', \"{held}\"])\n"
+  ));
   let mut call = Box::pin(synth::transcribe("ko", &[], &settings));
   let (mut child, _) = tokio::select! {
     answered = &mut call => panic!("the call answered while its entry ran: {answered:?}"),
