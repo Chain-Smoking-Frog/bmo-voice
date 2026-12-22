@@ -149,6 +149,10 @@ class CardTurn:
 
             ticket = self._ticket
 
+        # No arbiter keeps a queue here, so nobody else waits for the card.
+        if ticket is None:
+            return True
+
         try:
             answered = self._call("GET", f"{self.base}/{ticket}?nextWaitedMs={ms(next_waited_s)}")
         except ArbiterFault:
