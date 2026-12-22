@@ -1250,8 +1250,19 @@ class ServerCase(unittest.TestCase):
     def journalled(self, said: str) -> bool:
         return until(lambda: any(said in line for line in self.lines))
 
+    def wait_turn(self, rests: int = 1) -> None:
+        """Wait until the turn has its weights marked on the card, which it says by asking to rest. The card
+        reader and hearer report standing from threads of their own, which may be before that."""
+        self.assertTrue(until(lambda: self.arbiter.count("PATCH", "/tickets", resting=True) >= rests),
+                        "the turn never settled on the card")
+
     def wait_reader(self) -> None:
         self.assertTrue(self.journalled("the card reader stands"), "the card reader never stood")
+        self.wait_turn()
+
+    def wait_hearer(self) -> None:
+        self.assertTrue(self.journalled("the card hearer stands"), "the card hearer never stood")
+        self.wait_turn()
 
     def assert_refused(self, answered: tuple[int, str, bytes], status: int, code: str) -> None:
         self.assertEqual((answered[0], json.loads(answered[2])["error"]["code"]), (status, code))
@@ -1297,8 +1308,8 @@ class StandingServerTest(ServerCase):
         cls.addClassCleanup(cls.standing.take_down)
         cls.standing.start()
 
-        for said in ("the card reader stands", "the card hearer stands"):
-            cls.standing.assertTrue(cls.standing.journalled(said), said)
+        cls.standing.wait_reader()
+        cls.standing.wait_hearer()
 
     def setUp(self) -> None:
         for name in ("room", "voices", "log", "address", "lines", "arbiter"):
@@ -1825,6 +1836,7 @@ class CardSpeechTest(ServerCase):
         self.assertEqual(self.call("/v1/card", {"use": True})[0], 200)
         self.assertTrue(until(lambda: len(self.logged("session")) == 8))
         self.assertTrue(until(lambda: sum("the card reader stands" in line for line in self.lines) == 2))
+        self.wait_turn(rests=2)
         self.assertEqual(self.speak(input="Two.")[0], 200)
 
         self.assertEqual(self.moved()[4:], [(name, "cuda") for name in ("hubert", "net_g", "rmvpe", "mel")])
@@ -1899,7 +1911,7 @@ class HearingTest(ServerCase):
 
     def test_an_utterance_is_heard_on_the_card(self) -> None:
         self.start()
-        self.assertTrue(self.journalled("the card hearer stands"))
+        self.wait_hearer()
 
         status, heard = self.hear(self.spoken())
 
@@ -1916,7 +1928,7 @@ class HearingTest(ServerCase):
 
     def test_an_utterance_is_heard_on_the_processor_once_the_card_is_given_up(self) -> None:
         self.start()
-        self.assertTrue(self.journalled("the card hearer stands"))
+        self.wait_hearer()
 
         self.assertEqual(self.call("/v1/card", {"use": False})[0], 200)
 
@@ -1926,7 +1938,7 @@ class HearingTest(ServerCase):
 
     def test_a_card_out_of_memory_hears_that_utterance_on_the_processor(self) -> None:
         self.start()
-        self.assertTrue(self.journalled("the card hearer stands"))
+        self.wait_hearer()
         (self.applio / "hearer-full").touch()
 
         self.assertEqual(self.hear(self.spoken())[1]["timings"]["device"], "processor")
@@ -1936,7 +1948,7 @@ class HearingTest(ServerCase):
 
     def test_a_hearing_brings_the_card_back_and_leaves_the_turn_resting(self) -> None:
         self.start(grants_rest=False)
-        self.assertTrue(self.journalled("the card hearer stands"))
+        self.wait_hearer()
         self.assertTrue(until(lambda: self.arbiter.saw("PATCH", "/tickets", resting=True) is not None))
         self.arbiter.told_to_give_way("comfyui")
         self.assertTrue(until(lambda: self.arbiter.saw("POST", "/tickets", rest=True) is not None))
