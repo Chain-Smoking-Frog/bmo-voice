@@ -1,7 +1,7 @@
 """Where the transcriber hears (docs/voice-plan.md, 「Where a transcription runs」), with torch, torchaudio and Whisper's
 pipeline stood in for: a free card is heard on under its lock, a card another occupant holds sends the work to the
 processor, and a card that runs out of memory, loading or hearing, hands the work to the processor with the lock
-given back and every file answered in order.
+given back and every file answered in order. The processor is heard on with four threads.
 
 Run on the Python tests' own interpreter, which carries numpy and soundfile (README.md, 「Tests」):
 `tests/transcriber_card.rs` runs it.
@@ -81,6 +81,7 @@ class TranscriberCard(unittest.TestCase):
 
         self.whisper = StoodInWhisper(self.lock)
         self.emptied = 0
+        self.threads = []
 
         def empty_cache() -> None:
             self.emptied += 1
@@ -89,6 +90,7 @@ class TranscriberCard(unittest.TestCase):
         torch.float16, torch.float32 = "float16", "float32"
         torch.cuda = types.SimpleNamespace(is_available=lambda: True, OutOfMemoryError=OutOfMemoryError,
                                            empty_cache=empty_cache)
+        torch.set_num_threads = self.threads.append
         transformers = types.ModuleType("transformers")
         transformers.pipeline = self.whisper.pipeline
         stood_in = {"torch": torch, "torchaudio": types.ModuleType("torchaudio"), "transformers": transformers}
@@ -137,6 +139,7 @@ class TranscriberCard(unittest.TestCase):
         self.assertEqual(self.whisper.loads, [("cpu", "float32")])
         self.assertEqual([one["heard"] for one in answered], ["heard on cpu", "heard on cpu"])
         self.assertEqual(self.emptied, 0)
+        self.assertEqual(self.threads, [4])
 
     def test_a_card_full_as_the_model_loads_hands_the_work_to_the_processor(self) -> None:
         self.whisper.full_on_load = True

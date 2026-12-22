@@ -12,6 +12,18 @@ use crate::settings::Settings;
 /// The voice's tool entry in the synth folder, which runs the encoder and the transcriber.
 const TOOL_ENTRY: &str = "voice-tool.py";
 
+// The process group a tool entry leads, killed whole where this is dropped, so what the entry runs ends with it.
+struct Group(libc::pid_t);
+
+impl Drop for Group {
+  fn drop(&mut self) {
+    // SAFETY: killpg takes no pointer; the group is the one the spawned entry leads.
+    unsafe {
+      libc::killpg(self.0, libc::SIGKILL);
+    }
+  }
+}
+
 // One entry of the voice's own tool entry run to its end, however long that takes, handed the call as the tool host
 // hands it: the entry, its arguments, and a record naming the data root. Dropping the call before it answers ends the
 // entry's process and whatever it runs.
@@ -30,10 +42,16 @@ async fn call_entry(settings: &Settings, entry: &str, arguments: Value) -> Resul
     .stdin(Stdio::piped())
     .stdout(Stdio::piped())
     .stderr(Stdio::piped())
-    .kill_on_drop(true)
     .process_group(0)
     .spawn()
     .map_err(|why| format!("the voice's tool entry could not be started: {why}"))?;
+
+  let group = Group(
+    child
+      .id()
+      .and_then(|id| libc::pid_t::try_from(id).ok())
+      .expect("a child not yet waited for has a process id"),
+  );
 
   if let Some(mut stdin) = child.stdin.take() {
     stdin
@@ -46,6 +64,9 @@ async fn call_entry(settings: &Settings, entry: &str, arguments: Value) -> Resul
     .wait_with_output()
     .await
     .map_err(|why| format!("the voice's tool entry failed: {why}"))?;
+
+  // The entry has ended and been reaped, so its group's number is no longer this call's to signal.
+  std::mem::forget(group);
 
   serde_json::from_slice(&done.stdout).map_err(|_| {
     let stderr = String::from_utf8_lossy(&done.stderr);

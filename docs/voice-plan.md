@@ -70,6 +70,7 @@ caller does with the sound is the caller's.
   on the card in half precision and the lock is held until the last file is heard and the model is off the card;
   where another occupant holds it, a model resting there or a claim, Whisper runs on the processor in full
   precision. A machine with no CUDA runs it on the processor.
+- **On the processor it hears on four threads.**
 - **It asks the card arbiter for no turn.** A transcription is short work the processor carries as well, so it
   never makes a model resting on the card give way for it and never waits in the card's line behind other work.
   While it holds the lock it is the card's one occupant as the arbiter's rules require, and a claim that comes

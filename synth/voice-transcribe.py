@@ -25,6 +25,8 @@ LANGUAGES = {"ko": "korean", "en": "english"}
 MODEL = "openai/whisper-large-v3-turbo"
 # The rate Whisper hears at; a file at another is resampled to it.
 RATE = 16000
+# The processor threads torch hears on: more contend with the rest of the machine's work and hear no sooner.
+THREADS = 4
 # The node's card lock, shared by every service that puts work on the card (docs/voice-plan.md, 「How it holds the
 # card」).
 CARD_LOCK = "~/.gpu.lock"
@@ -114,6 +116,9 @@ def main() -> int:
     language, files = LANGUAGES[sys.argv[1]], sys.argv[2:]
 
     import torch
+
+    torch.set_num_threads(THREADS)
+
     import soundfile as sf
     import torchaudio
     from transformers import pipeline

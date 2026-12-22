@@ -1,28 +1,32 @@
 //! What the voice's own tool entry and its sounds must give (`docs/boundary-api.md`, 「Syntheses」): an answer whose
 //! piece carries no text is refused naming the piece, and a sound whose length does not read is refused naming its
-//! file.
+//! file. A call dropped before its answer ends what its entry runs.
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::Duration;
 
 use bmo_voice::settings::Settings;
 use bmo_voice::speech::synth;
+use tokio::io::AsyncReadExt;
+use tokio::net::TcpListener;
 
 static MADE: AtomicU32 = AtomicU32::new(0);
 
 /// Settings whose synth folder holds a tool entry that answers `answer` to any call.
 fn settings_answering(answer: &str) -> (PathBuf, Settings) {
+  settings_running(&format!("import json\nprint(json.dumps({answer}))\n"))
+}
+
+/// Settings whose synth folder holds `script` as its tool entry.
+fn settings_running(script: &str) -> (PathBuf, Settings) {
   let made = MADE.fetch_add(1, Ordering::SeqCst);
   let root = std::env::temp_dir().join(format!("bmo_voice_synth_entry_test_{}_{made}", std::process::id()));
   let synth_folder = root.join("synth");
 
   std::fs::create_dir_all(root.join("env")).expect("the data root is made");
   std::fs::create_dir_all(&synth_folder).expect("the synth folder is made");
-  std::fs::write(
-    synth_folder.join("voice-tool.py"),
-    format!("import json\nprint(json.dumps({answer}))\n"),
-  )
-  .expect("the entry is written");
+  std::fs::write(synth_folder.join("voice-tool.py"), script).expect("the entry is written");
 
   let path = root.join("env").join("voice.toml");
 
@@ -94,4 +98,28 @@ async fn a_sound_whose_length_does_not_read_is_refused_naming_its_file() {
   let refused = synth::sound_seconds(&not_ogg).await.expect_err("no sound is in it");
 
   assert!(refused.contains(&not_ogg.display().to_string()), "{refused}");
+}
+
+#[tokio::test]
+async fn a_dropped_call_ends_what_the_entry_runs() {
+  let listener = TcpListener::bind("127.0.0.1:0").await.expect("a port");
+  let port = listener.local_addr().expect("its address").port();
+  // The entry's child holds a connection for as long as it lives: it waits on this end, which says nothing.
+  let held = format!("import socket; socket.create_connection((\'127.0.0.1\', {port})).recv(1)");
+  let (_, settings) =
+    settings_running(&format!("import subprocess, sys\nsubprocess.run([sys.executable, '-c', \"{held}\"])\n"));
+  let mut call = Box::pin(synth::transcribe("ko", &[], &settings));
+  let (mut child, _) = tokio::select! {
+    answered = &mut call => panic!("the call answered while its entry ran: {answered:?}"),
+    accepted = listener.accept() => accepted.expect("the entry's child connects"),
+  };
+
+  drop(call);
+
+  let read = tokio::time::timeout(Duration::from_secs(30), child.read(&mut [0; 1]))
+    .await
+    .expect("the entry's child ends with the dropped call")
+    .expect("the connection reads");
+
+  assert_eq!(read, 0);
 }
