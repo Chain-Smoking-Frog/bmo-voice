@@ -183,6 +183,10 @@ class CardTurn:
 
             ticket = self._ticket
 
+        # Nor is there anyone to rest for: the card stays as it is.
+        if ticket is None:
+            return
+
         try:
             answered = self._call("PATCH", f"{self.base}/{ticket}", {"resting": True})
         except ArbiterFault:

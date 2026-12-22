@@ -894,7 +894,8 @@ class CardTurnTest(unittest.TestCase):
         self.assertTrue(self.lock_held())
         self.assertEqual(self.ready_calls, ["ready"])
         self.assertTrue(self.turn.keep(0.0))
-        self.assertEqual(self.yield_calls, [])
+        self.turn.rest()
+        self.assertEqual((self.turn.ready(), self.yield_calls), (True, []))
 
     def test_an_arbiter_that_faults_is_stayed_in_the_queue_for(self) -> None:
         self.arbiter.fault = 500
