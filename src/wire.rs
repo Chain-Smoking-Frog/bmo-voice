@@ -331,7 +331,7 @@ pub struct VoicePrint {
 /// Whether a speaker is done (`POST /turn-ends`).
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct TurnEnd {
-  /// Whether the turn has ended: its probability is above one half.
+  /// Whether the turn has ended: its probability reaches the policy's `talk.probability`.
   pub ended: bool,
   /// How probable the model holds it that the turn has ended.
   pub probability: f32,

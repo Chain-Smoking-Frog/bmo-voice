@@ -25,13 +25,6 @@ pub const MELS: usize = 80;
 /// The frames of the spectrum.
 pub const FRAMES: usize = WINDOW / HOP;
 
-/// What the model judged of a sound.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Judged {
-  pub ended: bool,
-  pub probability: f32,
-}
-
 /// The samples of a 16 kHz mono 16-bit WAV, as the model hears them.
 pub fn samples(sound: &[u8]) -> Result<Vec<f32>, String> {
   let unread = |why: hound::Error| format!("the sound is not a WAV: {why}");
@@ -172,8 +165,8 @@ fn filters() -> Vec<[f64; BINS]> {
 pub struct TurnModel(Arc<Mutex<Option<Session>>>);
 
 impl TurnModel {
-  /// Judges the sound of `samples` with the model in `file`.
-  pub async fn judge(&self, file: PathBuf, samples: Vec<f32>) -> Result<Judged, String> {
+  /// The probability the model in `file` holds that the turn of `samples` has ended.
+  pub async fn judge(&self, file: PathBuf, samples: Vec<f32>) -> Result<f32, String> {
     let held = Arc::clone(&self.0);
 
     tokio::task::spawn_blocking(move || {
@@ -191,15 +184,11 @@ impl TurnModel {
   }
 }
 
-fn run(session: &mut Session, input: Vec<f32>) -> ort::Result<Judged> {
+fn run(session: &mut Session, input: Vec<f32>) -> ort::Result<f32> {
   let input = Tensor::from_array(([1, MELS, FRAMES], input))?;
   let outputs = session.run(ort::inputs!["input_features" => input])?;
   // The model's graph ends in its sigmoid, so its one value is the probability.
   let (_, values) = outputs[0].try_extract_tensor::<f32>()?;
-  let probability = values[0];
 
-  Ok(Judged {
-    ended: probability > 0.5,
-    probability,
-  })
+  Ok(values[0])
 }

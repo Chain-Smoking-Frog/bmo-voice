@@ -1286,6 +1286,14 @@
           "unauthorized",
           "bad-request",
           "failed",
+          "service-gone",
+          "service-not-allowed",
+          "service-key-refused",
+          "service-over-limit",
+          "service-refused",
+          "service-slow",
+          "service-unreachable",
+          "service-bad-answer",
           "forbidden",
           "access-unchecked"
         ],
@@ -1306,6 +1314,16 @@
             "description": "The talk the sound is spoken in, a name its caller chooses, 1 to 64 characters; the speaker is told apart only where one is named.",
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "name": "service",
+            "in": "query",
+            "required": false,
+            "description": "The registered speech service that hears, for the person `Owner-Key` names.",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
             }
           }
         ],
@@ -1521,6 +1539,15 @@
           "not-found",
           "retired-voice",
           "failed",
+          "spoken-too-long",
+          "service-gone",
+          "service-not-allowed",
+          "service-key-refused",
+          "service-over-limit",
+          "service-refused",
+          "service-slow",
+          "service-unreachable",
+          "service-bad-answer",
           "forbidden",
           "access-unchecked"
         ],
@@ -1725,6 +1752,54 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/NewSpeechService"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/speech-services/tests": {
+      "post": {
+        "operationId": "testSpeechService",
+        "tags": [
+          "speech-services"
+        ],
+        "summary": "Try a speech service, registered or about to be, once.",
+        "responses": {
+          "200": {
+            "description": "Try a speech service, registered or about to be, once.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpeechServiceTested"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "x-codes": [
+          "unauthorized",
+          "bad-request",
+          "failed",
+          "service-gone",
+          "service-key-refused",
+          "service-over-limit",
+          "service-refused",
+          "service-slow",
+          "service-unreachable",
+          "service-bad-answer",
+          "forbidden",
+          "access-unchecked"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SpeechServiceTest"
               }
             }
           }
@@ -3533,7 +3608,7 @@
         "properties": {
           "ended": {
             "type": "boolean",
-            "description": "Whether the turn has ended: its probability is above one half."
+            "description": "Whether the turn has ended: its probability reaches the policy's `talk.probability`."
           },
           "probability": {
             "type": "number",
@@ -3620,7 +3695,12 @@
         "additionalProperties": false,
         "properties": {
           "voiceName": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The voice the line is said in; needed where no `service` is named.",
+            "default": null
           },
           "text": {
             "type": "string",
@@ -3641,10 +3721,18 @@
             ],
             "description": "The name of the passage the line is a sentence of, as `POST /v1/audio/speech` takes it.",
             "default": null
+          },
+          "service": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The registered speech service that says the line, in its own voice.",
+            "default": null
           }
         },
         "required": [
-          "voiceName",
           "text"
         ],
         "description": "A line to be said as it is made (`POST /speech-streams`)."
@@ -3957,6 +4045,121 @@
           "model"
         ],
         "description": "A speech service to register. A person's own takes no `everyone` or `people`."
+      },
+      "SpeechServiceTest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "default": null
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SpeechKind"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "provider": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "address": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "model": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "voice": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "key": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The key to try with; the registration's kept one where absent.",
+            "default": null
+          },
+          "sound": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A hearing's WAV, in base64.",
+            "default": null
+          },
+          "text": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What a speech service is asked to say.",
+            "default": null
+          },
+          "language": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The language heard or said.",
+            "default": null
+          }
+        },
+        "description": "A registered speech service, or one about to be, to be tried (`POST /speech-services/tests`). With `id`, the\nfields given stand over that registration's."
+      },
+      "SpeechServiceTested": {
+        "type": "object",
+        "properties": {
+          "ms": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0,
+            "description": "Milliseconds to the words heard, or to the first sound."
+          },
+          "text": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The words heard."
+          },
+          "sound": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The line said, a 24 kHz mono 16-bit WAV in base64."
+          }
+        },
+        "required": [
+          "ms"
+        ],
+        "description": "What a tried service gave."
       },
       "SpeechServiceChange": {
         "type": "object",

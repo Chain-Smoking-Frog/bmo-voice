@@ -298,22 +298,32 @@ struct Installed {
 }
 
 /// What the speech server at `address` on a node hears in a WAV, its JSON answer as it wrote it, within the speech
-/// answer's clock.
+/// answer's clock. A `prefix`, taken with a `language` alone, is what was already heard of the sound's start, which
+/// the words go on from.
 pub async fn hear(
   clocks: &Clocks,
   address: &str,
   node: &NodeShell,
   sound: Vec<u8>,
   language: Option<&str>,
+  prefix: Option<&str>,
 ) -> Result<Vec<u8>, Unspoken> {
-  let query = language.map(|language| format!("?language={language}")).unwrap_or_default();
-  let url = speech_url(address, &format!("/v1/audio/transcriptions{query}"));
+  let url = speech_url(address, "/v1/audio/transcriptions");
+  let mut url = reqwest::Url::parse(&url).map_err(|why| silent(address, why))?;
+
+  if language.is_some() || prefix.is_some() {
+    let asked = [("language", language), ("prefix", prefix)];
+
+    url
+      .query_pairs_mut()
+      .extend_pairs(asked.into_iter().filter_map(|(name, said)| Some((name, said?))));
+  }
   let body = node::Sent {
     kind: "audio/wav",
     bytes: sound,
   };
   let asked = async {
-    let (status, body) = node::speech_on_node(node, "POST", &url, Some(body))
+    let (status, body) = node::speech_on_node(node, "POST", url.as_str(), Some(body))
       .await
       .map_err(|why| silent(address, why))?;
     let status = StatusCode::from_u16(status).map_err(|why| silent(address, why))?;

@@ -29,9 +29,10 @@ pub struct Held {
   pub node: String,
 }
 
-/// The card this process's lines share: the first line to be granted one registers it, a later line whose own demand
-/// is not granted at once uses it too instead of waiting behind the line that holds it, and it is given back as the
-/// last of them ends, so a long reading never stands between a line of conversation and the card it already holds.
+/// The card this process's lines share: the first line to be granted one registers it, a later line uses it too with
+/// no demand of its own, one whose demand was already asked giving that back where it is not granted at once, and the
+/// card is given back as the last of them ends, so a long reading never stands between a line of conversation and the
+/// card it already holds.
 #[derive(Clone, Debug, Default)]
 pub struct Shared(Arc<Mutex<Option<Lent>>>);
 
@@ -283,9 +284,9 @@ async fn granted(
 }
 
 /// A card held for a line: a demand asked and waited on until it is granted, each reason it waits on handed to
-/// `waiting` as it changes, or the card another line of `shared` holds where this line's demand is not granted at
-/// once; that demand is then given back. Only a refusal of the master's ends it short of a card. Whichever card it is,
-/// the line ends it with `Shared::leave`.
+/// `waiting` as it changes. The card another line of `shared` holds is this line's with nothing asked of the arbiter,
+/// and so is one a line of `shared` comes to hold while this line's demand waits, the demand then given back. Only a
+/// refusal of the master's ends it short of a card. Whichever card it is, the line ends it with `Shared::leave`.
 pub async fn hold_shared(
   arbiter: &Arbiter,
   ledger: &Path,
@@ -293,6 +294,10 @@ pub async fn hold_shared(
   ask: &Ask,
   waiting: &mut (dyn FnMut(&str) + Send),
 ) -> Result<Held, String> {
+  if let Some(joined) = shared.join() {
+    return Ok(joined);
+  }
+
   let mut said = None;
   let demand = asked(arbiter, ledger, ask, &mut said, waiting).await?;
 

@@ -179,7 +179,7 @@ async fn heard_on_a_node(
 ) -> Result<Hearing, Refused> {
   let granted = speech_api::granted(context, "voice hearing".to_owned()).await?;
   let called = std::time::Instant::now();
-  let heard = api::hear(&context.clocks, address, &granted.shell, sound.to_vec(), language)
+  let heard = api::hear(&context.clocks, address, &granted.shell, sound.to_vec(), language, None)
     .await
     .map_err(|refused| speech_api::refused(&granted.node, refused))?;
   let mut heard: Hearing = serde_json::from_slice(&heard).map_err(|why| {
@@ -265,15 +265,15 @@ pub(super) async fn turn_ends(
   let called = std::time::Instant::now();
   let samples = turn::samples(&sound).map_err(Refused::bad_request)?;
   let context = &served.context;
-  let judged = context
+  let probability = context
     .turns
     .judge(context.settings.turn_model_file(), samples)
     .await
     .map_err(Refused::failed)?;
 
   Ok(Json(TurnEnd {
-    ended: judged.ended,
-    probability: judged.probability,
+    ended: probability >= POLICY.talk.probability,
+    probability,
     ms: called.elapsed().as_millis() as u64,
   }))
 }

@@ -448,9 +448,9 @@ API's own, and its failures are this engine's (`code` and `error`).
 - **A forwarded line holds a card of `voice`** (「The voice servers and the card」): the engine asks the master a
   demand with the work key `voice:speech:<random>` and a reference naming the voice, asked with a `waitMs` of one
   second so a card free now is granted in the answer, waits for its grant, and speaks the line on the speech server
-  of the granted node. Where another line of the same process holds a card and this line's demand is not granted at
-  once, the demand is given back and the line uses that card too; the card is given back as the last line using it
-  ends. The demand is given back once the sound has been handed on to its end, and as the caller goes, while the
+  of the granted node. Where another line of the same process holds a card, the line uses that card too and the
+  master is asked nothing; a line whose demand was already asked, and is not granted at once as another line comes to
+  hold a card, gives its demand back and uses that one. The card is given back as the last line using it ends. The demand is given back once the sound has been handed on to its end, and as the caller goes, while the
   card is waited for too. A refusal of the master's is 500 `failed`.
 - **The sound is handed on as it is made.** The answer starts with the first sound; its `Speech-Timing` header is
   the speech server's own JSON of the stages up to that sound, with `cardWaitMs` (the wait for the card), `nodeMs`
@@ -505,7 +505,7 @@ written line as it is made.
   installed, the hearing is answered without `speaker` and `timings.speakerFailed` says why; otherwise `timings.speakerMs`
   is what judging took. Telling a voice apart grants nothing, and the engine answers a key and never a name.
 - **A turn end** is judged by the turn model, which the service runs itself, on the last eight seconds of the sound; it
-  asks for no card, node or database. `ended` is a `probability` above one half. Any other sound, or an empty one, is
+  asks for no card, node or database. `ended` is a `probability` that reaches the policy's `talk.probability`. Any other sound, or an empty one, is
   400 `bad-request`; where the model is not installed (`install.toml`, `turn-model`) it is 500 `failed`.
 - **A speech stream that names `service`** is said by that registered service in its voice (「Using a service」).
   The words are made as below, in `language`, else the one they are written in, else that of the voice
@@ -1016,7 +1016,11 @@ call to a voice node: `caller_gone_seconds`, `transcription_seconds`, `node_answ
 `margin` a speaker must clear to be taken for a registered person, `talk_threshold`, the cosine an utterance must
 reach against a voice of its talk to join it, `min_seconds`, the shortest sound that is judged,
 `talk_forget_minutes`, how long a talk nobody spoke in is kept, and `talk_utterances_most`, the most utterances a talk
-keeps to learn from. No route serves them; the voices list the emotions, and a synthesis
+keeps to learn from; and `talk`, how a live talk is heard: `partial_new_ms`, the new sound a part's words are heard
+again for, `judge_again_ms`, the time between two judgings of a pause, `card_hold_seconds`, how long the card stays
+held after the last sound, and `early_pause_ms`, `early_probability` and `probability`, the probability of an ended
+turn that ends a part, `early_probability` in a pause shorter than `early_pause_ms` and `probability` in a longer one.
+No route serves them; the voices list the emotions, and a synthesis
 outside them is refused.
 
 The speaker model is the CAM++ model of 3D-Speaker, run by the service in its own process on the processor, as the turn model

@@ -920,6 +920,34 @@ async fn a_caller_that_goes_while_its_sound_is_heard_gives_the_card_back_and_end
   until("the call outlived its caller", async || left_on(&node).is_empty()).await;
 }
 
+#[tokio::test]
+async fn a_second_call_uses_the_held_card_with_no_demand_of_its_own_and_the_last_to_end_gives_it_back() {
+  let scratch = Scratch::new().await;
+  let server = Arc::new(Server::default());
+  let at = speech_server(Arc::clone(&server)).await;
+  let (stand, master) = demands::master(Answer::Granted, vec![]).await;
+  let (served, _node) = served_on_nodes(&scratch, at, Some(master), &[]).await;
+  let engine = router(served);
+  let held = engine.clone();
+  let waiting =
+    tokio::spawn(
+      async move { posted(&held, "/hearings?language=zz", "audio/wav", vec![7]).await.status() },
+    );
+
+  until("the server was never asked", async || !server.heard.lock().unwrap().is_empty()).await;
+
+  let answer = posted(&engine, "/hearings?language=ko", "audio/wav", vec![7]).await;
+
+  assert_eq!(answer.status(), StatusCode::OK);
+  assert_eq!(stand.asked.lock().unwrap().len(), 1, "the second call asked the master nothing");
+  assert!(stand.given.lock().unwrap().is_empty(), "the card is still held by the first call");
+
+  waiting.abort();
+  assert!(waiting.await.is_err_and(|why| why.is_cancelled()));
+
+  until("the last call kept the card", async || *stand.given.lock().unwrap() == [101]).await;
+}
+
 /// A WAV of a tenth of a second of silence at `rate`.
 fn wav(rate: u32) -> Vec<u8> {
   let spec = hound::WavSpec {

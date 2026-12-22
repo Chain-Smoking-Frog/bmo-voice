@@ -531,8 +531,8 @@ async fn the_demands_a_process_left_are_given_back_at_the_next_start_from_the_le
 }
 
 #[tokio::test]
-async fn a_line_not_granted_at_once_uses_the_card_another_line_holds_and_the_last_to_end_gives_it_back() {
-  let (stand, at) = master_then(vec![Answer::Granted, Answer::Waiting], vec![Answer::Waiting]).await;
+async fn a_line_that_comes_while_a_card_is_held_asks_nothing_and_the_last_to_end_gives_it_back() {
+  let (stand, at) = master_then(vec![Answer::Granted], vec![]).await;
   let (_root, settings) = settings(at);
   let units = Units::new(&settings).expect("the units are named");
   let ledger_folder = settings.demands_folder();
@@ -545,8 +545,39 @@ async fn a_line_not_granted_at_once_uses_the_card_another_line_holds_and_the_las
     .expect("the second line uses the card of the first");
 
   assert_eq!(second, first);
-  assert_eq!(*stand.given.lock().unwrap(), [102], "the second line's own demand is given back");
+  assert_eq!(stand.asked.lock().unwrap().len(), 1, "the second line asked the master nothing");
   assert_eq!(ledger(&settings), ["101"]);
+
+  assert!(!shared.leave(first.demand), "the card is still used by the other line");
+  assert!(shared.leave(second.demand), "the last line to end gives the card back");
+}
+
+// Lets a line that has just been started ask its demand, so the next ask is answered after it.
+async fn has_asked(stand: &Stand) {
+  while stand.asked.lock().unwrap().is_empty() {
+    tokio::task::yield_now().await;
+  }
+}
+
+#[tokio::test]
+async fn a_line_waiting_as_another_is_granted_gives_its_demand_back_and_uses_that_card() {
+  let (stand, at) = master_then(vec![Answer::Waiting, Answer::Granted], vec![Answer::Waiting]).await;
+  let (_root, settings) = settings(at);
+  let units = Units::new(&settings).expect("the units are named");
+  let ledger_folder = settings.demands_folder();
+  let shared = card::Shared::default();
+  let (mut waiting, ask) = (|_: &str| {}, asking());
+  let later = async {
+    has_asked(&stand).await;
+    card::hold_shared(&units.arbiter, &ledger_folder, &shared, &asking(), &mut |_| {}).await
+  };
+  let (first, second) =
+    tokio::join!(card::hold_shared(&units.arbiter, &ledger_folder, &shared, &ask, &mut waiting), later);
+  let (first, second) = (first.expect("the waiting line joins"), second.expect("the line is granted"));
+
+  assert_eq!(first, second);
+  assert_eq!(*stand.given.lock().unwrap(), [101], "the waiting line's own demand is given back");
+  assert_eq!(ledger(&settings), ["102"]);
 
   assert!(!shared.leave(first.demand), "the card is still used by the other line");
   assert!(shared.leave(second.demand), "the last line to end gives the card back");
@@ -554,53 +585,56 @@ async fn a_line_not_granted_at_once_uses_the_card_another_line_holds_and_the_las
 
 #[tokio::test]
 async fn a_line_dropped_while_its_own_demand_is_given_back_leaves_the_shared_card_to_the_others() {
-  let (stand, at) = master_then(vec![Answer::Granted, Answer::Waiting], vec![Answer::Waiting]).await;
+  let (stand, at) = master_then(vec![Answer::Waiting, Answer::Granted], vec![Answer::Waiting]).await;
   let (_root, settings) = settings(at);
   let units = Units::new(&settings).expect("the units are named");
   let ledger_folder = settings.demands_folder();
   let shared = card::Shared::default();
-  let first = card::hold_shared(&units.arbiter, &ledger_folder, &shared, &asking(), &mut |_| {})
-    .await
-    .expect("the first line is granted");
+  let (mut waiting, ask) = (|_: &str| {}, asking());
 
   stand.holds_give_back.store(true, Ordering::SeqCst);
 
-  let mut waiting = |_: &str| {};
-  let ask = asking();
-  let second = card::hold_shared(&units.arbiter, &ledger_folder, &shared, &ask, &mut waiting);
   let reached = async {
-    while !stand.given.lock().unwrap().contains(&102) {
+    has_asked(&stand).await;
+
+    let other = card::hold_shared(&units.arbiter, &ledger_folder, &shared, &asking(), &mut |_| {})
+      .await
+      .expect("the line is granted");
+
+    while !stand.given.lock().unwrap().contains(&101) {
       tokio::task::yield_now().await;
     }
-  };
 
-  tokio::select! {
-    _ = second => panic!("the second line was handed the card while its give-back was held"),
-    () = reached => {}
-  }
+    other
+  };
+  let other = tokio::select! {
+    _ = card::hold_shared(&units.arbiter, &ledger_folder, &shared, &ask, &mut waiting) => {
+      panic!("the waiting line was handed the card while its give-back was held")
+    }
+    other = reached => other
+  };
 
   stand.holds_give_back.store(false, Ordering::SeqCst);
 
   assert!(
-    shared.leave(first.demand),
+    shared.leave(other.demand),
     "the dropped line is no longer counted among those using the card"
   );
 }
 
 #[tokio::test]
-async fn a_line_granted_at_once_keeps_its_own_card_beside_one_a_line_shares() {
+async fn lines_that_ask_together_and_are_granted_at_once_each_keep_their_own_card() {
   let (_stand, at) = master_then(vec![Answer::Granted, Answer::Granted], vec![]).await;
   let (_root, settings) = settings(at);
   let units = Units::new(&settings).expect("the units are named");
+  let ledger_folder = settings.demands_folder();
   let shared = card::Shared::default();
-  let first =
-    card::hold_shared(&units.arbiter, &settings.demands_folder(), &shared, &asking(), &mut |_| {})
-      .await
-      .expect("the first line is granted");
-  let second =
-    card::hold_shared(&units.arbiter, &settings.demands_folder(), &shared, &asking(), &mut |_| {})
-      .await
-      .expect("the second line is granted");
+  let (mut one, mut two, ask) = (|_: &str| {}, |_: &str| {}, asking());
+  let (first, second) = tokio::join!(
+    card::hold_shared(&units.arbiter, &ledger_folder, &shared, &ask, &mut one),
+    card::hold_shared(&units.arbiter, &ledger_folder, &shared, &ask, &mut two)
+  );
+  let (first, second) = (first.expect("a line is granted"), second.expect("a line is granted"));
 
   assert_ne!(second.demand, first.demand);
   assert!(shared.leave(second.demand), "a card of its own is given back as its line ends");

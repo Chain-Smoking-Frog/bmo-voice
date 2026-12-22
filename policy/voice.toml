@@ -48,6 +48,20 @@ short = 1000
 medium = 1500
 long = 1500
 
+# How a live talk is heard (docs/boundary-api.md, 「The policy」). The pause that first asks and the silence that ends a
+# part are its caller's to give.
+[talk]
+# The new sound a part's words are heard again for, while it is being said.
+partial_new_ms = 400
+# How long after one judging of a pause the next is made.
+judge_again_ms = 150
+# How long the card stays held after a talk's last sound.
+card_hold_seconds = 30
+# A pause shorter than this ends a part at `early_probability` alone, a longer one at `probability`.
+early_pause_ms = 500
+early_probability = 0.9
+probability = 0.5
+
 # How the service tells speakers apart (docs/boundary-api.md, 「The policy」), measured on Korean speech: a
 # score is the cosine of two speaker embeddings, and a speaker is taken for a registered person only at `threshold` or above
 # and ahead of the next person by `margin`; anyone else is an unknown voice.

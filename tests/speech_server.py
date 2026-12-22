@@ -316,7 +316,19 @@ class Features(dict):
         return self
 
 
+class Tokenizer:
+    # A token for each byte, so a text cut by tokens can be left with part of a character.
+
+    def encode(self, text, add_special_tokens):
+        return list(text.encode())
+
+    def decode(self, ids):
+        return bytes(ids).decode(errors="replace")
+
+
 class AutoProcessor:
+    tokenizer = Tokenizer()
+
     @classmethod
     def from_pretrained(cls, folder):
         return cls()
@@ -328,7 +340,11 @@ class AutoProcessor:
         return Features(input_ids=np.zeros((1, 3), dtype=int), prompt=text[0], samples=len(audio[0]))
 
     def decode(self, new, return_format):
-        return [f" heard {new[0][0]} samples "]
+        # Below 256 a token is a byte of a prefix; the one the model made is the count of the samples it heard.
+        said = bytes(one for one in new[0] if one < 256).decode()
+        heard = next(one for one in new[0] if one >= 256)
+
+        return [f" {said} heard {heard} samples " if said else f" heard {heard} samples "]
 
 
 class AutoModelForMultimodalLM:
@@ -1371,6 +1387,7 @@ class StandingServerTest(ServerCase):
             (self.hear(b"not a sound"), 400, "bad-request"),
             (self.hear(self.spoken(), "?language=xx"), 400, "bad-request"),
             (self.hear(self.spoken(), "?prompt=a"), 400, "bad-request"),
+            (self.hear(self.spoken(), "?prefix=a"), 400, "bad-request"),
             (self.hear(self.spoken(), token="another"), 401, "unauthorized"),
         ):
             self.assertEqual((answered[0], answered[1]["error"]["code"]), (status, code))
@@ -1935,6 +1952,22 @@ class HearingTest(ServerCase):
         self.assertEqual(self.logged("hearer_moved"), ["cuda", "cpu"])
         self.assertEqual(self.hear(self.spoken())[1]["timings"]["device"], "processor")
         self.assertEqual(self.hearings(), [(24_000, "cpu")])
+
+    def test_a_hearing_goes_on_from_its_prefix_but_its_last_tokens(self) -> None:
+        self.start()
+        self.wait_hearer()
+
+        def heard(prefix: str) -> tuple[str, str]:
+            answer = self.hear(self.spoken(), f"?{urllib.parse.urlencode({'language': 'ko', 'prefix': prefix})}")
+            self.assertEqual(answer[0], 200, answer)
+            said = [one for one in self.asked() if "hearing" in one][-1]
+
+            return answer[1]["text"], said["prompt"].removeprefix("<turn>language Korean<asr_text>")
+
+        self.assertEqual(heard("go on over there"), ("go on over  heard 24000 samples", "go on over "))
+        # Five tokens off a byte tokenizer leave part of a character, which is cut with what was left of it.
+        self.assertEqual(heard("ab\u00e9\u20ac\u20ac"), ("ab\u00e9 heard 24000 samples", "ab\u00e9"))
+        self.assertEqual(heard("short"), ("heard 24000 samples", ""))
 
     def test_a_card_out_of_memory_hears_that_utterance_on_the_processor(self) -> None:
         self.start()

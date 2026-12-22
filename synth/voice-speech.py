@@ -9,8 +9,9 @@ Every request carries the server's bearer token:
 - `POST /v1/audio/speech` `{model, voice, input, response_format?}`: the line as one unbroken OGG/Opus stream at
   48 kHz, or, as `pcm`, mono 16-bit little-endian samples at 24 kHz, chunked, each piece on its way as soon as it is
   made; the answer's `Speech-Timing` header carries the first piece's stage times and device as JSON;
-- `POST /v1/audio/transcriptions?language=<code>`: a WAV body answered as `{text, seconds, timings}`, the text empty
-  where the sound holds nothing to hear;
+- `POST /v1/audio/transcriptions?language=<code>&prefix=<text>`: a WAV body answered as `{text, seconds, timings}`,
+  the text empty where the sound holds nothing to hear; a `prefix`, taken with a `language` alone, is what was heard
+  of the sound's start, which the text goes on from;
 - `GET /v1/models`: the model;
 - `GET /v1/voices`: the installed voices' names;
 - `GET` and `POST /v1/card` `{use}`: whether the card may be used, read and set; a ban is answered once the card
@@ -86,6 +87,8 @@ SILENT_RMS = 10 ** (-55 / 20)
 # The most tokens a hearing may write: a base, and so many for each second of its sound.
 HEAR_TOKENS_BASE = 64
 HEAR_TOKENS_PER_SECOND = 8
+# The tokens at a prefix's end that are heard again, since the sound that came after may change them.
+PREFIX_HEARD_AGAIN = 5
 # A spoken utterance's WAV is bounded before it is read: five minutes at `HEAR_RATE`, 16 bit, mono.
 MOST_SOUND = 10 * 1024 * 1024
 # Where a line is cut into sentences, which are then joined into the pieces it is made in.
@@ -421,6 +424,8 @@ class Hearer:
         folder = snapshot_download(os.environ["HEARING_MODEL"], revision=os.environ["HEARING_MODEL_REVISION"],
                                    cache_dir=os.environ["HEARING_CACHE_DIR"], local_files_only=True)
         self.reader = AutoProcessor.from_pretrained(folder)
+        # A prefix's own tokenizer: it is used outside the hearing locks, and the processor's sets state on every call.
+        self.cutter = copy.deepcopy(self.reader.tokenizer)
         # The turn that carries a sound, up to where the answer starts; the same for every sound.
         self.turn = self.reader.apply_chat_template([[{"role": "user", "content": [
             {"type": "audio", "audio": np.zeros(HEAR_RATE, dtype=np.float32)}]}]],
@@ -453,22 +458,28 @@ class Hearer:
                 self.card_copy.to("cpu")
                 self.on_card = False
 
-    def hear(self, sound, language: str | None) -> tuple[str, str]:
+    def hear(self, sound, language: str | None, prefix: str | None = None) -> tuple[str, str]:
         """The sound's words and the device they were heard on. A held card is asked to carry on first, as before a
         piece, so a resting turn is not taken for an idle one. A language given starts the answer in it, and the model
-        names one itself otherwise."""
+        names one itself otherwise. A prefix is what was heard of the sound's start: the answer goes on from it, and
+        the words handed back are both."""
         prompt = self.turn
+        kept = []
 
         if language is not None:
             from transformers.models.qwen3_asr.processing_qwen3_asr import resolve_language
 
             prompt += f"language {resolve_language(language)}<asr_text>"
 
+        if prefix:
+            kept = self._kept(prefix)
+            prompt += self.cutter.decode(kept)
+
         if self.card.ready() and self.card.keep(0.0):
             with self.card_lock:
                 if self.on_card and self.card.ready():
                     try:
-                        return self._take_down(self.card_copy, sound, prompt), "card"
+                        return self._take_down(self.card_copy, sound, prompt, kept), "card"
                     except Exception as failure:
                         if not out_of_card_memory(failure):
                             raise
@@ -476,9 +487,19 @@ class Hearer:
                         journal("the card has no room; this utterance is heard on the processor")
 
         with self.processor_lock:
-            return self._take_down(self.processor_copy, sound, prompt), "processor"
+            return self._take_down(self.processor_copy, sound, prompt, kept), "processor"
 
-    def _take_down(self, model, sound, prompt: str) -> str:
+    def _kept(self, prefix: str) -> list[int]:
+        """The tokens of a prefix the answer goes on from: all but its last ones, and more where a character would
+        be left cut."""
+        kept = self.cutter.encode(prefix, add_special_tokens=False)[:-PREFIX_HEARD_AGAIN]
+
+        while kept and "\ufffd" in self.cutter.decode(kept):
+            kept.pop()
+
+        return kept
+
+    def _take_down(self, model, sound, prompt: str, kept: list[int] | None = None) -> str:
         import torch
 
         inputs = self.reader(text=[prompt], audio=[sound], sampling_rate=HEAR_RATE,
@@ -489,6 +510,10 @@ class Hearer:
             heard = model.generate(**inputs, max_new_tokens=most)
 
         new = heard[:, inputs["input_ids"].shape[1]:]
+
+        # Decoded in one, so no space or character is lost where the answer goes on from the prefix.
+        if kept:
+            new = [kept + new[0].tolist()]
 
         return self.reader.decode(new, return_format="transcription_only")[0].strip()
 
@@ -1092,10 +1117,15 @@ class Service:
     def hear(self, raw: bytes, query: str) -> dict:
         fields = urllib.parse.parse_qs(query, keep_blank_values=True)
 
-        if set(fields) - {"language"}:
-            raise Refused(400, "bad-request", "a hearing's query names its language alone")
+        if set(fields) - {"language", "prefix"}:
+            raise Refused(400, "bad-request", "a hearing's query names its language and its prefix alone")
 
         language = fields.get("language", [None])[0]
+        prefix = fields.get("prefix", [None])[0]
+
+        if prefix is not None and language is None:
+            raise Refused(400, "bad-request", "a hearing with a prefix names its language")
+
         sound = heard_sound(raw)
         text, device, began = "", "none", time.monotonic()
 
@@ -1104,7 +1134,7 @@ class Service:
                 self.card.want()
 
             try:
-                text, device = self.hearer.hear(sound, language)
+                text, device = self.hearer.hear(sound, language, prefix)
             except ValueError as why:
                 raise Refused(400, "bad-request", str(why)) from None
             except Exception as failure:
@@ -1261,8 +1291,10 @@ def handler(service: Service):
         protocol_version = "HTTP/1.1"
 
         def log_message(self, format: str, *values) -> None:
-            # A line's words are never logged; the path and the status are enough.
-            journal(f"{self.command} {self.path} {values[1] if len(values) > 1 else ''}")
+            # A line's words are never logged, and a hearing's prefix is in its query; the path and the status are
+            # enough.
+            path = urllib.parse.urlsplit(self.path).path
+            journal(f"{self.command} {path} {values[1] if len(values) > 1 else ''}")
 
         def answer(self, status: int, body: bytes, kind: str) -> None:
             self.send_response(status)

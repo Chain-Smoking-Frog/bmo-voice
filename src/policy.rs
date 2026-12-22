@@ -21,6 +21,26 @@ pub struct VoicePolicy {
   pub speech_check: SpeechTargets,
   /// How speakers are told apart.
   pub speakers: SpeakerPolicy,
+  /// How a live talk is heard.
+  pub talk: TalkPolicy,
+}
+
+/// The values a live talk is heard by (`docs/boundary-api.md`, 「The policy」).
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct TalkPolicy {
+  /// The new sound, in milliseconds, a part's words are heard again for while it is being said.
+  pub partial_new_ms: u64,
+  /// How many milliseconds after one judging of a pause the next is made.
+  pub judge_again_ms: u64,
+  /// How long the card stays held after a talk's last sound.
+  pub card_hold_seconds: u64,
+  /// The pause, in milliseconds, below which a part ends at `early_probability` alone.
+  pub early_pause_ms: u64,
+  /// The probability that ends a part in a pause shorter than `early_pause_ms`.
+  pub early_probability: f32,
+  /// The probability that ends a part in a longer pause.
+  pub probability: f32,
 }
 
 /// The values speakers are told apart by (`docs/boundary-api.md`, 「The policy」).
