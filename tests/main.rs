@@ -12,6 +12,7 @@ mod mcp;
 mod narration;
 mod narration_owner;
 mod node_target;
+mod reading;
 mod retry;
 mod road;
 mod scratch;

@@ -435,6 +435,23 @@ A live hearing (`POST /hearings`) is corrected by the hearing corrections (`docs
   the server speaks on the processor where no turn comes, so its demands are never queued behind the card's free
   memory, and the master stops and starts it through the adapter rather than unloading units it does not have.
 
+### The reader
+
+`synth/voice-reader.py` reads a voice's lines with Fish S2-Pro as a child of the speech server, in the reader's
+environment, told over its standard input when it may use the card; its adapter is folded in, the slow model
+quantized to int4 and the fast one to int8. What it works out without torch is `synth/reading.py`.
+
+- **A line is read in bundles of whole sentences,** 600 characters at most, each carrying on from the last 10 s of the
+  one before. With `breaths`, a sentence is breathed in before once 20 characters (40 of a Latin script) have been said
+  since the last breath. Square brackets in a line are taken out.
+- **The sound streams** in blocks of 11 frames (0.51 s), the codec decoding each on the 8 frames before it; a line's
+  opening silence is cut and its first 0.4 s of audible sound leave together.
+- **Lines take turns** a block at a time, one with no sound yet first and then the one with the least sound ahead. A
+  sentence of the same answer is a further turn of one conversation, read after the one before it; the last four answers
+  are carried.
+- **Leaving the card** keeps the weights and every line in host memory, and coming back refills the same storage, so the
+  compiled frame step stands; compiled kernels are kept in `bmo-voice/compiled`.
+
 ### How it holds the card
 
 - **The card lock is `~/.gpu.lock`,** held under `flock` by every service that puts work on the card; it goes with
