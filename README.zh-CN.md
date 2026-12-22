@@ -58,7 +58,6 @@
 `studio/client/tests/`，由该项目自身的检查在类型检查之后运行。节点脚本的测试 `tests/*.test.ts` 在仓库根目录用
 `bun test` 运行，并与脚本一起做类型检查。测试台的 `personal-data` 检查负责执行个人数据规则
 （`docs/PERSONAL-DATA.md`）：受版本控制的文件中不得出现邮箱地址、主目录路径、电话号码、令牌或私有网络地址。
-测试需要保持的行为记录在 `docs/inventory.md` 中。
 
 Python 测试（`tests/*.py`）运行在专用解释器 `tests/.venv` 上，由声明中的 setup 用 `uv` 根据
 `tests/python-requirements.txt` 创建，测试读取的包与语音环境使用相同版本，因此无论测试套件被安排到哪台机器上都能

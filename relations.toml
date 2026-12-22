@@ -159,7 +159,7 @@ why = "The testbed probes the unit's health."
 #   command run on this machine and reach the voice itself with its own token; `brief-attach` calls the artifact
 #   service under the voice's key first.
 # no relation: a voice node's server is the voice's own program on that node and takes the node token
-#   (`voice/voice.token`), which no other unit holds.
+#   (`voice/speech.token`), which no other unit holds.
 # no relation: a jake hub is a program outside the platform that judges no caller, so its control token is no
 #   relation.
 # no relation: the script studio's sign-in posts a person's own name and password under the account service's

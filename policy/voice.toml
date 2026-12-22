@@ -46,7 +46,7 @@ medium = 1500
 long = 1500
 
 # How the service tells speakers apart (docs/boundary-api.md, 「The policy」), measured on Korean speech: a
-# score is the cosine of two speaker embeddings, and a speaker is taken for a registered person only above `threshold`
+# score is the cosine of two speaker embeddings, and a speaker is taken for a registered person only at `threshold` or above
 # and ahead of the next person by `margin`; anyone else is an unknown voice.
 [speakers]
 # The model the embeddings come from; a registration made with another model is read as none.

@@ -62,8 +62,7 @@ Tests live in `tests/`, never beside the code, a hosted tool's in its own folder
 `studio/client/tests/`, which its project's own check runs after its type check. The node scripts' tests,
 `tests/*.test.ts`, are run by `bun test` from the repository's root and type-checked with the scripts. The testbed's `personal-data` check holds the personal-data rule
 (`docs/PERSONAL-DATA.md`): no tracked file holds a mail address, a home path, a
-telephone number, a token or a private network address. `docs/inventory.md` records the behaviour the tests are
-to keep.
+telephone number, a token or a private network address.
 
 The Python tests (`tests/*.py`) run on an interpreter of their own, `tests/.venv`, which the declaration's setup
 makes with `uv` from `tests/python-requirements.txt`, the voice environment's own versions of the packages they read,
