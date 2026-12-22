@@ -229,8 +229,6 @@ The last 1,000 events are kept; every write past them lets the oldest go.
 
 ## The migrations
 
-- **The import of the old archive's tables** casts each value to its column's type in this store, and to text
-  where the store lists no type for the column.
 - **The schema starts at the 1.0.0 baseline,** one migration that creates the `citext` extension where it is
   missing and makes every table with its indexes, column for column in the shape the rows read in. Every later
   change to the schema is a migration after it. Its record stands in `voice_migrations`, so the database may be
