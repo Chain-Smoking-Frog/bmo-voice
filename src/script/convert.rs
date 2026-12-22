@@ -67,22 +67,6 @@ pub struct Left {
   pub reason: Reason,
 }
 
-impl Reason {
-  /// What the reason is called in the review's request, in the words it is handed: a left word is asked about by the
-  /// reason it was left, and the review reads nothing of the table itself
-  /// (`docs/voice-plan.md`, 「The mechanical conversion」).
-  pub fn named(self) -> &'static str {
-    match self {
-      Self::NoRule => "no row of the table and no rule of the engine's says how it is read",
-      Self::Partial => "a row says part of the word and not the whole of it",
-      Self::NoReading => "its row says nothing in this language, on the owner's word",
-      Self::Refused => "its row's own reading is one the check of spoken words refuses",
-      Self::Several => "more than one reading is right for it, so none was guessed",
-      Self::Mark => "it holds a mark of an address, a path, code or markup, or one a voice would pause at",
-    }
-  }
-}
-
 /// A line as the conversion gave it back: the converted words, every word it changed and every word it left, each in
 /// the order it stands in the line.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

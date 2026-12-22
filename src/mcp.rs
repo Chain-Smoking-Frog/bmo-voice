@@ -172,7 +172,7 @@ struct Transcribing {
   files: Vec<String>,
 }
 
-/// The five tools (`docs/boundary-api.md`, 「The harness plugin」).
+/// The six tools (`docs/boundary-api.md`, 「The harness plugin」).
 pub fn tools() -> Vec<VoiceTool> {
   vec![
     tool(

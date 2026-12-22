@@ -22,28 +22,13 @@ pub fn seeds() -> Vec<VoiceName> {
     .name
 }
 
-/// One continuation prompt of a voice: the clip it starts from and the words that clip says.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Prompt {
-  pub clip: String,
-  pub words: String,
-}
-
-/// One trained voice as its row names it: where its weights and its reference clip are, how it is asked to speak,
-/// and its continuation prompts by language, Korean first.
+/// One trained voice as its row names it: its language, when it was set and where its folder is.
 #[derive(Clone, Debug, PartialEq)]
 pub struct VoiceRow {
   pub name: String,
   pub language: String,
   pub set_at: i64,
   pub checkpoint: String,
-  pub reference: String,
-  pub cfg: f64,
-  pub steps: i64,
-  pub style: String,
-  pub seed: i64,
-  pub prompts: Vec<(&'static str, Prompt)>,
-  pub by_sentence: bool,
 }
 
 /// The engine of a voice folder that holds no `voice.toml`: VoxCPM2's folders carry none.
@@ -70,34 +55,12 @@ impl VoiceRow {
   }
 }
 
-// The prompt columns of each language, in the order a voice is handed them.
-const PROMPT_COLUMNS: [(&str, &str, &str); 2] =
-  [("ko", "prompt_clip", "prompt_words"), ("en", "prompt_en_clip", "prompt_en_words")];
-
 fn voice_row(row: &QueryResult) -> Result<VoiceRow, StoreError> {
-  let mut prompts = vec![];
-
-  for (language, clip, words) in PROMPT_COLUMNS {
-    let clip: String = row.try_get("", clip)?;
-    let words: String = row.try_get("", words)?;
-
-    if !clip.is_empty() || !words.is_empty() {
-      prompts.push((language, Prompt { clip, words }));
-    }
-  }
-
   Ok(VoiceRow {
     name: row.try_get("", "name")?,
     language: row.try_get("", "language")?,
     set_at: row.try_get("", "set_at")?,
     checkpoint: row.try_get("", "checkpoint")?,
-    reference: row.try_get("", "reference")?,
-    cfg: row.try_get("", "cfg")?,
-    steps: row.try_get("", "steps")?,
-    style: row.try_get("", "style")?,
-    seed: row.try_get("", "seed")?,
-    prompts,
-    by_sentence: row.try_get::<i64>("", "by_sentence")? == 1,
   })
 }
 
@@ -119,13 +82,12 @@ pub async fn voice(db: &DatabaseConnection, name: &str) -> Result<Option<VoiceRo
     .transpose()
 }
 
-/// The names of every voice the table holds, in order.
-pub async fn voice_names(db: &DatabaseConnection) -> Result<Vec<String>, StoreError> {
-  all(db, r#"SELECT "name" FROM "voices" ORDER BY "name""#, vec![])
-    .await?
-    .iter()
-    .map(|row| row.try_get("", "name").map_err(StoreError::from))
-    .collect()
+fn voice_name(row: &QueryResult) -> Result<VoiceName, StoreError> {
+  Ok(VoiceName {
+    written: row.try_get("", "written")?,
+    ko: row.try_get("", "ko")?,
+    en: row.try_get("", "en")?,
+  })
 }
 
 /// How the names the voice says are said in each language.
@@ -137,13 +99,7 @@ pub async fn said_names(db: &DatabaseConnection) -> Result<Vec<VoiceName>, Store
   )
   .await?
   .iter()
-  .map(|row| {
-    Ok(VoiceName {
-      written: row.try_get("", "written")?,
-      ko: row.try_get("", "ko")?,
-      en: row.try_get("", "en")?,
-    })
-  })
+  .map(voice_name)
   .collect()
 }
 
@@ -161,13 +117,7 @@ pub async fn said_names_after(
   )
   .await?
   .iter()
-  .map(|row| {
-    Ok(VoiceName {
-      written: row.try_get("", "written")?,
-      ko: row.try_get("", "ko")?,
-      en: row.try_get("", "en")?,
-    })
-  })
+  .map(voice_name)
   .collect()
 }
 
@@ -187,11 +137,7 @@ pub async fn set_name(
   .await?
   .ok_or_else(|| StoreError("the voice's database: a name's row was not written".to_owned()))?;
 
-  Ok(VoiceName {
-    written: row.try_get("", "written")?,
-    ko: row.try_get("", "ko")?,
-    en: row.try_get("", "en")?,
-  })
+  voice_name(&row)
 }
 
 /// A name taken off the table; false where no row had that spelling.

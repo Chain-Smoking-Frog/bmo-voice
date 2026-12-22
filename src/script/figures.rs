@@ -1,18 +1,15 @@
-//! Figures said by rule before the reading gate sees a Korean stretch (docs/voice-plan.md, 「How figures are
-//! said」).
+//! Figures said by rule (docs/voice-plan.md, 「How figures are said」).
 //!
-//! The gate is a model, and a model reads a figure by guessing at it. A figure has one right reading where it
-//! stands — a count, a date, a time, an item number, a version — and that reading can be worked out from the
-//! figure and the word after it, so it is worked out here and the gate is left only the figures that belong
-//! to a roman name, which it reads with the name. The words a figure is read in are the language's data file's.
+//! A figure has one right reading where it stands — a count, a date, a time, an item number, a version — and that
+//! reading can be worked out from the figure and the word after it, so it is worked out here. The words a figure
+//! is read in are the language's data file's.
 
 use std::sync::LazyLock;
 
-use bmo_text::js::{self, SPACE};
-use regex::Regex;
+use bmo_text::js;
 
 use super::reading::is_identifier;
-use super::spoken::{HANGUL, carried, fitted_particle, is_syllable, standing_particle};
+use super::spoken::{carried, fitted_particle, is_syllable, standing_particle};
 use super::words::{FigureWords, Unfilled, VOICE_SCRIPT, fill};
 
 fn words() -> &'static FigureWords {
@@ -814,82 +811,8 @@ fn read_run_in(templates: &FigureWords, run: &[char], after: &str) -> Result<Opt
   Ok(Some(out))
 }
 
-// A run of the stretch that is neither Hangul nor white space nor a title's particle — the same cut the
-// reading gate's spans are made of.
-pub(crate) static RUN: LazyLock<Regex> =
-  LazyLock::new(|| Regex::new(&format!(r"[^{SPACE}{HANGUL}\x{{E000}}]+")).expect("a run of figures"));
-static CODE: LazyLock<Regex> =
-  LazyLock::new(|| Regex::new(r"\x{E001}[^\x{E002}]*\x{E002}?").expect("a piece of code"));
-
 fn is_roman(text: &str) -> bool {
   text.chars().any(|character| character.is_ascii_alphabetic())
-}
-
-fn spaces_only(text: &str) -> bool {
-  !text.is_empty() && text.chars().all(|character| character == ' ' || character == '\t')
-}
-
-// A piece of the stretch outside code, with every figure standing on its own said.
-fn say_figures_in(text: &str) -> Result<String, Unfilled> {
-  let runs = RUN.find_iter(text).collect::<Vec<_>>();
-  let mut out = String::new();
-  let mut from = 0;
-
-  for (at, run) in runs.iter().enumerate() {
-    if !run.as_str().chars().any(|character| character.is_ascii_digit()) || is_roman(run.as_str()) {
-      continue;
-    }
-
-    let after = &text[run.end()..];
-    // A figure only spaces away from a roman run is part of that name, unless a counter after it makes it a
-    // count of the thing named.
-    let neighbours = [at.checked_sub(1).and_then(|before| runs.get(before)), runs.get(at + 1)];
-    let beside = neighbours.into_iter().flatten().any(|next| {
-      let gap = if next.start() < run.start() {
-        &text[next.end()..run.start()]
-      } else {
-        &text[run.end()..next.start()]
-      };
-
-      is_roman(next.as_str()) && spaces_only(gap)
-    });
-
-    if beside && counter_reading(after).is_none() {
-      continue;
-    }
-
-    let Some(said) = read_run(&run.as_str().chars().collect::<Vec<_>>(), after)? else {
-      continue;
-    };
-
-    out.push_str(&text[from..run.start()]);
-    out.push_str(&said);
-    from = run.end();
-
-    if let Some(particle) = standing_particle(after) {
-      out.push_str(&fitted_particle(&said, particle));
-      from += particle.len();
-    }
-  }
-
-  out.push_str(&text[from..]);
-  Ok(out)
-}
-
-/// A Korean stretch with every figure that stands on its own said the way it is read, and every other
-/// character as written. Code is left whole for the gate, which reads it for what it names.
-pub fn say_figures(text: &str) -> Result<String, Unfilled> {
-  let mut out = String::new();
-  let mut from = 0;
-
-  for code in CODE.find_iter(text) {
-    out.push_str(&say_figures_in(&text[from..code.start()])?);
-    out.push_str(code.as_str());
-    from = code.end();
-  }
-
-  out.push_str(&say_figures_in(&text[from..])?);
-  Ok(out)
 }
 
 #[doc(hidden)]

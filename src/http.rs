@@ -242,7 +242,6 @@ fn wanted(kinds: &[String], event: &Event) -> bool {
   kinds.is_empty() || kinds.contains(&event.kind)
 }
 
-/// `GET /events`: the stream, or a page of it to a reader asking for JSON.
 /// Where a reader of the events starts: at the cursor it named, else where none is needed — a page at the
 /// oldest event kept, a stream at the newest, so the stream carries the live events only. `first` and `last`
 /// are the oldest and newest event numbers kept, none where none is kept.
@@ -254,6 +253,7 @@ pub fn event_start(named: Option<i64>, page: bool, first: Option<i64>, last: Opt
   }
 }
 
+/// `GET /events`: the stream, or a page of it to a reader asking for JSON.
 async fn events(
   State(served): State<Served>,
   read: Result<Query<EventQuery>, QueryRejection>,
@@ -1046,8 +1046,8 @@ async fn told_sounding(context: &Context, events: &Events, id: i64, timings: &So
 
   match briefing {
     Ok(Some(row)) => {
-      if let Err(why) = writing.record(BRIEFING_SOUNDING, &row.briefing).await {
-        eprintln!("voice: briefing {}'s first sound was not published: {why}", row.briefing.id);
+      if let Err(why) = writing.record(BRIEFING_SOUNDING, &row).await {
+        eprintln!("voice: briefing {}'s first sound was not published: {why}", row.id);
       }
     }
     Ok(None) => {}
@@ -1359,7 +1359,7 @@ async fn end_briefing(
 
   match store::briefings::get(db, id).await {
     Ok(Some(row)) => {
-      if let Err(why) = writing.record(BRIEFING_ENDED, &row.briefing).await {
+      if let Err(why) = writing.record(BRIEFING_ENDED, &row).await {
         eprintln!("voice: briefing {id}'s end was not published: {why}");
       }
     }
@@ -1371,7 +1371,6 @@ async fn end_briefing(
 async fn briefing_of(db: &sea_orm::DatabaseConnection, id: i64) -> Result<Briefing, Refused> {
   store::briefings::get(db, id)
     .await?
-    .map(|row| row.briefing)
     .ok_or_else(|| Refused::not_found(format!("there is no briefing {id}")))
 }
 
@@ -1382,11 +1381,7 @@ async fn list_briefings(
 ) -> Result<Json<Page<Briefing>>, Refused> {
   let query = query_of(read)?;
   let limit = page_size(query.limit)?;
-  let mut items: Vec<Briefing> = store::briefings::page(&served.context.db, &query, limit + 1)
-    .await?
-    .into_iter()
-    .map(|row| row.briefing)
-    .collect();
+  let mut items = store::briefings::page(&served.context.db, &query, limit + 1).await?;
   let more = items.len() > limit;
 
   items.truncate(limit);

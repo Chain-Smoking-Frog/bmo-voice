@@ -8,18 +8,12 @@ use crate::wire::{Briefing, BriefingKind, BriefingQuery, SynthesisState};
 
 // Every column a briefing is answered from, its synthesis's beside its own.
 const COLUMNS: &str = r#"SELECT "b"."run_id", "b"."chat_id", "b"."message_id", "b"."kind", "b"."title",
-  "b"."synthesis_id", "b"."plays", "b"."awaits_line", "b"."voice_message_id", "b"."sound_path", "b"."started_at",
+  "b"."synthesis_id", "b"."plays", "b"."awaits_line", "b"."voice_message_id", "b"."started_at",
   "b"."finished_at", "s"."voice_name", "s"."text", "s"."emotion", "s"."state", "s"."duration_ms", "s"."sound_at", "s"."failure"
   FROM "voice_briefings" "b" LEFT JOIN "voice_syntheses" "s" ON "s"."id" = "b"."synthesis_id""#;
 
-/// One row as the table keeps it, with its synthesis's state, and where its sound was kept.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Row {
-  pub briefing: Briefing,
-  pub sound_path: Option<String>,
-}
-
-fn row_of(row: &QueryResult) -> Result<Row, StoreError> {
+// A row as the wire answers it.
+fn briefing_of(row: &QueryResult) -> Result<Briefing, StoreError> {
   let kind: String = row.try_get("", "kind")?;
   let kind = BriefingKind::parse(&kind)
     .ok_or_else(|| StoreError(format!("a briefing is a {kind}, which is no kind")))?;
@@ -35,28 +29,25 @@ fn row_of(row: &QueryResult) -> Result<Row, StoreError> {
   let plays: i64 = row.try_get("", "plays")?;
   let awaits_line: i64 = row.try_get("", "awaits_line")?;
 
-  Ok(Row {
-    briefing: Briefing {
-      id: row.try_get("", "run_id")?,
-      chat_id: row.try_get("", "chat_id")?,
-      message_id: row.try_get("", "message_id")?,
-      kind,
-      title: row.try_get("", "title")?,
-      voice_name: row.try_get("", "voice_name")?,
-      text: row.try_get("", "text")?,
-      emotion: row.try_get("", "emotion")?,
-      synthesis_id,
-      state,
-      duration_ms: row.try_get("", "duration_ms")?,
-      sound_at: row.try_get("", "sound_at")?,
-      failure: row.try_get("", "failure")?,
-      plays: plays != 0,
-      awaits_line: awaits_line != 0,
-      voice_message_id: row.try_get("", "voice_message_id")?,
-      started_at: row.try_get("", "started_at")?,
-      finished_at: row.try_get("", "finished_at")?,
-    },
-    sound_path: row.try_get("", "sound_path")?,
+  Ok(Briefing {
+    id: row.try_get("", "run_id")?,
+    chat_id: row.try_get("", "chat_id")?,
+    message_id: row.try_get("", "message_id")?,
+    kind,
+    title: row.try_get("", "title")?,
+    voice_name: row.try_get("", "voice_name")?,
+    text: row.try_get("", "text")?,
+    emotion: row.try_get("", "emotion")?,
+    synthesis_id,
+    state,
+    duration_ms: row.try_get("", "duration_ms")?,
+    sound_at: row.try_get("", "sound_at")?,
+    failure: row.try_get("", "failure")?,
+    plays: plays != 0,
+    awaits_line: awaits_line != 0,
+    voice_message_id: row.try_get("", "voice_message_id")?,
+    started_at: row.try_get("", "started_at")?,
+    finished_at: row.try_get("", "finished_at")?,
   })
 }
 
@@ -97,11 +88,11 @@ pub async fn insert(db: &DatabaseConnection, taken: &Taken<'_>) -> Result<i64, S
 }
 
 /// One briefing, or none where the table holds no such row.
-pub async fn get(db: &DatabaseConnection, id: i64) -> Result<Option<Row>, StoreError> {
+pub async fn get(db: &DatabaseConnection, id: i64) -> Result<Option<Briefing>, StoreError> {
   one(db, &format!(r#"{COLUMNS} WHERE "b"."run_id" = $1"#), vec![id.into()])
     .await?
     .as_ref()
-    .map(row_of)
+    .map(briefing_of)
     .transpose()
 }
 
@@ -110,7 +101,7 @@ pub async fn page(
   db: &DatabaseConnection,
   query: &BriefingQuery,
   limit: usize,
-) -> Result<Vec<Row>, StoreError> {
+) -> Result<Vec<Briefing>, StoreError> {
   all(
     db,
     &format!(
@@ -131,7 +122,7 @@ pub async fn page(
   )
   .await?
   .iter()
-  .map(row_of)
+  .map(briefing_of)
   .collect()
 }
 

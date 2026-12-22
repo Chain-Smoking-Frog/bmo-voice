@@ -61,15 +61,11 @@ pub struct Ask {
   pub wait_ms: Option<u64>,
 }
 
-/// One card a demand was granted: its node, and where the instance there answers where its adapter says.
+/// One card a demand was granted, by its node.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct Card {
   pub node_name: String,
-  #[serde(default)]
-  pub address: Option<String>,
-  #[serde(default)]
-  pub key_file: Option<String>,
 }
 
 /// Why a demand's card waits: a kebab-case code and an English sentence.

@@ -22,7 +22,7 @@ use bmo_voice::settings::Settings;
 use bmo_voice::speech::card::{self, Held};
 use bmo_voice::speech::node;
 use bmo_voice::units::Units;
-use bmo_voice::units::arbiter::Ask;
+use bmo_voice::units::arbiter::{Arbiter, Ask};
 use serde_json::{Value, json};
 
 use super::briefings::{TOKEN, served_with};
@@ -338,13 +338,23 @@ fn ledger(settings: &Settings) -> Vec<String> {
   held
 }
 
+// A card held for a line that shares it with no other.
+async fn hold(
+  arbiter: &Arbiter,
+  ledger: &std::path::Path,
+  ask: &Ask,
+  waiting: &mut (dyn FnMut(&str) + Send),
+) -> Result<Held, String> {
+  card::hold_shared(arbiter, ledger, &card::Shared::default(), ask, waiting).await
+}
+
 #[tokio::test]
 async fn a_demand_granted_at_once_names_its_node_stands_in_the_ledger_and_is_given_back() {
   let (stand, at) = master(Answer::Granted, vec![]).await;
   let (_root, settings) = settings(at);
   let units = Units::new(&settings).expect("the units are named");
   let mut told = vec![];
-  let held = card::hold(&units.arbiter, &settings.demands_folder(), &asking(), &mut |why| {
+  let held = hold(&units.arbiter, &settings.demands_folder(), &asking(), &mut |why| {
     told.push(why.to_owned())
   })
   .await
@@ -385,7 +395,7 @@ async fn a_waiting_demand_tells_why_once_and_is_held_until_its_grant() {
   let (_root, settings) = settings(at);
   let units = Units::new(&settings).expect("the units are named");
   let mut told = vec![];
-  let held = card::hold(&units.arbiter, &settings.demands_folder(), &asking(), &mut |why| {
+  let held = hold(&units.arbiter, &settings.demands_folder(), &asking(), &mut |why| {
     told.push(why.to_owned())
   })
   .await
@@ -401,7 +411,7 @@ async fn a_demand_the_master_answers_404_for_by_its_id_is_asked_again() {
   let (stand, at) = master(Answer::Waiting, vec![Answer::Gone]).await;
   let (_root, settings) = settings(at);
   let units = Units::new(&settings).expect("the units are named");
-  let held = card::hold(&units.arbiter, &settings.demands_folder(), &asking(), &mut |_| {})
+  let held = hold(&units.arbiter, &settings.demands_folder(), &asking(), &mut |_| {})
     .await
     .expect("a card is granted");
 
@@ -420,7 +430,7 @@ async fn a_read_of_every_demand_that_leaves_out_a_waiting_one_never_asks_a_secon
     serve(stand, Answer::Waiting, vec![Answer::Waiting, Answer::Waiting, Answer::Granted]).await;
   let (_root, settings) = settings(at);
   let units = Units::new(&settings).expect("the units are named");
-  let held = card::hold(&units.arbiter, &settings.demands_folder(), &asking(), &mut |_| {})
+  let held = hold(&units.arbiter, &settings.demands_folder(), &asking(), &mut |_| {})
     .await
     .expect("a card is granted");
 
@@ -440,7 +450,7 @@ async fn an_ask_whose_answer_was_lost_is_found_by_its_work_key_not_asked_twice()
   let (_root, settings) = settings(at);
   let units = Units::new(&settings).expect("the units are named");
   let mut told = vec![];
-  let held = card::hold(&units.arbiter, &settings.demands_folder(), &asking(), &mut |why| {
+  let held = hold(&units.arbiter, &settings.demands_folder(), &asking(), &mut |why| {
     told.push(why.to_owned())
   })
   .await
@@ -462,7 +472,7 @@ async fn a_line_finding_two_demands_of_its_work_key_keeps_one() {
   let (stand, at) = serve(stand, Answer::Granted, vec![]).await;
   let (_root, settings) = settings(at);
   let units = Units::new(&settings).expect("the units are named");
-  let held = card::hold(&units.arbiter, &settings.demands_folder(), &asking(), &mut |_| {})
+  let held = hold(&units.arbiter, &settings.demands_folder(), &asking(), &mut |_| {})
     .await
     .expect("a card is granted");
 
@@ -480,7 +490,7 @@ async fn a_refused_read_gives_the_demand_back_before_the_line_fails() {
   let (stand, at) = serve(stand, Answer::Waiting, vec![]).await;
   let (_root, settings) = settings(at);
   let units = Units::new(&settings).expect("the units are named");
-  let held = card::hold(&units.arbiter, &settings.demands_folder(), &asking(), &mut |_| {}).await;
+  let held = hold(&units.arbiter, &settings.demands_folder(), &asking(), &mut |_| {}).await;
 
   assert!(held.is_err(), "a refusal of the master's ends the wait: {held:?}");
   assert_eq!(*stand.given.lock().unwrap(), [101]);

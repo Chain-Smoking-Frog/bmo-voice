@@ -42,23 +42,6 @@ spoken:
     - 니다
   # The one sentence closing a script its web addresses were taken out of: in a casual line, in a polite
   # line, and in a line holding English and no Korean.
-  # Runs said in one breath, each as its reading spelled part by part and then as it is written for the voice: the
-  # decimal point tensed and its final consonant carried onto the figure after it, letter names run together; a
-  # number's own words kept as they are spelled, with nothing carried onto the figure or the unit after them; and a
-  # number too long for one breath, broken after its hundreds with its counter written onto its last run. The model
-  # that writes a line's spoken words is shown them as examples.
-  sounded:
-    - [오점오, 오쩌모]
-    - [칠점이, 칠쩌미]
-    - [영점오점오, 영쩌모쩌모]
-    - [구십구점오, 구십구쩌모]
-    - [십이 퍼센트, 십이퍼센트]
-    - [삼십일점오 퍼센트, 삼십일쩌모퍼센트]
-    - [브이엘엘엠, 브이에레렘]
-    - [유알엘, 유아렐]
-    - [삼천오백십 번, 삼천오백 십번]
-    - [삼천오백이십삼 번, 삼천오백 이십삼번]
-    - [만이천삼백사십오 개, 만이천삼백 사십오개]
   attached: "주소는 첨부했어."
   attached_polite: "주소는 첨부했어요."
   attached_english: "I've attached the link."

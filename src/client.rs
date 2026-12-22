@@ -11,10 +11,9 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 use crate::wire::{
-  Briefing, Encoding, Event, EventQuery, Health, HearingCorrection, NewBriefing, NewEncoding,
-  NewHearingCorrection, NewScriptReading, NewSpokenConversion, NewSynthesis, NewTranscription,
-  NewVoiceName, Page, PageQuery, ScriptReading, SpokenConversion, Synthesis, Transcription, Voice,
-  VoiceName, VoiceServer, WireError,
+  Briefing, Health, HearingCorrection, NewBriefing, NewHearingCorrection, NewScriptReading,
+  NewSpokenConversion, NewSynthesis, NewTranscription, NewVoiceName, Page, PageQuery, ScriptReading,
+  SpokenConversion, Synthesis, Transcription, Voice, VoiceName, VoiceServer, WireError,
 };
 
 /// The query of a route that takes none.
@@ -156,11 +155,6 @@ impl VoiceClient {
     self.get(&["health"], &NO_QUERY).await
   }
 
-  /// `GET /events`, as a page.
-  pub async fn events(&self, query: &EventQuery) -> Called<Page<Event>> {
-    self.get(&["events"], query).await
-  }
-
   /// `GET /voices`.
   pub async fn voices(&self, query: &PageQuery) -> Called<Page<Voice>> {
     self.get(&["voices"], query).await
@@ -229,11 +223,6 @@ impl VoiceClient {
     self.get(&["briefings", &briefing_id.to_string()], &NO_QUERY).await
   }
 
-  /// `POST /encodings`.
-  pub async fn create_encoding(&self, asked: &NewEncoding) -> Called<Encoding> {
-    self.send(Method::POST, &["encodings"], asked).await
-  }
-
   /// `POST /script-readings`.
   pub async fn read_script(&self, asked: &NewScriptReading) -> Called<ScriptReading> {
     self.send(Method::POST, &["script-readings"], asked).await
@@ -244,19 +233,9 @@ impl VoiceClient {
     self.send(Method::POST, &["spoken-conversions"], asked).await
   }
 
-  /// `GET /voice-names`.
-  pub async fn voice_names(&self, query: &PageQuery) -> Called<Page<VoiceName>> {
-    self.get(&["voice-names"], query).await
-  }
-
   /// `PUT /voice-names/{written}`.
   pub async fn set_voice_name(&self, written: &str, asked: &NewVoiceName) -> Called<VoiceName> {
     self.send(Method::PUT, &["voice-names", written], asked).await
-  }
-
-  /// `DELETE /voice-names/{written}`.
-  pub async fn remove_voice_name(&self, written: &str) -> Called<()> {
-    self.delete(&["voice-names", written]).await
   }
 
   /// `GET /hearing-corrections`.

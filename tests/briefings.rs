@@ -117,7 +117,7 @@ address = "http://[::1]:9"
   let db = bmo_voice::store::connect(&settings.database, 4).await.expect("the store opens");
 
   bmo_voice::store::migrate(&db).await.expect("the store migrates");
-  let voices = settings.voices_folder();
+  let voices = settings.voice_folder().join("voices");
   let outside = scratch.root.join("elsewhere").join("voice-a");
 
   let unreached = std::net::SocketAddr::from((std::net::Ipv6Addr::LOCALHOST, 9));
@@ -383,7 +383,7 @@ async fn a_full_reading_names_its_line_keeps_it_and_the_page_narrows_to_it() {
 async fn a_retired_voice_is_listed_as_such_and_never_spoken() {
   let scratch = Scratch::new().await;
   let served = served(&scratch).await;
-  let fish = served.context.settings.voices_folder().join("voice-d");
+  let fish = served.context.settings.voice_folder().join("voices").join("voice-d");
 
   std::fs::create_dir_all(&fish).expect("the fish voice's folder is made");
   std::fs::write(fish.join("voice.toml"), "engine = \"fish-s2-pro\"\n").expect("the voice is declared");
@@ -859,7 +859,7 @@ async fn a_briefing_whose_voice_is_gone_as_it_is_taken_up_ends_failed_and_is_tol
 async fn a_voice_whose_engine_file_does_not_read_is_refused_naming_it_and_no_engine_is_guessed() {
   let scratch = Scratch::new().await;
   let served = served(&scratch).await;
-  let file = served.context.settings.voices_folder().join("voice-b/voice.toml");
+  let file = served.context.settings.voice_folder().join("voices").join("voice-b/voice.toml");
 
   std::fs::write(&file, "engine = [").expect("the file is spoiled");
 

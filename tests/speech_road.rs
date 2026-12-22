@@ -105,7 +105,7 @@ async fn speech_api(answers: Answers) -> (Arc<Api>, SocketAddr) {
 
 /// A voice `name` of the table whose folder holds `declaration` as its `voice.toml`.
 pub(crate) async fn voice(context: &Context, name: &str, declaration: &str) {
-  let folder: PathBuf = context.settings.voices_folder().join(name);
+  let folder: PathBuf = context.settings.voice_folder().join("voices").join(name);
 
   std::fs::create_dir_all(&folder).expect("the voice folder is made");
   std::fs::write(folder.join("voice.toml"), declaration).expect("the voice is declared");
@@ -314,13 +314,6 @@ fn a_voice_of_another_engine_has_no_speech_api_and_says_so() {
     language: "ko".to_owned(),
     set_at: 0,
     checkpoint: folder.to_string_lossy().into_owned(),
-    reference: String::new(),
-    cfg: 0.0,
-    steps: 0,
-    style: String::new(),
-    seed: 0,
-    prompts: vec![],
-    by_sentence: false,
   };
 
   assert_eq!(
@@ -369,10 +362,11 @@ async fn the_install_script_brings_a_speech_voice_in_by_its_declaration_alone() 
 
   assert!(added.status.success(), "{}", String::from_utf8_lossy(&added.stderr));
 
-  let kept: Vec<_> = std::fs::read_dir(served.context.settings.voices_folder().join("voice-given"))
-    .expect("the voice's folder stands")
-    .map(|entry| entry.expect("an entry").file_name())
-    .collect();
+  let kept: Vec<_> =
+    std::fs::read_dir(served.context.settings.voice_folder().join("voices").join("voice-given"))
+      .expect("the voice's folder stands")
+      .map(|entry| entry.expect("an entry").file_name())
+      .collect();
 
   assert_eq!(kept, ["voice.toml"]);
 
@@ -447,7 +441,7 @@ async fn the_install_declarations_voice_step_installs_bmo_as_a_speech_voice() {
   }
 
   let kept: toml::Value = toml::from_str(
-    &std::fs::read_to_string(served.context.settings.voices_folder().join("bmo/voice.toml"))
+    &std::fs::read_to_string(served.context.settings.voice_folder().join("voices").join("bmo/voice.toml"))
       .expect("the voice stands"),
   )
   .expect("it reads");

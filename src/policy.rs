@@ -66,7 +66,6 @@ pub struct ClockSpans {
   pub transcription_seconds: u64,
   /// How long one call to reach a line's node may take.
   pub node_answer_seconds: u64,
-  /// How long a line on its node may stand still.
   /// How long a speech API may take to answer a line's first sound, and each piece after it.
   pub speech_answer_seconds: u64,
   /// How long a line whose name table did not answer waits after its first try that failed, doubled after each one

@@ -5,7 +5,7 @@
 use std::path::Path;
 
 use futures_util::StreamExt;
-use reqwest::{Method, StatusCode};
+use reqwest::StatusCode;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -358,29 +358,26 @@ async fn list<T: DeserializeOwned>(
   path: &str,
   what: &str,
 ) -> Result<T, Unspoken> {
-  let (status, body) = answered(clocks, address, Some(node), None, Method::GET, path, None).await?;
+  let (status, body) = answered(clocks, address, node, path).await?;
 
   serde_json::from_slice(&body).map_err(|why| {
     unanswered(format!("the speech API at {address} answered {status} with no list of {what}: {why}"))
   })
 }
 
-// The status and the body of the API's 2xx answer to one call, within the speech answer's clock.
+// The status and the body of the 2xx answer of the server on a node to one read, within the speech answer's clock.
 async fn answered(
   clocks: &Clocks,
   address: &str,
-  node: Option<&NodeShell>,
-  key: Option<&str>,
-  method: Method,
+  node: &NodeShell,
   path: &str,
-  body: Option<Value>,
 ) -> Result<(StatusCode, Vec<u8>), Unspoken> {
   let url = format!("{}{path}", address.trim_end_matches('/'));
   let asked = async {
-    let (status, body) = match node {
-      Some(shell) => through_node(shell, address, &url, method, body).await?,
-      None => over_http(address, &url, key, method, body).await?,
-    };
+    let (status, body) = node::speech_on_node(node, "GET", &url, None)
+      .await
+      .map_err(|why| silent(address, why))?;
+    let status = StatusCode::from_u16(status).map_err(|why| silent(address, why))?;
 
     Ok((status, said_well(address, status, body)?))
   };
@@ -395,50 +392,4 @@ async fn answered(
 
 fn silent(address: &str, why: impl std::fmt::Display) -> Unspoken {
   unanswered(format!("the speech API at {address} did not answer: {why}"))
-}
-
-// One call from this machine, the key its bearer.
-async fn over_http(
-  address: &str,
-  url: &str,
-  key: Option<&str>,
-  method: Method,
-  body: Option<Value>,
-) -> Result<(StatusCode, Vec<u8>), Unspoken> {
-  let client = road_client(address).map_err(|why| unanswered(why.to_string()))?;
-  let mut request = client.request(method, url);
-
-  if let Some(body) = body {
-    request = request.json(&body);
-  }
-
-  if let Some(key) = key {
-    request = request.bearer_auth(key);
-  }
-
-  let answer = request.send().await.map_err(|why| silent(address, why))?;
-  let status = answer.status();
-  let body = answer
-    .bytes()
-    .await
-    .map_err(|why| unanswered(format!("the speech API at {address} broke off its answer: {why}")))?;
-
-  Ok((status, body.to_vec()))
-}
-
-// One call through the shell of the node the API stands on.
-async fn through_node(
-  shell: &NodeShell,
-  address: &str,
-  url: &str,
-  method: Method,
-  body: Option<Value>,
-) -> Result<(StatusCode, Vec<u8>), Unspoken> {
-  let body = body.map(|body| node::Sent::json(&body));
-  let (status, body) = node::speech_on_node(shell, method.as_str(), url, body)
-    .await
-    .map_err(|why| silent(address, why))?;
-  let status = StatusCode::from_u16(status).map_err(|why| silent(address, why))?;
-
-  Ok((status, body))
 }

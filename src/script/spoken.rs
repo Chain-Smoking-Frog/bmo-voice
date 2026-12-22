@@ -37,10 +37,6 @@ const HELD_CLOSE: char = '\u{E011}';
 // Where a web address stood in a line, until the line is closed round the gap it leaves.
 const ADDRESS_MARK: char = '\u{E005}';
 
-/// Korean letters as a regular expression's class body: the syllables and the compatibility consonants and
-/// vowels.
-pub(crate) const HANGUL: &str = "가-힣ㄱ-ㅎㅏ-ㅣ";
-
 /// Whether a text holds a Korean letter: a syllable, or a compatibility consonant or vowel.
 pub(crate) fn holds_korean(text: &str) -> bool {
   text
@@ -768,36 +764,6 @@ pub fn standing_particle(text: &str) -> Option<&'static str> {
       .is_some_and(|after| !after.chars().next().is_some_and(is_syllable))
   })
 }
-
-/// The Hangul syllables standing on the end of a word: what a particle, a copula or a Korean word is written as onto
-/// whatever comes before it, and nothing where the word ends otherwise.
-pub fn hangul_tail(word: &str) -> &str {
-  let stood_on = word
-    .chars()
-    .rev()
-    .take_while(|character| is_syllable(*character))
-    .map(char::len_utf8)
-    .sum::<usize>();
-
-  &word[word.len() - stood_on..]
-}
-
-/// A word of a line that is a spelling of another language's letters with Korean written onto its end: that spelling,
-/// and what stands on it. None where the Korean closes the word whole, where what stands before it holds no letter of
-/// another script, or where it holds less than two characters, since a row keyed to so little matches a letter of any
-/// word and `11월` is a spelling of its own (`docs/boundary-api.md`, 「How the engine derives the spoken words」).
-pub fn spelling_of(word: &str) -> Option<(&str, &str)> {
-  let tail = hangul_tail(word);
-  let spelling = &word[..word.len() - tail.len()];
-
-  (!tail.is_empty()
-    && spelling.chars().count() >= SHORTEST_SPELLING
-    && spelling.chars().any(|character| character.is_alphabetic() && !is_syllable(character)))
-  .then_some((spelling, tail))
-}
-
-// How few characters a spelling must hold to be a row's key.
-const SHORTEST_SPELLING: usize = 2;
 
 /// Every way a run of Hangul syllables written onto something else may be spelled once a particle it opens with is
 /// fitted to how that is said: the run with each form of that particle, or the run alone where it opens with none.

@@ -16,21 +16,6 @@ use sea_orm_migration::prelude::*;
 /// The table the store's migrations keep the record of what ran in.
 pub const MIGRATIONS_TABLE: &str = "voice_migrations";
 
-/// Every table the store's migrations make, beside the record of what ran.
-pub const OWN_TABLES: [&str; 11] = [
-  "voices",
-  "voice_names",
-  "voice_name_seeds",
-  "voice_nodes",
-  "voice_briefings",
-  "voice_syntheses",
-  "voice_transcriptions",
-  "voice_encodings",
-  "voice_events",
-  "voice_prints",
-  "voice_hearing_corrections",
-];
-
 /// The migration that makes the schema whole.
 pub const BASELINE: &str = m20261124_000001_baseline::NAME;
 

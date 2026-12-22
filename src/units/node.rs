@@ -22,7 +22,7 @@ pub struct Target {
   pub role: Option<String>,
 }
 
-/// An ssh node by its host, port, account, key and shell, or a hub node through its hub by the hub's address, its
+/// An ssh node by its host, port and shell, or a hub node through its hub by the hub's address, its
 /// token file and the agent the node attaches as.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "lowercase")]
@@ -30,9 +30,6 @@ pub enum Reach {
   Ssh {
     host: String,
     port: u16,
-    user: String,
-    #[serde(rename = "keyPath")]
-    key_path: Option<String>,
     shell: Option<String>,
     /// The same login laid out as `ssh` arguments ahead of the command.
     #[serde(rename = "sshArgs", default)]

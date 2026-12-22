@@ -283,18 +283,9 @@ async fn granted(
 }
 
 /// A card held for a line: a demand asked and waited on until it is granted, each reason it waits on handed to
-/// `waiting` as it changes. Only a refusal of the master's ends it short of a card.
-pub async fn hold(
-  arbiter: &Arbiter,
-  ledger: &Path,
-  ask: &Ask,
-  waiting: &mut (dyn FnMut(&str) + Send),
-) -> Result<Held, String> {
-  hold_shared(arbiter, ledger, &Shared::default(), ask, waiting).await
-}
-
-/// A card held for a line as `hold` does, or the card another line of `shared` holds where this line's demand is not
-/// granted at once; that demand is then given back. Whichever it is, the line ends it with `Shared::leave`.
+/// `waiting` as it changes, or the card another line of `shared` holds where this line's demand is not granted at
+/// once; that demand is then given back. Only a refusal of the master's ends it short of a card. Whichever card it is,
+/// the line ends it with `Shared::leave`.
 pub async fn hold_shared(
   arbiter: &Arbiter,
   ledger: &Path,

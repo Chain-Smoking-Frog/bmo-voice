@@ -50,10 +50,10 @@ const FOLLOW_SECONDS: i64 = 10;
 // The most sound one command carries, well inside the 8 MiB a hub node's hub lets one command say (base64 writes four
 // bytes for every three), and the most of it in one line.
 const SLICE_BYTES: u64 = 4 * 1024 * 1024;
+const LINE_BYTES: u64 = 256 * 1024;
 // The most bytes a hub node's command carries on its standing input: they go in one environment variable as base64,
 // which Linux holds to 128 KiB. A larger body goes up as a file.
 const HUB_INPUT_MOST: usize = 72 * 1024;
-const LINE_BYTES: u64 = 256 * 1024;
 
 // ssh reports its own failure to connect, log in or keep the channel as this; every other code is the command's.
 const SSH_FAILED: i32 = 255;
@@ -268,7 +268,7 @@ pub fn span(span: Duration) -> String {
 /// list, a node that cannot be reached as it stands, a node its role reserves for other services, and a node service
 /// that does not answer within its clock are all the node out of reach.
 pub async fn node_shell(units: &Units, name: String, clocks: &Clocks) -> Result<NodeShell, NodeError> {
-  let service_within = clocks.node_service;
+  let service_within = clocks.node_answer;
   let silent =
     || unreachable(format!("the node service did not answer for {name} within {}", span(service_within)));
   let target = clocks

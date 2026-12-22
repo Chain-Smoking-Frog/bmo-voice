@@ -176,9 +176,7 @@ pub struct Clocks {
   pub caller_gone: Duration,
   /// How long a transcription may take from its turn coming.
   pub transcription: Duration,
-  /// How long the node service may take to say how a voice node is reached.
-  pub node_service: Duration,
-  /// How long one command on a voice node may take.
+  /// How long the node service may take to say how a voice node is reached, and one command on the node may take.
   pub node_answer: Duration,
   /// How long a speech API may take to answer a line.
   pub speech_answer: Duration,
@@ -238,7 +236,6 @@ impl Default for Clocks {
     Self {
       caller_gone: Duration::from_secs(spans.caller_gone_seconds),
       transcription: Duration::from_secs(spans.transcription_seconds),
-      node_service: Duration::from_secs(spans.node_answer_seconds),
       node_answer: Duration::from_secs(spans.node_answer_seconds),
       speech_answer: Duration::from_secs(spans.speech_answer_seconds),
       names: Retries {
