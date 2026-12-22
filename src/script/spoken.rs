@@ -419,7 +419,7 @@ fn single_end(text: &[char], start: usize, mark: char, apart: &impl Fn(char) -> 
 }
 
 // The words of one line with its inline marks taken off: emphasis, strike-through and spoilers dropped, a
-// link or a picture said by its words, code kept as code for the gate, and every web address taken out and
+// link or a picture said by its words, code kept marked as code, and every web address taken out and
 // counted.
 fn spoken_inline(line: &str, taken: &mut usize) -> String {
   let mut tokens: Vec<String> = vec![];
