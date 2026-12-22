@@ -117,7 +117,7 @@ enum Word {
   },
 }
 
-// How often a transcription or a briefing still going is looked at again.
+// How often a briefing still going is looked at again.
 const LOOK_AGAIN: Duration = Duration::from_millis(500);
 
 // The service's client, at its own address and with its token as the settings name them.
@@ -135,14 +135,13 @@ async fn listen(
   json: bool,
 ) -> Result<(), String> {
   let client = connect(settings)?;
-  let mut held = client
-    .create_transcription(&NewTranscription { language, files })
-    .await
-    .map_err(|why| why.to_string())?;
-  while held.state == "waiting" || held.state == "running" {
-    tokio::time::sleep(LOOK_AGAIN).await;
-    held = client.transcription(held.id).await.map_err(|why| why.to_string())?;
-  }
+  // One call held open until the end, so a command that is stopped ends its transcription.
+  let asked = NewTranscription {
+    language,
+    files,
+    wait: true,
+  };
+  let held = client.create_transcription(&asked).await.map_err(|why| why.to_string())?;
 
   if held.state != "done" {
     return Err(format!("transcription {} ended {}", held.id, held.state));

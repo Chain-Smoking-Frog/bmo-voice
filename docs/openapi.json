@@ -2685,6 +2685,11 @@
             "items": {
               "type": "string"
             }
+          },
+          "wait": {
+            "type": "boolean",
+            "description": "Whether the call is answered once the transcription ends, which closing the call ends at once; answered as it is\ntaken in otherwise.",
+            "default": false
           }
         },
         "required": [

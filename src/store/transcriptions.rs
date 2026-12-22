@@ -3,7 +3,7 @@
 
 use sea_orm::{DatabaseConnection, QueryResult, Value};
 
-use super::{StoreError, one, run};
+use super::{StoreError, all, one, run};
 use crate::wire::Transcription;
 
 /// One row as the table keeps it.
@@ -77,6 +77,22 @@ pub async fn set_running(db: &DatabaseConnection, id: i64) -> Result<(), StoreEr
   .await?;
 
   Ok(())
+}
+
+/// Every transcription still `waiting` or `running` set `failed`, answered as it then stands, oldest first.
+pub async fn fail_unfinished(db: &DatabaseConnection) -> Result<Vec<Row>, StoreError> {
+  let rows = all(
+    db,
+    r#"UPDATE "voice_transcriptions" SET "state" = 'failed' WHERE "state" IN ('waiting', 'running')
+       RETURNING "id", "language", "state", "text", "created_at""#,
+    Vec::new(),
+  )
+  .await?;
+  let mut rows = rows.iter().map(row_of).collect::<Result<Vec<_>, _>>()?;
+
+  rows.sort_by_key(|row| row.id);
+
+  Ok(rows)
 }
 
 /// A transcription's state and what was heard.

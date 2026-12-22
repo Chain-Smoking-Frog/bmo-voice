@@ -38,6 +38,13 @@ pub async fn serve() -> Result<(), String> {
     Ok(taken) => eprintln!("voice-server: took up {taken} lines an earlier process left unspoken"),
     Err(why) => eprintln!("voice-server: the lines an earlier process left were not read: {why}"),
   }
+  match crate::http::fail_left_transcriptions(&served.context, &served.events).await {
+    Ok(0) => {}
+    Ok(left) => eprintln!("voice-server: failed {left} transcriptions an earlier process left unended"),
+    Err(why) => {
+      eprintln!("voice-server: the transcriptions an earlier process left were not failed: {why}")
+    }
+  }
   let listener = tokio::net::TcpListener::bind(&served.context.settings.listen)
     .await
     .map_err(|why| format!("{} could not be listened on: {why}", served.context.settings.listen))?;
@@ -46,7 +53,8 @@ pub async fn serve() -> Result<(), String> {
 
   let events = served.events.clone();
 
-  // Asked to stop, the service ends every event stream and then waits for the calls it is answering.
+  // Asked to stop, the service ends every event stream and every transcription, and then waits for the calls it is
+  // answering.
   // Both roads answer this router: the address configured, and the machine's socket beside its port.
   bmo_app_transport::serving(listener, router(served))
     .with_graceful_shutdown(async move {

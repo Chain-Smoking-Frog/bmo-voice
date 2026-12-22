@@ -418,6 +418,10 @@ pub struct Transcription {
 pub struct NewTranscription {
   pub language: String,
   pub files: Vec<String>,
+  /// Whether the call is answered once the transcription ends, which closing the call ends at once; answered as it is
+  /// taken in otherwise.
+  #[serde(default)]
+  pub wait: bool,
 }
 
 /// One speaker encoding.

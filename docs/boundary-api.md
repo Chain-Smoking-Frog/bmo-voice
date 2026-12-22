@@ -538,16 +538,18 @@ voice grants nothing: the engine keeps keys and prints and no permission, and a 
 
 | Route | Body | Answer |
 |---|---|---|
-| `POST /transcriptions` | `language`, `files` | 201, the transcription |
+| `POST /transcriptions` | `language`, `files`, `wait?` | 201, the transcription |
 | `GET /transcriptions/{transcriptionId}` | | one transcription |
 
 - **A transcription:** `id`, `language`, `state`, `text` (null until done) and `createdAt`. Its state is
   `waiting`, `running`, `done` or `failed`.
 - **`files` are paths on the engine's own machine,** one or more, in the order their words are answered. A
   language other than `ko` or `en` is answered 400 `bad-request`.
-- **The answer is immediate,** state `waiting`; the transcription runs apart and ends `done`, with `text`
+- **The answer is immediate,** state `waiting`, without `wait`; the transcription runs apart and ends `done`, with `text`
   holding one file's words to a line in the order given, or `failed`. The end is published as
   `transcription.ended`.
+- **With `wait` true the answer comes at the end,** the ended transcription. Closing the call ends it at once,
+  waiting or running, as `failed`; the call holds it, so it has no caller's clock.
 - **One runs at a time,** in the order taken in: a transcription is `waiting` until its turn comes and `running`
   from then.
 - **A caller reads its transcription** by `GET /transcriptions/{transcriptionId}`; taking it in and each read of one
@@ -555,6 +557,8 @@ voice grants nothing: the engine keeps keys and prints and no permission, and a 
   running.
 - **A running one is bounded:** one not heard within `transcription_seconds`, 1800, of its turn fails.
 - **A failed one's reason** stands in the service's journal. Ending a running one kills the transcriber's processes.
+- **A service asked to stop fails every one not ended,** and a service starting fails those an earlier process left
+  `waiting` or `running`: no row keeps its files.
 
 ## Encodings
 
@@ -859,7 +863,7 @@ declares the nouns `listen`, `brief` and `brief-attach` when asked `nouns`, so t
 | Word | What it does |
 |---|---|
 | `nouns` | answers `listen`, `brief` and `brief-attach`, one a line |
-| `listen <file>…` | asks `POST /transcriptions` for the files in `--language` and waits for it to end, however long it takes; prints what was heard, or the transcription as JSON with `--json` |
+| `listen <file>…` | asks `POST /transcriptions` with `wait` for the files in `--language`, so stopping the command ends the transcription, and waits for it to end, however long it takes; prints what was heard, or the transcription as JSON with `--json` |
 | `brief` | asks `POST /briefings` for a line spoken in `--voice` for the room `--chat`, of kind `--kind` (`summary`, `full` or `speech`), with `--text`, and optional `--spoken`, `--title`, `--emotion`, `--message` and `--plays`; waits for the engine to speak it, however long it takes, then prints its id, or the briefing as JSON with `--json`; one that ends `failed` ends 1 naming the briefing twice over and the engine's sentence for why it was never voiced, and one that ends `stopped` says it was stopped |
 | `brief-attach <document> <file> [voice]` | speaks the text the file holds as a document's narration and attaches its sound to that document of the archive for the account or unit the calling program acts for, waiting at most `--within` minutes for the synthesis (「Narrating a document」) |
 | `health` | asks the service the settings name for `GET /health`, with its token, and exits 0 where it answers ready, 1 where it answers otherwise or nothing listens; it waits for the answer however long it takes |

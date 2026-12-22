@@ -16,7 +16,7 @@ use axum::routing::{get, post, put};
 use axum::{Json, Router};
 use futures_util::stream::{self, StreamExt};
 use serde::de::DeserializeOwned;
-use tokio::sync::broadcast;
+use tokio::sync::{broadcast, oneshot};
 use tokio_util::sync::CancellationToken;
 use tower::ServiceExt;
 use tower_http::services::ServeFile;
@@ -1499,39 +1499,88 @@ async fn create_transcription(
     return Err(Refused::bad_request("a transcription takes at least one file"));
   }
 
+  // Dropped with this call, as its connection closes, which ends the transcription it asked for.
+  let left = CancellationToken::new();
+  let held = left.clone().drop_guard();
+  let wait = asked.wait;
+  let (taken, row) = oneshot::channel();
+  // The row is written by the task that hears it, so a call dropped meanwhile leaves no row without one.
+  let ending =
+    tokio::spawn(take_down(Arc::clone(&served.context), served.events.clone(), asked, left, taken));
+  let lost = |what: &str| Refused::new(StatusCode::INTERNAL_SERVER_ERROR, "failed", what.to_owned());
+  let taken_in = row.await.map_err(|_| lost("the transcription was not taken in"))??;
+  let answered = if wait {
+    ending
+      .await
+      .ok()
+      .flatten()
+      .ok_or_else(|| lost("the transcription's end could not be read"))?
+  } else {
+    // The call is answered now; its end no longer ends the transcription.
+    held.disarm();
+    taken_in
+  };
+
+  Ok((StatusCode::CREATED, Json(answered)).into_response())
+}
+
+// One transcription taken in, told to its call, and taken down.
+async fn take_down(
+  context: Arc<Context>,
+  events: Events,
+  asked: NewTranscription,
+  left: CancellationToken,
+  taken: oneshot::Sender<Result<Transcription, StoreError>>,
+) -> Option<Transcription> {
   let at = crate::now_ms();
-  let id = store::transcriptions::insert(&served.context.db, &asked.language, at).await?;
-  let transcription = Transcription {
+  let id = match store::transcriptions::insert(&context.db, &asked.language, at).await {
+    Ok(id) => id,
+    Err(why) => {
+      let _ = taken.send(Err(why));
+      return None;
+    }
+  };
+
+  // A call that waits holds its transcription by its connection, and has no caller's clock.
+  if !asked.wait {
+    context.transcription_reads.read(id, context.clocks.now());
+  }
+
+  // A call already gone takes no row, and its signal ends the transcription below.
+  let _ = taken.send(Ok(Transcription {
     id,
     language: asked.language.clone(),
     state: "waiting".to_owned(),
     text: None,
     created_at: at,
-  };
-  served.context.transcription_reads.read(id, served.context.clocks.now());
+  }));
 
-  let context = Arc::clone(&served.context);
-  let events = served.events.clone();
-  let language = asked.language;
-  let files = asked.files;
-
-  tokio::spawn(transcribe(context, events, id, language, files));
-
-  Ok((StatusCode::CREATED, Json(transcription)).into_response())
+  transcribe(&context, events, id, asked, left).await
 }
 
-// One transcription taken down in its turn, unless its caller's clock comes first, which drops its hearing where it
-// stands; its state and the event of its end told as it comes.
-async fn transcribe(context: Arc<Context>, events: Events, id: i64, language: String, files: Vec<String>) {
+// One transcription taken down in its turn, unless its call closes, the service is asked to stop or its caller's clock
+// comes first, which drops its hearing where it stands; its state and the event of its end told as it comes. Answers
+// it as it ended.
+async fn transcribe(
+  context: &Context,
+  events: Events,
+  id: i64,
+  asked: NewTranscription,
+  left: CancellationToken,
+) -> Option<Transcription> {
   // Held until the end is written, so the next one does not run while this row still says `running`.
   let mut turn = None;
   let heard = tokio::select! {
     biased;
-    () = caller_gone(&context.clocks, &context.transcription_reads, id) => Err(gone(&context.clocks)),
+    () = left.cancelled() => Err("its caller closed the call".to_owned()),
+    () = events.stopped() => Err("the service is stopping".to_owned()),
+    () = caller_gone(&context.clocks, &context.transcription_reads, id), if !asked.wait => {
+      Err(gone(&context.clocks))
+    }
     heard = async {
-      // The first await, so the turns are waited for in the order the transcriptions were set running.
+      // The first await once taken in, so the turns are waited for in that order.
       turn = Some(context.transcribing.lock().await);
-      hear(&context, id, &language, &files).await
+      hear(context, id, &asked.language, &asked.files).await
     } => heard,
   };
   let (state, text) = match heard {
@@ -1551,12 +1600,29 @@ async fn transcribe(context: Arc<Context>, events: Events, id: i64, language: St
   context.transcription_reads.forget(id);
 
   let Ok(Some(row)) = store::transcriptions::get(&context.db, id).await else {
-    return;
+    return None;
   };
+  let ended = row.transcription();
 
-  if let Err(why) = writing.record(TRANSCRIPTION_ENDED, &row.transcription()).await {
+  if let Err(why) = writing.record(TRANSCRIPTION_ENDED, &ended).await {
     eprintln!("voice: transcription {id}'s end was not published: {why}");
   }
+
+  Some(ended)
+}
+
+/// Every transcription a stopped process left unended failed and told (docs/boundary-api.md, 「Transcriptions」): no
+/// row keeps its files, so none is heard again. Answers how many there were.
+pub async fn fail_left_transcriptions(context: &Context, events: &Events) -> Result<usize, StoreError> {
+  let writing = events.write().await;
+  let left = store::transcriptions::fail_unfinished(&context.db).await?;
+
+  for row in &left {
+    eprintln!("voice: transcription {} failed: an earlier process left it unended", row.id);
+    writing.record(TRANSCRIPTION_ENDED, &row.transcription()).await?;
+  }
+
+  Ok(left.len())
 }
 
 // What was heard of a transcription whose turn has come, within the transcription's clock.

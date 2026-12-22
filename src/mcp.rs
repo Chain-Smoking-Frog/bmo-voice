@@ -215,6 +215,7 @@ pub fn tools() -> Vec<VoiceTool> {
         let transcription = NewTranscription {
           language: asked.language,
           files: asked.files,
+          wait: false,
         };
 
         client.create_transcription(&transcription).await

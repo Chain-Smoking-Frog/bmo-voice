@@ -153,7 +153,8 @@ flowchart TD
 
 ### `voice_transcriptions`
 
-One row per set of sound files handed to the transcriber.
+One row per set of sound files handed to the transcriber. The files are not kept, so a service starting sets every row
+still `waiting` or `running` to `failed`.
 
 | Column | What it holds |
 |---|---|
