@@ -59,7 +59,7 @@ import threading
 import time
 import tomllib
 import urllib.parse
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -69,7 +69,8 @@ import soxr
 
 from card_turn import CardTurn
 from intonation import widened
-from level import levelled
+from effect import Speaker
+from level import Leveller, levelled
 from narrator import Narrator
 
 MODEL = "supertonic-rvc"
@@ -1377,13 +1378,13 @@ def handler(service: Service):
                     return False
 
                 try:
-                    return self.stream(line, format, began, deadline)
+                    return self.stream(line, voice, format, began, deadline)
                 finally:
                     service.narrator.drop(line)
             finally:
                 service.narrated_line_done()
 
-        def stream(self, line, format: str, began: float, deadline: float) -> bool:
+        def stream(self, line, voice: Voice, format: str, began: float, deadline: float) -> bool:
             asked = time.monotonic()
 
             def waited_out() -> bool:
@@ -1421,23 +1422,40 @@ def handler(service: Service):
             self.end_headers()
 
             cut, blocks = False, 0
+            speaker = None
+            leveller = Leveller(voice.reading.gain_db, READ_RATE)
             writer = writer_class(self.wfile)
             resampled = soxr.ResampleStream(READ_RATE, writer.rate, 1, dtype="float32")
 
             try:
+                if voice.effect is not None:
+                    speaker = Speaker(READ_RATE, **asdict(voice.effect))
+
                 while event is not None and event[0] == "block":
-                    writer.sound(resampled.resample_chunk(np.frombuffer(event[1], dtype="<f4")))
+                    samples = np.frombuffer(event[1], dtype="<f4")
+
+                    if speaker is not None:
+                        samples = speaker.feed(samples)
+
+                    writer.sound(resampled.resample_chunk(leveller.feed(samples)))
                     blocks += 1
                     # A card given up for good would leave the line waiting with no end.
                     event = line.take(lambda: not service.card_allowed or self.caller_gone())
 
                 if event is not None and event[0] == "end":
-                    writer.sound(resampled.resample_chunk(np.zeros(0, dtype=np.float32), last=True))
+                    if speaker is not None:
+                        writer.sound(resampled.resample_chunk(leveller.feed(speaker.finish())))
+
+                    writer.sound(resampled.resample_chunk(leveller.finish(), last=True))
                     writer.finish()
                 else:
                     cut = True
-            except OSError:
+            except OSError as failure:
+                journal(f"a read line broke: {failure}")
                 cut = True
+            finally:
+                if speaker is not None:
+                    speaker.close()
 
             if cut:
                 self.close_connection = True

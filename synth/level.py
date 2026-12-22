@@ -46,6 +46,42 @@ def levelled(audio: np.ndarray, rate: int) -> np.ndarray:
     return made
 
 
+# What the streamed limiter sees to each side of a block, more than the limiter's own reach.
+OVERLAP_S = 0.01
+
+
+class Leveller:
+    """One gain and the limiter over a line that streams: `feed` answers the samples ready so far, `finish` the rest,
+    and both together are what the whole line would be made at once."""
+
+    def __init__(self, gain_db: float, rate: int) -> None:
+        self.gain = np.float32(10 ** (gain_db / 20))
+        self.rate = rate
+        self.overlap = round(rate * OVERLAP_S)
+        self.before = np.zeros(0, dtype=np.float32)
+        self.pending = np.zeros(0, dtype=np.float32)
+
+    def feed(self, samples: np.ndarray) -> np.ndarray:
+        self.pending = np.concatenate((self.pending, np.asarray(samples, dtype=np.float32) * self.gain))
+
+        return self._made(len(self.pending) - self.overlap)
+
+    def finish(self) -> np.ndarray:
+        return self._made(len(self.pending))
+
+    def _made(self, ready: int) -> np.ndarray:
+        if ready <= 0:
+            return np.zeros(0, dtype=np.float32)
+
+        seen = np.concatenate((self.before, self.pending))
+        start = len(self.before)
+        made = _limited(seen, self.rate)[start:start + ready]
+        self.before = seen[max(0, start + ready - self.overlap):start + ready]
+        self.pending = self.pending[ready:]
+
+        return made
+
+
 def _limited(audio: np.ndarray, rate: int) -> np.ndarray:
     """A look-ahead peak limiter: the gain each sample needs, held over twice the window it is then smoothed over,
     so the smoothed gain is nowhere more than a sample needs."""

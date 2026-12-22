@@ -49,6 +49,7 @@ SERVER = HERE.parent / "synth" / "voice-speech.py"
 sys.path.insert(0, str(HERE.parent / "synth"))
 
 import card_turn  # noqa: E402
+import effect  # noqa: E402
 import intonation  # noqa: E402
 import level  # noqa: E402
 
@@ -668,6 +669,69 @@ class Arbiter:
         return Handler
 
 
+class StreamedSoundTest(unittest.TestCase):
+    RATE = 44_100
+    BLOCK = 22_528
+
+    def line(self) -> np.ndarray:
+        """Silence, a voiced stretch, a faint high hiss and silence: a second and a half."""
+        t = np.arange(self.RATE // 2) / self.RATE
+        voiced = 0.3 * np.sin(2 * np.pi * 220 * t)
+        hiss = 0.005 * np.sin(2 * np.pi * 6000 * t)
+
+        return np.concatenate((np.zeros(self.RATE // 4), voiced, np.zeros(self.RATE // 4), hiss,
+                               np.zeros(self.RATE // 4))).astype(np.float32)
+
+    def through(self, made, sound: np.ndarray, block: int) -> np.ndarray:
+        parts = [made.feed(sound[at:at + block]) for at in range(0, len(sound), block)]
+
+        return np.concatenate([*parts, made.finish()])
+
+    def speaker(self) -> effect.Speaker:
+        made = effect.Speaker(self.RATE, filter="volume=0.5", delay_ms=0, gain_db=0, low_db=-42, high_db=-34, hold_ms=40)
+        self.addCleanup(made.close)
+
+        return made
+
+    def test_the_effect_streams_as_it_makes_the_line_whole_and_leaves_what_is_not_speech(self) -> None:
+        sound = self.line()
+
+        blocks = self.through(self.speaker(), sound, self.BLOCK)
+        whole = self.through(self.speaker(), sound, len(sound))
+
+        self.assertEqual(len(blocks), len(sound))
+        np.testing.assert_allclose(blocks, whole, atol=1e-6)
+        voiced = slice(self.RATE * 3 // 8, self.RATE * 5 // 8)
+        np.testing.assert_allclose(blocks[voiced], sound[voiced] * 0.5, atol=1e-4)
+        hiss = slice(self.RATE, self.RATE * 3 // 2)
+        np.testing.assert_array_equal(blocks[hiss], sound[hiss])
+
+    def test_the_effect_drops_and_shifts_none_of_the_line(self) -> None:
+        sound = np.random.default_rng(1).standard_normal(self.RATE).astype(np.float32) * 0.1
+        made = effect.Speaker(self.RATE, filter="volume=0.5", delay_ms=0, gain_db=0, low_db=-90, high_db=-89,
+                              hold_ms=40)
+        self.addCleanup(made.close)
+
+        blended = self.through(made, sound, self.BLOCK)
+
+        # Past the fade in, every sample is the filter's own of the same moment.
+        settled = slice(self.RATE // 10, None)
+        np.testing.assert_allclose(blended[settled], sound[settled] * 0.5, atol=1e-4)
+
+    def test_the_level_streams_as_it_makes_the_line_whole_and_holds_the_peaks(self) -> None:
+        sound = self.line()
+        sound[30_000:30_010] = 0.9
+
+        blocks = self.through(level.Leveller(6, self.RATE), sound, 5_000)
+        whole = self.through(level.Leveller(6, self.RATE), sound, len(sound))
+
+        self.assertEqual(len(blocks), len(sound))
+        np.testing.assert_allclose(blocks, whole, atol=1e-6)
+        self.assertLessEqual(float(np.abs(blocks).max()), 10 ** (-2 / 20) + 1e-6)
+        self.assertAlmostEqual(float(blocks[self.RATE // 2 + 25]), float(sound[self.RATE // 2 + 25]) * 10 ** 0.3,
+                               places=4)
+
+
 class LevelTest(unittest.TestCase):
     RATE = 48_000
 
@@ -1031,11 +1095,11 @@ class SpeechServerTest(unittest.TestCase):
 
         shutil.rmtree(self.room)
 
-    def start_reading(self, **env: str) -> None:
+    def start_reading(self, effect: str = "", gain_db: int = 0, **env: str) -> None:
         """The server with a reader, its one voice a reading one."""
         program = self.write("fish/.venv/bin/python", f"#!{sys.executable}\n{NARRATOR}")
         program.chmod(0o755)
-        self.install("tester", READING)
+        self.install("tester", READING.replace("gain_db = 0", f"gain_db = {gain_db}") + effect)
         self.write("voices/tester/reference.wav", "clip")
         self.start(reader=True, env={"BMO_READER_KEEP_S": "0.05"} | env)
 
@@ -1201,6 +1265,17 @@ class SpeechServerTest(unittest.TestCase):
         # The converter leaves the card for the reader, and hearing stays on it.
         self.assertTrue(until(lambda: ("net_g", "cpu") in self.moved()))
         self.assertEqual(self.hear(self.spoken())[1]["timings"]["device"], "card")
+
+    def test_a_reading_voice_with_an_effect_and_a_gain_sends_the_whole_line(self) -> None:
+        self.start_reading(effect='[effect]\nfilter = "volume=0.5"\ndelay_ms = 0\ngain_db = 0\nlow_db = -42\n'
+                                  'high_db = -34\nhold_ms = 40\n', gain_db=-6)
+        self.assertTrue(self.journalled("the reader stands"))
+
+        status, _, sound = self.speak(response_format="pcm")
+
+        self.assertEqual((status, len(sound)), (200, 48_000))
+        # A steady offset is no speech, so the effect leaves it and the line's gain alone tells.
+        self.assertAlmostEqual(np.frombuffer(sound, dtype="<i2")[12_000] / 32767, 0.25 * 10 ** (-6 / 20), places=2)
 
     def test_a_live_line_before_the_reader_stands_is_spoken_at_once_without_it(self) -> None:
         (self.room / "reader-load-hold").touch()

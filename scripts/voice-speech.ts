@@ -47,7 +47,7 @@ const levelFile = join(releaseRoot, "synth/level.py");
 // The widening of a read's pitch movement, pushed and imported the same way.
 const intonationFile = join(releaseRoot, "synth/intonation.py");
 // The reader of a `[reading]` voice, what it works out without torch, and the server's side of it.
-const readingNames = ["narrator.py", "voice-reader.py", "reading.py"];
+const readingNames = ["narrator.py", "voice-reader.py", "reading.py", "effect.py"];
 const readingFiles = (): Uint8Array[] => readingNames.map((name) => readFileSync(join(releaseRoot, "synth", name)));
 const unit = "bmo-voice-speech.service";
 // The retired Fish S2-Pro server's unit, which a push stops wherever a node still carries it.

@@ -469,11 +469,16 @@ quantized to int4 and the fast one to int8. What it works out without torch is `
 
 ## What the sound carries
 
-- **Nothing is laid over the voice:** no band filter, bit reduction, noise or imitation, on any road. What changes is
-  the rate and the level: a sentence converted at the RVC voice's own rate is resampled to 48 kHz, band-limited,
+- **Nothing is laid over a voice but the effect it asks for itself** (a reading voice's `[effect]`, on its speech
+  alone). Otherwise what changes is the rate and the level: a sentence converted at the RVC voice's own rate is resampled to 48 kHz, band-limited,
   since OGG/Opus is written at that rate, and a gain and a peak limiter set the level.
 - **The speech server speaks every piece at one level** (`synth/level.py`): -16 LUFS integrated loudness
   (ITU-R BS.1770), raised by 24 dB at most, its sample peaks held at -2 dBFS by a look-ahead limiter.
 - **The encoder only lowers a level:** a recording whose peak stands over 0.95 is scaled down whole rather than
   clipped, and one under it is written as it arrived.
-- **Length is untouched** by either.
+- **A read line has one gain for its whole length,** its `[reading]` `gain_db`, under the same limiter, on the stream
+  (`synth/level.py`).
+- **The effect** (`synth/effect.py`) is one ffmpeg process a line. Its output is moved back by `delay_ms`, brought to
+  the original's level by `gain_db` and blended in by the level of the 100 to 1000 Hz band: the original under
+  `low_db`, the effect over `high_db`, held `hold_ms` to each side.
+- **Length is untouched** by any of these.
