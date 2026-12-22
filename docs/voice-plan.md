@@ -444,8 +444,8 @@ quantized to int4 and the fast one to int8. What it works out without torch is `
 - **A line is read in bundles of whole sentences,** 600 characters at most, each carrying on from the last 10 s of the
   one before. With `breaths`, a sentence is breathed in before once 20 characters (40 of a Latin script) have been said
   since the last breath. Square brackets in a line are taken out.
-- **The sound streams** in blocks of 11 frames (0.51 s), the codec decoding each on the 8 frames before it; a line's
-  opening silence is cut and its first 0.4 s of audible sound leave together.
+- **The sound streams** in blocks of 11 frames (0.51 s), the codec decoding each on the 8 frames before it; the
+  opening silence of a line that carries nothing on is cut and its first 0.4 s of audible sound leave together.
 - **Lines take turns** a block at a time, one with no sound yet first and then the one with the least sound ahead. A
   sentence of the same answer is a further turn of one conversation, read after the one before it; the last four answers
   are carried.

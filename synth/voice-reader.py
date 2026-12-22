@@ -555,6 +555,11 @@ class Mouth:
             sentences, strand.since_breath = reading.breathed(sentences, strand.since_breath)
 
         text = " ".join(sentences)
+
+        # A further sentence of an answer keeps the pause it starts with, and goes out as it is made.
+        if line.at == 0 and strand.turns:
+            line.opening.open = True
+
         strand.turns = self.carried(strand, line.at > 0, text)
         tokens = self.encoded(strand.turns, text)
 
