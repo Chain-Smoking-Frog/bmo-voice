@@ -38,19 +38,41 @@ LEAD = 2 * WINDOW
 HELD_WINDOWS = 40
 
 
-def sentences(text: str) -> list[str]:
-    """The line's sentences as they are read, one longer than a bundle cut at its spaces."""
+def named(text: str, names: list) -> str:
+    """The text with each name respelled as the voice says it, in the reading of the text's script: `{written, latin?,
+    other?, address?}`. Only a whole word is taken, so no Latin letter or digit stands against it, and a name marked
+    `address` only where punctuation or the text's ends set it off, since the same letters are a word elsewhere."""
+    script = "latin" if latin(text) else "other"
+
+    for name in names:
+        said = name.get(script)
+
+        if not said:
+            continue
+
+        word = rf"(?<![A-Za-z0-9]){re.escape(name['written'])}(?![A-Za-z0-9])"
+
+        if name.get("address"):
+            text = re.sub(rf"(^|[,.!?;:…]\s*){word}(?=\s*(?:[,.!?;:…]|$))", lambda found: found[1] + said, text)
+        else:
+            text = re.sub(word, lambda found: said, text)
+
+    return text
+
+
+def sentences(text: str, names: list = []) -> list[str]:
+    """The line's sentences as they are read, names respelled, one longer than a bundle cut at its spaces."""
     return [part
             for piece in SENTENCE_END.split(MARKS.sub("", text)) if piece.strip()
-            for part in textwrap.wrap(piece.strip(), MOST_BUNDLE, break_on_hyphens=False)]
+            for part in textwrap.wrap(named(piece.strip(), names), MOST_BUNDLE, break_on_hyphens=False)]
 
 
-def bundles(text: str) -> list[list[str]]:
+def bundles(text: str, names: list = []) -> list[list[str]]:
     """The line's sentences in runs of whole sentences, each run `MOST_BUNDLE` characters at most once joined."""
     runs: list[list[str]] = []
     length = 0
 
-    for sentence in sentences(text):
+    for sentence in sentences(text, names):
         if runs and length + 1 + len(sentence) <= MOST_BUNDLE:
             runs[-1].append(sentence)
             length += 1 + len(sentence)

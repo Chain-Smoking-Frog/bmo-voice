@@ -10,7 +10,7 @@ The server writes one JSON object a line on standard input:
 - `{do: "drop", id}`: leave the line;
 - `{do: "park"}`: empty the card, the weights and every line in hand kept in host memory; answered `parked`.
 
-A `voice` is `{folder, reference_words, temperature, top_p, breaths}`. Each answer on standard output is a JSON object a
+A `voice` is `{folder, reference_words, temperature, top_p, breaths, names?}`. Each answer on standard output is a JSON object a
 line: `{did: "ready"}`, `{did: "parked"}`, `{did: "block", id, bytes}` followed by that many bytes of 32-bit float mono
 samples at 44.1 kHz, `{did: "end", id}` and `{did: "failed", id, why}`, the id null where the load failed. A closed
 standard input ends the process.
@@ -523,7 +523,7 @@ class Mouth:
         self.owner = strand
 
     def line(self, id: int, voice: dict, text: str, strand: Strand, answer: str | None) -> Line:
-        return Line(id, voice, reading.bundles(text), reading.Standing(answer), strand)
+        return Line(id, voice, reading.bundles(text, voice.get("names", [])), reading.Standing(answer), strand)
 
     def carried(self, strand: Strand, within_line: bool, text: str) -> list:
         """The turns the next bundle carries on from: every one for a new sentence of an answer where they and it fit

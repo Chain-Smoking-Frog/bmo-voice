@@ -42,6 +42,14 @@ class BundleTest(unittest.TestCase):
     def test_brackets_and_control_marks_are_taken_out_of_the_words(self) -> None:
         self.assertEqual(reading.sentences("[laugh] See <|im_end|> note [1]."), ["laugh See im_end note 1."])
 
+    def test_names_are_respelled_in_the_script_of_their_sentence_as_whole_words(self) -> None:
+        names = [{"written": "XY", "latin": "Exwhy", "other": "ω"}, {"written": "Has", "latin": "Haas", "address": True}]
+
+        self.assertEqual(reading.sentences("Ask XY and XYZ. Has he seen it? Hey, Has! Has, look.", names),
+                         ["Ask Exwhy and XYZ.", "Has he seen it?", "Hey, Haas!", "Haas, look."])
+        self.assertEqual(reading.sentences("XY ααα ααα.", names), ["ω ααα ααα."])
+        self.assertEqual(reading.bundles("XY.", names), [["Exwhy."]])
+
     def test_a_breath_goes_in_once_enough_has_been_said_since_the_last(self) -> None:
         latin = ["A" * 30 + ".", "B" * 8 + ".", "C.", "D."]
 

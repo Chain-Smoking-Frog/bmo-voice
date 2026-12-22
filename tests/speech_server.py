@@ -1213,7 +1213,7 @@ class SpeechServerTest(unittest.TestCase):
         self.assertEqual(len(self.converts()), 5)
 
     def test_a_voice_with_whole_reading_and_effect_tables_is_spoken(self) -> None:
-        self.install("tester", tables({}, {}))
+        self.install("tester", tables({"names": '[{written = "XY", latin = "Exwhy", address = true}]'}, {}))
         self.write("voices/tester/reference.wav", "clip")
         self.start()
 
@@ -1230,6 +1230,11 @@ class SpeechServerTest(unittest.TestCase):
 
         for at, (reading, effect) in enumerate(refused):
             self.install(f"refused{at}", tables(reading, effect))
+            self.write(f"voices/refused{at}/reference.wav", "clip")
+
+        for at, names in enumerate(('"XY"', '[{written = "XY"}]', '[{latin = "Exwhy"}]', '[{written = "XY", latin = ""}]',
+                                    '[{written = "XY", latin = "Exwhy", address = 1}]'), len(refused)):
+            self.install(f"refused{at}", tables({"names": names}, {}))
             self.write(f"voices/refused{at}/reference.wav", "clip")
 
         self.install("unclipped", tables({}, {}))

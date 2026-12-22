@@ -133,6 +133,8 @@ class Reading:
     top_p: float
     breaths: bool
     gain_db: float
+    # How names are respelled for the reading (`reading.named`).
+    names: tuple[dict, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -201,6 +203,24 @@ def table_of(said: dict, name: str, texts: tuple[str, ...], numbers: dict, flags
             | {field: float(table[field]) for field in numbers})
 
 
+def names_of(table: dict | None) -> tuple[dict, ...]:
+    """The `names` of a voice's `[reading]` table, none where it gives none."""
+    names = [] if table is None else table.get("names", [])
+
+    if not isinstance(names, list):
+        raise ValueError("its voice.toml gives reading.names that are no list")
+
+    for name in names:
+        readings = [name.get(field) for field in ("latin", "other") if field in name] if isinstance(name, dict) else []
+
+        if (not readings or type(name.get("address", False)) is not bool
+                or any(not isinstance(said, str) or not said.strip() for said in (name.get("written"), *readings))):
+            raise ValueError("each of its reading.names gives what is written and a latin or other reading, and address "
+                             "as true or false")
+
+    return tuple(names)
+
+
 def voice_at(folder: Path) -> Voice:
     """The voice a folder holds; `ValueError` or `OSError` saying why where it holds none."""
     with (folder / "voice.toml").open("rb") as file:
@@ -243,7 +263,8 @@ def voice_at(folder: Path) -> Voice:
 
     return Voice(folder, said["base_voice"], said["language"], float(said["f0_median_hz"]),
                  float(said["index_rate"]), float(said["protect"]), float(speed), float(intonation),
-                 None if reading is None else Reading(**reading), None if effect is None else Effect(**effect))
+                 None if reading is None else Reading(**reading, names=names_of(said["reading"])),
+                 None if effect is None else Effect(**effect))
 
 
 def voice_named(voices: Path, name: str) -> Voice:

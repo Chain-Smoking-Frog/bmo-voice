@@ -362,8 +362,10 @@ A live hearing (`POST /hearings`) is corrected by the hearing corrections (`docs
   read at every call, so an installed or replaced voice is spoken in from the next line on.
 - **A voice's `voice.toml` may hold two more tables,** each given whole; a value out of its range leaves the folder
   no voice. `[reading]` is how Fish S2-Pro reads after the folder's `reference.wav`, with the adapter `lora.pt` where
-  one stands: `reference_words` (what the clip says), `temperature` and `top_p` (0.1 to 1.0), `breaths` (true or false)
-  and `gain_db` (-24 to 24). `[effect]` is a filter laid over the speech: `filter` (an ffmpeg filter graph),
+  one stands: `reference_words` (what the clip says), `temperature` and `top_p` (0.1 to 1.0), `breaths` (true or false),
+  `gain_db` (-24 to 24), and optionally `names`, a list of `{written, latin, other, address}` respelling a name
+  for the reading only (`latin` in a sentence of Latin letters, `other` elsewhere; `address` only where punctuation sets
+  the name off). `[effect]` is a filter laid over the speech: `filter` (an ffmpeg filter graph),
   `delay_ms` and `hold_ms` (0 to 500), `gain_db` (-24 to 24), and `low_db` below `high_db` (-90 to 0). The present
   keys and both `model` files stay required.
 - **The data root's `voice/speech-voices/` is the record of the voices** (`weights/checkpoints.toml`), and each voice
