@@ -13,8 +13,8 @@ use axum::response::{IntoResponse, Response};
 use futures_util::stream::{self, StreamExt};
 use tokio::sync::broadcast;
 
-use super::{Refused, Served, page_size, query_of};
-use crate::wire::{Event, EventQuery, Page};
+use super::{Refused, Served, page, page_size, query_of};
+use crate::wire::{Event, EventQuery};
 
 /// How often an idle event stream says it is still there.
 const KEEP_ALIVE: Duration = Duration::from_secs(15);
@@ -81,12 +81,9 @@ pub(super) async fn events(
 
   if wants_json {
     let limit = page_size(query.limit)?;
-    let mut items = served.events.since(after, Some(&kinds), Some(limit)).await?;
-    let more = items.len() > limit;
+    let items = served.events.since(after, Some(&kinds), Some(limit)).await?;
 
-    items.truncate(limit);
-
-    return Ok(Json(Page { items, more }).into_response());
+    return Ok(Json(page(items, limit)).into_response());
   }
 
   // The live channel is heard before the window is read, so nothing published between the two is lost.

@@ -14,6 +14,7 @@ use serde_json::{Value, json};
 
 use super::speech_api::{self, TIMING};
 use super::syntheses::{line_language, served_voice, unspeakable, within_bounds, within_passage};
+use super::voiceprints::seal_of;
 use super::{Refused, Served, body_of, query_of};
 use crate::context::Context;
 use crate::policy::POLICY;
@@ -21,9 +22,7 @@ use crate::script::spoken;
 use crate::speech::api::{self, SoundFormat};
 use crate::speech::correction;
 use crate::speech::speaker::{Rules, Who, long_enough};
-use crate::speech::spoken::NotConverted;
 use crate::speech::turn::{self, SAMPLE_RATE};
-use crate::store::voiceprints::Seal;
 use crate::store::{hearing_corrections, voices};
 use crate::wire::{Hearing, NewSpeechStream, Speaker, TurnEnd};
 
@@ -131,11 +130,7 @@ async fn speaker_of(context: &Context, talk: &str, sound: &[u8]) -> (Result<Opti
   let called = std::time::Instant::now();
   let judged = async {
     let speakers = &POLICY.speakers;
-    let seal = match context.settings.print_key() {
-      Ok(Some(token)) => Seal::new(&token),
-      Ok(None) => return Err("voice prints are not kept: the print key file holds no key".to_owned()),
-      Err(why) => return Err(format!("voice prints are not kept: {why}")),
-    };
+    let seal = seal_of(context)?;
     let Ok(samples) = turn::samples(sound) else {
       return Ok(not_judged(context, talk));
     };
@@ -258,13 +253,7 @@ async fn words(
   }
 
   let language = line_language(asked.language.as_deref(), &script, row)?;
-  let conversion =
-    crate::speech::spoken::converted(context, language, &script)
-      .await
-      .map_err(|why| match why {
-        NotConverted::Table(why) => Refused::failed(why),
-        NotConverted::Unfilled(why) => Refused::failed(why),
-      })?;
+  let conversion = crate::speech::spoken::converted(context, language, &script).await?;
 
   Ok(crate::speech::spoken::mechanical(&conversion, language).map_err(unspeakable)?.words)
 }

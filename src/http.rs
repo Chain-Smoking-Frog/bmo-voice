@@ -15,8 +15,9 @@ use serde::de::DeserializeOwned;
 use crate::callers;
 use crate::context::Context;
 use crate::events::Events;
+use crate::speech::spoken::NotConverted;
 use crate::store::StoreError;
-use crate::wire::{Health, WireError};
+use crate::wire::{Health, Page, WireError};
 
 mod briefings;
 mod events;
@@ -89,6 +90,15 @@ impl Refused {
 impl From<StoreError> for Refused {
   fn from(why: StoreError) -> Self {
     Self::failed(why)
+  }
+}
+
+impl From<NotConverted> for Refused {
+  fn from(why: NotConverted) -> Self {
+    match why {
+      NotConverted::Table(why) => Self::failed(why),
+      NotConverted::Unfilled(why) => Self::failed(why),
+    }
   }
 }
 
@@ -206,4 +216,13 @@ fn page_size(limit: Option<u32>) -> Result<usize, Refused> {
     Some(limit) if (1..=MOST_PAGE as u32).contains(&limit) => Ok(limit as usize),
     Some(limit) => Err(Refused::bad_request(format!("limit {limit} is not 1 to {MOST_PAGE}"))),
   }
+}
+
+// A page of at most `limit` items, out of a list read one past it to say whether there are more.
+fn page<T>(mut items: Vec<T>, limit: usize) -> Page<T> {
+  let more = items.len() > limit;
+
+  items.truncate(limit);
+
+  Page { items, more }
 }

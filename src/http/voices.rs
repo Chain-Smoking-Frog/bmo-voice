@@ -8,7 +8,7 @@ use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 
-use super::{Refused, Served, body_of, page_size, query_of};
+use super::{Refused, Served, body_of, page, page_size, query_of};
 use crate::context::Context;
 use crate::policy::POLICY;
 use crate::speech::{api, node, synth};
@@ -37,16 +37,13 @@ pub(super) async fn list_voices(
   let query = query_of(read)?;
   let limit = page_size(query.limit)?;
   let rows = voices::rows(&served.context.db).await?;
-  let mut items: Vec<Voice> = rows
+  let items: Vec<Voice> = rows
     .iter()
     .filter(|row| query.after.as_ref().is_none_or(|after| row.name > *after))
     .map(voice_of)
     .collect::<Result<_, _>>()?;
-  let more = items.len() > limit;
 
-  items.truncate(limit);
-
-  Ok(Json(Page { items, more }))
+  Ok(Json(page(items, limit)))
 }
 
 /// `GET /voices/{voiceName}`.
@@ -142,9 +139,5 @@ pub(super) async fn list_voice_servers(
     });
   }
 
-  let more = items.len() > limit;
-
-  items.truncate(limit);
-
-  Ok(Json(Page { items, more }))
+  Ok(Json(page(items, limit)))
 }

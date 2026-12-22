@@ -6,7 +6,7 @@ use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 
 use super::syntheses::{checked_spoken, unspeakable};
-use super::{Refused, Served, body_of, page_size, query_of};
+use super::{Refused, Served, body_of, page, page_size, query_of};
 use crate::script::reading::Language;
 use crate::script::spoken;
 use crate::store::{hearing_corrections, voices};
@@ -44,20 +44,14 @@ pub(super) async fn create_spoken_conversion(
   read: Result<Json<NewSpokenConversion>, JsonRejection>,
 ) -> Result<Json<SpokenConversion>, Refused> {
   let asked = body_of(read)?;
-  let script = spoken::finished_script(&spoken::spoken_script(&asked.text));
-  let script = if script.trim().is_empty() { asked.text.trim().to_owned() } else { script };
+  let script = script_of(&asked.text);
   let language = match asked.language.as_deref() {
     Some(named) => {
       Language::parse(named).ok_or_else(|| Refused::bad_request(format!("there is no language {named}")))?
     }
     None => Language::of_line(&script).unwrap_or(Language::Ko),
   };
-  let conversion = crate::speech::spoken::converted(&served.context, language, &script).await.map_err(
-    |why| match why {
-      crate::speech::spoken::NotConverted::Table(why) => Refused::failed(why),
-      crate::speech::spoken::NotConverted::Unfilled(why) => Refused::failed(why),
-    },
-  )?;
+  let conversion = crate::speech::spoken::converted(&served.context, language, &script).await?;
   let made = crate::speech::spoken::mechanical(&conversion, language).map_err(unspeakable)?;
   let said = match asked.spoken.as_deref() {
     Some(given) => checked_spoken(&script, Some(&conversion), given, language)?,
@@ -81,13 +75,10 @@ pub(super) async fn list_voice_names(
 ) -> Result<Json<Page<VoiceName>>, Refused> {
   let query = query_of(read)?;
   let limit = page_size(query.limit)?;
-  let mut items =
+  let items =
     voices::said_names_after(&served.context.db, query.after.as_deref(), limit as i64 + 1).await?;
-  let more = items.len() > limit;
 
-  items.truncate(limit);
-
-  Ok(Json(Page { items, more }))
+  Ok(Json(page(items, limit)))
 }
 
 // What a reading may not carry: a Korean reading with a roman letter would send its line back to the conversion for
@@ -155,14 +146,11 @@ pub(super) async fn list_hearing_corrections(
 ) -> Result<Json<Page<HearingCorrection>>, Refused> {
   let query = query_of(read)?;
   let limit = page_size(query.limit)?;
-  let mut items =
+  let items =
     hearing_corrections::corrections_after(&served.context.db, query.after.as_deref(), limit as i64 + 1)
       .await?;
-  let more = items.len() > limit;
 
-  items.truncate(limit);
-
-  Ok(Json(Page { items, more }))
+  Ok(Json(page(items, limit)))
 }
 
 // One side of a hearing correction: its words parted by single spaces, neither none nor past the longest kept.
@@ -207,6 +195,13 @@ pub(super) async fn remove_hearing_correction(
   }
 
   Err(Refused::not_found(format!("no correction is kept for {heard}")))
+}
+
+// A written line's script for the ear; the written words themselves where the script leaves nothing.
+pub(super) fn script_of(text: &str) -> String {
+  let script = spoken::finished_script(&spoken::spoken_script(text));
+
+  if script.trim().is_empty() { text.trim().to_owned() } else { script }
 }
 
 // A script's sentences: the text cut after each end mark that closes a sentence, its own marks kept. A mark

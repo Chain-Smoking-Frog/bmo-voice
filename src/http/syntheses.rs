@@ -35,20 +35,13 @@ pub(super) async fn create_synthesis(
 
   within_bounds(&asked.text, asked.spoken.as_deref())?;
 
-  let key = checked_key(asked.key.as_deref())?;
+  let (key, held) = held_under(&served, asked.key.as_deref()).await?;
 
-  if let Some(key) = key
-    && let Some(held) = store::syntheses::keyed(&served.context.db, key).await?
-  {
+  if let Some(held) = held {
     return Ok((StatusCode::OK, Json(read_by_caller(&served.context, &held))).into_response());
   }
 
-  let row = voices::voice(&served.context.db, &asked.voice_name)
-    .await?
-    .ok_or_else(|| Refused::not_found(format!("there is no voice {}", asked.voice_name)))?;
-
-  served_voice(&row)?;
-  known_emotion(asked.emotion.as_deref())?;
+  let row = asked_voice(&served, &asked.voice_name, asked.emotion.as_deref()).await?;
 
   let language = line_language(asked.language.as_deref(), &asked.text, &row)?;
   let words =
@@ -138,13 +131,44 @@ const MOST_KEY: usize = 200;
 
 // A caller's key for its line, held to its shape before anything is looked up or taken in: not blank, and at most
 // `MOST_KEY` characters (docs/boundary-api.md, 「Syntheses」).
-pub(super) fn checked_key(key: Option<&str>) -> Result<Option<&str>, Refused> {
+fn checked_key(key: Option<&str>) -> Result<Option<&str>, Refused> {
   match key {
     Some(key) if key.trim().is_empty() || key.chars().count() > MOST_KEY => {
       Err(Refused::bad_request(format!("a key is not blank and is at most {MOST_KEY} characters")))
     }
     other => Ok(other),
   }
+}
+
+// A caller's key, held to its shape, and the synthesis already taken in under it.
+pub(super) async fn held_under<'a>(
+  served: &Served,
+  key: Option<&'a str>,
+) -> Result<(Option<&'a str>, Option<store::syntheses::Row>), Refused> {
+  let key = checked_key(key)?;
+  let held = match key {
+    Some(key) => store::syntheses::keyed(&served.context.db, key).await?,
+    None => None,
+  };
+
+  Ok((key, held))
+}
+
+// The voice a new line asks for, refused before anything is taken in where there is none, where it is not served, or
+// where the emotion asked is unknown.
+pub(super) async fn asked_voice(
+  served: &Served,
+  name: &str,
+  emotion: Option<&str>,
+) -> Result<voices::VoiceRow, Refused> {
+  let row = voices::voice(&served.context.db, name)
+    .await?
+    .ok_or_else(|| Refused::not_found(format!("there is no voice {name}")))?;
+
+  served_voice(&row)?;
+  known_emotion(emotion)?;
+
+  Ok(row)
 }
 
 // The most characters of written words a line is taken in with.
@@ -344,7 +368,7 @@ pub(super) fn served_voice(row: &voices::VoiceRow) -> Result<(), Refused> {
 }
 
 // An emotion outside the policy's is refused before anything is taken in.
-pub(super) fn known_emotion(emotion: Option<&str>) -> Result<(), Refused> {
+fn known_emotion(emotion: Option<&str>) -> Result<(), Refused> {
   match emotion {
     Some(emotion) if !POLICY.emotions.iter().any(|known| known == emotion) => Err(Refused::new(
       StatusCode::UNPROCESSABLE_ENTITY,
@@ -405,6 +429,22 @@ pub(super) fn growing(context: &Context, synthesis: i64, kept: &std::path::Path)
   Some(([(header::CONTENT_TYPE, "audio/ogg")], body).into_response())
 }
 
+// A kept sound's file answered as the request asks for it; `none` is the refusal where no file stands.
+pub(super) async fn sound_file(
+  kept: &std::path::Path,
+  none: String,
+  request: Request,
+) -> Result<Response, Refused> {
+  if !kept.is_file() {
+    return Err(Refused::not_found(none));
+  }
+
+  let mime = "audio/ogg".parse().expect("a mime type");
+  let answered = ServeFile::new_with_mime(kept, &mime).oneshot(request).await.map_err(Refused::failed)?;
+
+  Ok(answered.into_response())
+}
+
 /// `GET /syntheses/{synthesisId}/sound`.
 pub(super) async fn synthesis_sound(
   State(served): State<Served>,
@@ -427,12 +467,5 @@ pub(super) async fn synthesis_sound(
     return Err(Refused::not_found(format!("synthesis {id} has no sound yet")));
   }
 
-  if !kept.is_file() {
-    return Err(Refused::not_found(format!("synthesis {id} has no sound")));
-  }
-
-  let mime = "audio/ogg".parse().expect("a mime type");
-  let answered = ServeFile::new_with_mime(&kept, &mime).oneshot(request).await.map_err(Refused::failed)?;
-
-  Ok(answered.into_response())
+  sound_file(&kept, format!("synthesis {id} has no sound"), request).await
 }

@@ -11,6 +11,7 @@ use axum::http::StatusCode;
 
 use super::live_speech::MOST_TALK;
 use super::{Refused, Served, body_of};
+use crate::context::Context;
 use crate::policy::POLICY;
 use crate::speech::speaker::{Rules, Unlearnable, unit};
 use crate::store::voiceprints::{self, AddError, Row, Seal};
@@ -34,13 +35,11 @@ fn valid_key(key: &str) -> bool {
 }
 
 // The seal the service's print key makes, or why no print can be kept or read.
-fn seal_of(served: &Served) -> Result<Seal, Refused> {
-  let settings = &served.context.settings;
-
-  match settings.print_key() {
+pub(super) fn seal_of(context: &Context) -> Result<Seal, String> {
+  match context.settings.print_key() {
     Ok(Some(token)) => Ok(Seal::new(&token)),
-    Ok(None) => Err(Refused::failed("voice prints are not kept: the print key file holds no key")),
-    Err(why) => Err(Refused::failed(format!("voice prints are not kept: {why}"))),
+    Ok(None) => Err("voice prints are not kept: the print key file holds no key".to_owned()),
+    Err(why) => Err(format!("voice prints are not kept: {why}")),
   }
 }
 
@@ -81,7 +80,7 @@ pub(super) async fn learn(
   let context = &served.context;
   let speakers = &context.speakers;
   let model = &POLICY.speakers.model;
-  let seal = seal_of(&served)?;
+  let seal = seal_of(&served.context).map_err(Refused::failed)?;
   let numbers: BTreeSet<u64> = utterances.into_iter().collect();
   let _writing = speakers.writing().await;
   let addition = speakers.learnable(&talk, &key, &numbers, Rules::policy(), Instant::now()).map_err(

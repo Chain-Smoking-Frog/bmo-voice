@@ -9,22 +9,20 @@ use axum::extract::{Path, Query, Request, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use tokio_util::sync::CancellationToken;
-use tower::ServiceExt;
-use tower_http::services::ServeFile;
 
 use super::speaking::{HeldBy, failed, sound_path, speak, speak_apart};
 use super::syntheses::{
-  Words, checked_key, growing, keep_record, known_emotion, line_language, origin, record, served_voice,
-  within_bounds, words_of,
+  Words, asked_voice, growing, held_under, keep_record, line_language, origin, record, served_voice,
+  sound_file, within_bounds, words_of,
 };
-use super::{Refused, Served, body_of, page_size, query_of};
+use super::words::script_of;
+use super::{Refused, Served, body_of, page, page_size, query_of};
 use crate::context::Context;
 use crate::events::{
   BRIEFING_CHANGED, BRIEFING_CREATED, BRIEFING_ENDED, BRIEFINGS_STOPPED, Events, SYNTHESIS_CREATED,
   SYNTHESIS_ENDED,
 };
 use crate::script::reading::Language;
-use crate::script::spoken;
 use crate::store::{self, StoreError, voices};
 use crate::wire::{
   Briefing, BriefingLine, BriefingQuery, BriefingStop, BriefingsStopped, NewBriefing, Page, SynthesisState,
@@ -67,24 +65,16 @@ pub(super) async fn create_briefing(
     return Err(Refused::bad_request("a full reading names the line it reads"));
   }
 
-  let key = checked_key(asked.key.as_deref())?;
+  let (key, held) = held_under(&served, asked.key.as_deref()).await?;
 
-  if let Some(key) = key
-    && let Some(held) = store::syntheses::keyed(&served.context.db, key).await?
-  {
+  if let Some(held) = held {
     return held_briefing(&served, &held).await;
   }
 
-  let voice = voices::voice(&served.context.db, &asked.voice_name)
-    .await?
-    .ok_or_else(|| Refused::not_found(format!("there is no voice {}", asked.voice_name)))?;
-
-  served_voice(&voice)?;
-  known_emotion(asked.emotion.as_deref())?;
+  let voice = asked_voice(&served, &asked.voice_name, asked.emotion.as_deref()).await?;
 
   let db = &served.context.db;
-  let script = spoken::finished_script(&spoken::spoken_script(&asked.text));
-  let script = if script.trim().is_empty() { asked.text.trim().to_owned() } else { script };
+  let script = script_of(&asked.text);
   let language = line_language(asked.language.as_deref(), &script, &voice)?;
   let words =
     words_of(&served.context, script, asked.spoken.as_deref(), language, asked.asked_by.clone()).await?;
@@ -274,12 +264,9 @@ pub(super) async fn list_briefings(
 ) -> Result<Json<Page<Briefing>>, Refused> {
   let query = query_of(read)?;
   let limit = page_size(query.limit)?;
-  let mut items = store::briefings::page(&served.context.db, &query, limit + 1).await?;
-  let more = items.len() > limit;
+  let items = store::briefings::page(&served.context.db, &query, limit + 1).await?;
 
-  items.truncate(limit);
-
-  Ok(Json(Page { items, more }))
+  Ok(Json(page(items, limit)))
 }
 
 /// `GET /briefings/{briefingId}`.
@@ -379,12 +366,5 @@ pub(super) async fn briefing_sound(
     return Err(Refused::not_found(format!("briefing {id} has no sound the engine keeps")));
   }
 
-  if !kept.is_file() {
-    return Err(Refused::not_found(format!("briefing {id} has no sound")));
-  }
-
-  let mime = "audio/ogg".parse().expect("a mime type");
-  let answered = ServeFile::new_with_mime(&kept, &mime).oneshot(request).await.map_err(Refused::failed)?;
-
-  Ok(answered.into_response())
+  sound_file(&kept, format!("briefing {id} has no sound"), request).await
 }
