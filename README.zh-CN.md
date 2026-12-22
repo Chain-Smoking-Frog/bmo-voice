@@ -46,7 +46,7 @@
 | `prompts/` | 引擎自己运行模型时给出的指令：训练台词的撰写者，使用英文 |
 | `scripts/` | 节点脚本，一个独立的 Bun 项目：语音节点上语音 API 服务器的搭建、推送、同步、健康检查、音色安装和显卡适配器，音色的安装与检查，音色名称，以及训练台词的编写 |
 | `src/` | crate：设置、存储、事件日志、客户端、MCP 服务器、OpenAPI 文档、脚本规则、语音节点、路由、文档朗读、脚本工作室的服务器，以及 `voice-server`、`bmo-voice` 和 `script-studio` 三个二进制 |
-| `studio/` | 脚本工作室的媒体工具，一个附带 Python 脚本的 Bun 项目（`studio/lib/`、`studio/scripts/`、`studio/fixtures/`），其界面 `studio/client/` 是基于 bmo-ui 的 Nuxt 项目 |
+| `studio/` | 脚本工作室的媒体工具，一个附带 Python 脚本的 Bun 项目（`studio/lib/`、`studio/scripts/`），其界面 `studio/client/` 是基于 bmo-ui 的 Nuxt 项目 |
 | `synth/` | 负责发声的部分：语音 API 服务器及其固定环境（`speech.toml`）、编码器、转写器、工具入口及其 schema，以及语音环境的冻结包列表 |
 | `tests/` | 本仓库 crate 和节点脚本的全部测试，不分语言 |
 | `tools/` | 语音的托管工具，每个都是带有清单、schema 和测试的工作区 crate：`tools/servers/` 是会话读取语音服务器状态的 `voice/servers` 入口 |

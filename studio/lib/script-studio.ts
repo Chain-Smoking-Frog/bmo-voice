@@ -6,8 +6,7 @@ import { join } from "node:path";
 import tags from "../../data/ko/studio-tags.json";
 
 // The studio's reading of its records, the one the import script writes with (docs/script-studio.md, 「Recording a
-// line」 and 「Review state」): the same rules, codes and sentences as the server's Rust reading, held to the stored
-// records in `fixtures/reviews.json`.
+// line」 and 「Review state」): the same rules, codes and sentences as the server's Rust reading.
 
 // Why a review does not read: its code, and the English sentence the server refuses it with too.
 export class ReviewFault extends Error {

@@ -34,10 +34,7 @@ A studio for checking the provided source material and recording the line spans 
   The import script's reading of a record refuses with the same codes and sentences.
 - **A request body is at most 2,000,000 bytes;** a larger one is answered `413` before it is read.
 - **One reading of a record, in two languages.** The server reads and writes the review records in Rust, and the
-  import script with the studio's TypeScript reading; both are held to one set of stored records in
-  `studio/fixtures/reviews.json`, each with what the TypeScript reading makes of it or the sentence it refuses it
-  with, so neither reading drifts from the other unseen. `studio/scripts/fixtures.ts` writes it again after the
-  reading changes.
+  import script with the studio's TypeScript reading.
 - **Screen:** the Nuxt app in `studio/client/`, a host of bmo-ui at the version packed beside it, generated into
   static files. The server hands them
   out as they are and answers every other GET under the prefix, a deep link included, with the app's `index.html`.

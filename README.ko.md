@@ -47,7 +47,7 @@
 | `prompts/` | 엔진이 직접 돌리는 모델 실행에 주는 지시문. 학습 대사 작성기용이며 영어로 되어 있습니다 |
 | `scripts/` | 노드 스크립트. 독립된 Bun 프로젝트로, 음성 노드의 음성 API 서버 설치·푸시·동기화·상태 확인·음성 설치·카드 어댑터, 음성 설치와 검사, 음성 이름, 학습 대사 작성을 담고 있습니다 |
 | `src/` | 크레이트. 설정, 저장소, 이벤트 로그, 클라이언트, MCP 서버, OpenAPI 문서, 스크립트 규칙, 음성 노드, 라우트, 문서 낭독, 스크립트 스튜디오 서버, 그리고 `voice-server`, `bmo-voice`, `script-studio` 바이너리 |
-| `studio/` | 스크립트 스튜디오의 미디어 도구. Python 스크립트가 함께 있는 Bun 프로젝트(`studio/lib/`, `studio/scripts/`, `studio/fixtures/`)이며, 화면인 `studio/client/`는 bmo-ui 기반 Nuxt 프로젝트입니다 |
+| `studio/` | 스크립트 스튜디오의 미디어 도구. Python 스크립트가 함께 있는 Bun 프로젝트(`studio/lib/`, `studio/scripts/`)이며, 화면인 `studio/client/`는 bmo-ui 기반 Nuxt 프로젝트입니다 |
 | `synth/` | 실제로 말하는 부분. 음성 API 서버와 그 고정 환경(`speech.toml`), 인코더, 전사기, 도구 엔트리와 그 스키마, 음성 환경의 고정된 패키지 목록 |
 | `tests/` | 이 저장소의 크레이트와 노드 스크립트에 대한 모든 테스트(언어 무관) |
 | `tools/` | 음성의 호스팅 도구. 각각 매니페스트·스키마·테스트를 갖춘 워크스페이스 크레이트이며, `tools/servers/`는 세션이 음성 서버 상태를 읽는 `voice/servers` 엔트리입니다 |

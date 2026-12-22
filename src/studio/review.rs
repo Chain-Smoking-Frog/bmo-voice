@@ -1,6 +1,5 @@
 //! A review record as the studio reads it (docs/script-studio.md, 「Recording a line」 and 「Review state」): the
-//! same rules, codes and sentences as the studio's TypeScript reading, which the import script writes with, held to
-//! the stored records in `studio/fixtures/reviews.json`.
+//! same rules, codes and sentences as the studio's TypeScript reading, which the import script writes with.
 
 use serde_json::{Map, Number, Value, json};
 
