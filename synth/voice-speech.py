@@ -101,7 +101,8 @@ FIRST_PIECE = 60
 TRIM_BELOW_PEAK_DB = 40
 # A body is read whole into memory, so it is bounded before it is read.
 MOST_BODY = 1024 * 1024
-FIELDS = {"model", "voice", "input", "response_format"}
+FIELDS = {"model", "voice", "input", "response_format", "passage"}
+MOST_PASSAGE = 64
 CARD_FIELDS = {"use"}
 # The reading speeds Supertonic takes, and its own where a voice names none.
 SLOWEST_SPEED, FASTEST_SPEED, USUAL_SPEED = 0.7, 2.0, 1.05
@@ -1119,7 +1120,7 @@ class Service:
         return {"text": text, "seconds": round(len(sound) / HEAR_RATE, 3),
                 "timings": {"hearMs": hear_ms, "device": device}}
 
-    def asked(self, request) -> tuple[Voice, str, str]:
+    def asked(self, request) -> tuple[Voice, str, str, str | None]:
         if not isinstance(request, dict) or set(request) - FIELDS:
             raise Refused(400, "bad-request", f"a request is a JSON object of {', '.join(sorted(FIELDS))}")
 
@@ -1133,8 +1134,13 @@ class Service:
         if request.get("response_format") not in (None, "opus", "pcm"):
             raise Refused(400, "unsupported-format", "the speech server answers opus or pcm")
 
+        passage = request.get("passage")
+
+        if passage is not None and (not isinstance(passage, str) or not 1 <= len(passage) <= MOST_PASSAGE):
+            raise Refused(400, "bad-request", f"a passage is 1 to {MOST_PASSAGE} characters")
+
         return (voice_named(self.voices, request["voice"]), request["input"],
-                request.get("response_format") or "opus")
+                request.get("response_format") or "opus", passage)
 
 
 def narrated(voice: Voice) -> dict:
@@ -1331,11 +1337,11 @@ def handler(service: Service):
                 return self.refuse(Refused(404, "not-found", "POST /v1/audio/speech, /v1/audio/transcriptions or /v1/card"))
 
             try:
-                voice, text, format = service.asked(request)
+                voice, text, format, passage = service.asked(request)
             except Refused as refused:
                 return self.refuse(refused)
 
-            if voice.reading is not None and service.narrator is not None and self.read(voice, text, format):
+            if voice.reading is not None and service.narrator is not None and self.read(voice, text, format, passage):
                 return
 
             try:
@@ -1352,7 +1358,7 @@ def handler(service: Service):
             service.set_card(request["use"])
             self.answer_json(200, {"use": service.card_allowed})
 
-        def read(self, voice: Voice, text: str, format: str) -> bool:
+        def read(self, voice: Voice, text: str, format: str, passage: str | None) -> bool:
             """The line answered by the reader as one stream; False where it is to be spoken without it, nothing of an
             answer sent yet. A `pcm` line takes the reader only where it stands ready, an `opus` one waits for it."""
             if not service.card_allowed:
@@ -1372,7 +1378,7 @@ def handler(service: Service):
 
                         return True
 
-                line = service.narrator.say(text, narrated(voice))
+                line = service.narrator.say(text, narrated(voice), passage)
 
                 if line is None:
                     return False

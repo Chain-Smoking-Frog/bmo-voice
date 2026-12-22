@@ -267,6 +267,11 @@ async fn a_request_the_speech_api_does_not_take_is_refused_and_nothing_taken_in(
   mp3["response_format"] = json!("mp3");
   unknown_field["speed"] = json!(2);
   empty["input"] = json!(" ");
+  let mut unnamed = asked_for("model-b", "tester");
+  let mut long = asked_for("model-b", "tester");
+
+  unnamed["passage"] = json!("");
+  long["passage"] = json!("p".repeat(65));
 
   for (body, expected) in [
     (asked_for("model-b", "tester"), (StatusCode::BAD_REQUEST, "unknown-model")),
@@ -275,6 +280,8 @@ async fn a_request_the_speech_api_does_not_take_is_refused_and_nothing_taken_in(
     (mp3, (StatusCode::BAD_REQUEST, "unsupported-format")),
     (unknown_field, (StatusCode::BAD_REQUEST, "bad-request")),
     (empty, (StatusCode::BAD_REQUEST, "bad-request")),
+    (unnamed, (StatusCode::BAD_REQUEST, "bad-request")),
+    (long, (StatusCode::BAD_REQUEST, "bad-request")),
   ] {
     let (status, _, bytes) = say(&engine, Some(TOKEN), body.clone()).await;
 
@@ -802,7 +809,13 @@ async fn a_line_asked_of_a_node_as_pcm_comes_as_bare_samples_where_opus_must_be_
     .await
     .expect("the node's shell");
   let address = format!("http://{at}");
-  let asked = async |format| api::speak_stream(&address, &shell, "model-b", "bare", INPUT, format).await;
+  let line = api::Line {
+    model: "model-b",
+    voice: "bare",
+    input: INPUT,
+    passage: None,
+  };
+  let asked = async |format| api::speak_stream(&address, &shell, &line, format).await;
   let sound = asked(SoundFormat::Pcm).await.unwrap_or_else(|why| panic!("{why}"));
 
   assert_eq!(sound.first, [1, 0, 2, 0]);
@@ -996,6 +1009,16 @@ async fn a_line_is_said_by_its_voices_name_as_spoken_words_from_its_first_sound_
     assert!(!said.contains(['*', '#', '[']) && !said.contains("http"), "{said}");
   }
 
+  let named =
+    json!({ "voiceName": "talker", "text": "Once more.", "language": "en", "passage": "answer-2" })
+      .to_string()
+      .into_bytes();
+  let answer = posted(&engine, "/speech-streams", "application/json", named).await;
+
+  assert_eq!(answer.status(), StatusCode::OK);
+  assert_eq!(server.asked.lock().unwrap().last().expect("a call").1["passage"], "answer-2");
+  drop(answer);
+
   // A figure with no name beside it is said by the Korean rules the conversion holds.
   let figure = json!({ "voiceName": "plain", "text": "**40%**", "language": "ko" })
     .to_string()
@@ -1006,7 +1029,7 @@ async fn a_line_is_said_by_its_voices_name_as_spoken_words_from_its_first_sound_
 
   {
     let asked = server.asked.lock().unwrap();
-    let said = asked[2].1["input"].as_str().expect("words");
+    let said = asked.last().expect("a call").1["input"].as_str().expect("words");
 
     assert!(!said.is_empty() && !said.contains(['*', '4', '%']), "{said}");
   }
@@ -1036,4 +1059,13 @@ async fn the_speech_api_forwards_a_line_asked_as_pcm() {
 
   assert_eq!((status, kind.as_str(), bytes), (StatusCode::OK, "audio/pcm", vec![1, 0, 2, 0]));
   assert_eq!(server.asked.lock().unwrap()[0].1["response_format"], "pcm");
+  assert!(server.asked.lock().unwrap()[0].1.get("passage").is_none(), "a passage nobody named");
+
+  let mut body = asked_for("model-b", "tester");
+
+  body["response_format"] = json!("pcm");
+  body["passage"] = json!("answer-1");
+  say(&engine, Some(TOKEN), body).await;
+
+  assert_eq!(server.asked.lock().unwrap()[1].1["passage"], "answer-1");
 }

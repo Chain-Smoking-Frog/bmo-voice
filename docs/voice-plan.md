@@ -447,7 +447,7 @@ converter leaves the card once the reader stands, and the card hearer stays on i
 
 ### The reader
 
-`synth/voice-reader.py` reads a voice's lines with Fish S2-Pro as a child of the speech server, in the reader's
+A request's `passage` names the answer its line is a sentence of. `synth/voice-reader.py` reads a voice's lines with Fish S2-Pro as a child of the speech server, in the reader's
 environment, told over its standard input when it may use the card; its adapter is folded in, the slow model
 quantized to int4 and the fast one to int8. What it works out without torch is `synth/reading.py`.
 

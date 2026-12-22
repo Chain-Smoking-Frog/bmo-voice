@@ -13,7 +13,10 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::speech_api::{self, TIMING};
-use super::{Refused, Served, body_of, line_language, query_of, served_voice, unspeakable, within_bounds};
+use super::{
+  Refused, Served, body_of, line_language, query_of, served_voice, unspeakable, within_bounds,
+  within_passage,
+};
 use crate::context::Context;
 use crate::policy::POLICY;
 use crate::script::spoken;
@@ -207,6 +210,7 @@ pub(super) async fn speech_streams(
   let context = &served.context;
 
   within_bounds(&asked.text, None)?;
+  within_passage(asked.passage.as_deref())?;
 
   let row = voices::voice(&context.db, &asked.voice_name)
     .await?
@@ -221,9 +225,12 @@ pub(super) async fn speech_streams(
     &context.clocks,
     &speech.address,
     key.as_deref(),
-    &speech.model,
-    &speech.voice,
-    &words,
+    &api::Line {
+      model: &speech.model,
+      voice: &speech.voice,
+      input: &words,
+      passage: asked.passage.as_deref(),
+    },
     SoundFormat::Pcm,
   )
   .await

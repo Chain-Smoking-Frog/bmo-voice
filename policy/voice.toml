@@ -37,7 +37,7 @@ names_tries = 10
 # within `total_ratio` of the length of the sound. A line whose first piece was read or converted on the
 # processor is held to `processor_first_sound_ms` for its first sound and to no total.
 [speech_check]
-total_ratio = 0.4
+total_ratio = 0.7
 processor_first_sound_ms = 3000
 
 [speech_check.first_sound_ms]

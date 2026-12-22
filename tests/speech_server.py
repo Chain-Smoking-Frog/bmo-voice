@@ -112,7 +112,7 @@ while True:
         command = None
 
     if command is not None:
-        said(narrator=command["do"], text=command.get("text"))
+        said(narrator=command["do"], text=command.get("text"), passage=command.get("passage"))
 
         if command["do"] == "load":
             if there("reader-load-fail"):
@@ -1276,6 +1276,17 @@ class SpeechServerTest(unittest.TestCase):
         self.assertEqual((status, len(sound)), (200, 48_000))
         # A steady offset is no speech, so the effect leaves it and the line's gain alone tells.
         self.assertAlmostEqual(np.frombuffer(sound, dtype="<i2")[12_000] / 32767, 0.25 * 10 ** (-6 / 20), places=2)
+
+    def test_the_passage_of_a_line_reaches_the_reader(self) -> None:
+        self.start_reading()
+        self.assertTrue(self.journalled("the reader stands"))
+
+        self.assertEqual(self.speak(passage="answer-1")[0], 200)
+
+        self.assertEqual([one["passage"] for one in self.asked() if one.get("narrator") == "say"], ["answer-1"])
+
+        for passage in ("", "p" * 65, 1):
+            self.assert_refused(self.speak(passage=passage), 400, "bad-request")
 
     def test_a_live_line_before_the_reader_stands_is_spoken_at_once_without_it(self) -> None:
         (self.room / "reader-load-hold").touch()

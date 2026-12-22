@@ -435,11 +435,13 @@ API's own, and its failures are this engine's (`code` and `error`).
 
 | Route | Body | Answer |
 |---|---|---|
-| `POST /v1/audio/speech` | `model`, `voice`, `input`, `response_format?` | 200, the line's sound as one stream, `audio/ogg` (OGG/Opus), or `audio/pcm` (24 kHz mono 16-bit little-endian) where `pcm` is asked, from its first sound on; the stages up to that sound in the `Speech-Timing` header |
+| `POST /v1/audio/speech` | `model`, `voice`, `input`, `response_format?`, `passage?` | 200, the line's sound as one stream, `audio/ogg` (OGG/Opus), or `audio/pcm` (24 kHz mono 16-bit little-endian) where `pcm` is asked, from its first sound on; the stages up to that sound in the `Speech-Timing` header |
 | `GET /v1/models` | | `{"object": "list", "data": [...]}`, each model its `id`, `object` and `owned_by` |
 
-- **Every model is forwarded** to the speech server `[speech_server]` names, with the same `model`, `voice` and
-  `input`, and its sound is answered as it comes, piece by piece. Where no speech server is named, a model is answered 400
+- **A `passage`,** 1 to 64 characters, names the answer a line is a sentence of: a voice that reads carries the lines
+  of one passage on from each other, in the order they come. A speech stream hands it to its voice's speech API.
+- **Every model is forwarded** to the speech server `[speech_server]` names, with the same `model`, `voice`,
+  `input` and `passage`, and its sound is answered as it comes, piece by piece. Where no speech server is named, a model is answered 400
   `unknown-model`. The speech server's 400 is answered 400 `bad-request` and its 404 is answered 404 `not-found`;
   any other failure of it is 500 `failed`, the sentence naming the node and the address.
 - **A forwarded line holds a card of `voice`** (「The voice servers and the card」): the engine asks the master a
@@ -476,7 +478,7 @@ written line as it is made.
 |---|---|---|
 | `POST /hearings?language=<code>&talk=<name>` | a WAV of at most 10 MiB | 200, `{text, seconds, timings, speaker?}`: what was heard, the sound's length, the stages of the hearing, and who spoke where a talk is named |
 | `POST /turn-ends` | a 16 kHz mono 16-bit WAV of at most 1 MiB | 200, `{ended, probability, ms}`: whether the speaker is done, how probable that is, and what judging took |
-| `POST /speech-streams` | `voiceName`, `text`, `language?` | 200, `audio/pcm` (24 kHz mono 16-bit little-endian) from the line's first sound on, the stages up to it in the `Speech-Timing` header |
+| `POST /speech-streams` | `voiceName`, `text`, `language?`, `passage?` | 200, `audio/pcm` (24 kHz mono 16-bit little-endian) from the line's first sound on, the stages up to it in the `Speech-Timing` header |
 
 - **A hearing** is heard by the speech server on the node of a card the master grants it, as a forwarded line holds
   one (「The speech API」), and the card is given back as the hearing ends or its caller goes. `language` is a two or

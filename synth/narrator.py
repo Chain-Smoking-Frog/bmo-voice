@@ -100,7 +100,7 @@ class Narrator:
                 self.log("the reader did not leave the card in time, so it is ended")
                 self._end()
 
-    def say(self, text: str, voice: dict) -> Narration | None:
+    def say(self, text: str, voice: dict, passage: str | None) -> Narration | None:
         """The line given to the reader, None where it does not stand ready."""
         with self.changed:
             if self.state != READY:
@@ -109,7 +109,7 @@ class Narrator:
             self.asked += 1
             line = Narration(self.asked)
             self.lines[line.id] = line
-            self._send({"do": "say", "id": line.id, "text": text, "passage": None, "voice": voice})
+            self._send({"do": "say", "id": line.id, "text": text, "passage": passage, "voice": voice})
 
             return line
 

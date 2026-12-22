@@ -264,6 +264,10 @@ pub struct NewSpeech {
   /// `opus`, which an absent one means, or `pcm`.
   #[serde(default)]
   pub response_format: Option<String>,
+  /// The name of the passage the line is a sentence of, 1 to 64 characters: a voice that reads carries the lines of
+  /// one passage on from each other.
+  #[serde(default)]
+  pub passage: Option<String>,
 }
 
 /// What was heard in a sound (`POST /hearings`).
@@ -345,6 +349,9 @@ pub struct NewSpeechStream {
   /// The language they are said in; the one they are written in where absent.
   #[serde(default)]
   pub language: Option<String>,
+  /// The name of the passage the line is a sentence of, as `POST /v1/audio/speech` takes it.
+  #[serde(default)]
+  pub passage: Option<String>,
 }
 
 /// One model of the speech API, in the shape of OpenAI's.

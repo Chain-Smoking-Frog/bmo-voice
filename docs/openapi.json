@@ -3341,6 +3341,14 @@
             ],
             "description": "The language they are said in; the one they are written in where absent.",
             "default": null
+          },
+          "passage": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The name of the passage the line is a sentence of, as `POST /v1/audio/speech` takes it.",
+            "default": null
           }
         },
         "required": [
@@ -3371,6 +3379,14 @@
               "null"
             ],
             "description": "`opus`, which an absent one means, or `pcm`.",
+            "default": null
+          },
+          "passage": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The name of the passage the line is a sentence of, 1 to 64 characters: a voice that reads carries the lines of\none passage on from each other.",
             "default": null
           }
         },

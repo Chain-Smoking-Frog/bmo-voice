@@ -88,6 +88,30 @@ fn unanswered(why: String) -> Unspoken {
   Unspoken { status: None, why }
 }
 
+/// A line as the speech API is asked it: its words, who says them, and the passage it is a sentence of, where its
+/// caller names one.
+pub struct Line<'a> {
+  pub model: &'a str,
+  pub voice: &'a str,
+  pub input: &'a str,
+  pub passage: Option<&'a str>,
+}
+
+impl Line<'_> {
+  fn body(&self, format: SoundFormat) -> Value {
+    let mut body = json!({
+      "model": self.model, "voice": self.voice, "input": self.input, "response_format": format.asked()
+    });
+
+    // Left out where there is none: a speech API that knows no passage refuses the field.
+    if let Some(passage) = self.passage {
+      body["passage"] = json!(passage);
+    }
+
+    body
+  }
+}
+
 /// A line asked of the speech API at `address`, answered as soon as its first sound is there: where the API refuses
 /// it, answers Opus asked of it with no Ogg sound, or does not answer within the speech answer's clock, that is the failure, and
 /// otherwise the sound comes on as it is made.
@@ -95,12 +119,10 @@ pub async fn speak(
   clocks: &Clocks,
   address: &str,
   key: Option<&str>,
-  model: &str,
-  voice: &str,
-  input: &str,
+  line: &Line<'_>,
   format: SoundFormat,
 ) -> Result<Answering, Unspoken> {
-  let body = json!({ "model": model, "voice": voice, "input": input, "response_format": format.asked() });
+  let body = line.body(format);
   let url = format!("{}/v1/audio/speech", address.trim_end_matches('/'));
   let opened = async {
     let client = road_client(address).map_err(|why| unanswered(why.to_string()))?;
@@ -222,12 +244,10 @@ impl SoundFormat {
 pub async fn speak_stream(
   address: &str,
   node: &NodeShell,
-  model: &str,
-  voice: &str,
-  input: &str,
+  line: &Line<'_>,
   format: SoundFormat,
 ) -> Result<Sound, Unspoken> {
-  let body = json!({ "model": model, "voice": voice, "input": input, "response_format": format.asked() });
+  let body = line.body(format);
   let url = format!("{}/v1/audio/speech", address.trim_end_matches('/'));
   let mut rest = node::speech_stream(node, "POST", &url, Some(node::Sent::json(&body)));
   let mut timing = None;

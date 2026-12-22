@@ -511,6 +511,8 @@ fn checked_key(key: Option<&str>) -> Result<Option<&str>, Refused> {
 
 // The most characters of written words a line is taken in with.
 const MOST_TEXT: usize = 10_000;
+// How long the name of a passage may be.
+const MOST_PASSAGE: usize = 64;
 
 // A line's written words and the spoken words a caller gave, held to the bounds every line taken in is spoken within
 // whatever its length (docs/boundary-api.md, 「Syntheses」).
@@ -523,6 +525,14 @@ fn within_bounds(text: &str, spoken: Option<&str>) -> Result<(), Refused> {
 
   if spoken.is_some_and(|words| words.chars().count() > most_spoken) {
     return Err(Refused::bad_request(format!("spoken words are at most {most_spoken} characters")));
+  }
+
+  Ok(())
+}
+
+fn within_passage(passage: Option<&str>) -> Result<(), Refused> {
+  if passage.is_some_and(|name| !(1..=MOST_PASSAGE).contains(&name.chars().count())) {
+    return Err(Refused::bad_request(format!("a passage is 1 to {MOST_PASSAGE} characters")));
   }
 
   Ok(())
@@ -972,9 +982,12 @@ async fn speak_by_api(
     &context.clocks,
     &speech.address,
     key.as_deref(),
-    &speech.model,
-    &speech.voice,
-    text,
+    &api::Line {
+      model: &speech.model,
+      voice: &speech.voice,
+      input: text,
+      passage: None,
+    },
     api::SoundFormat::Opus,
   )
   .await

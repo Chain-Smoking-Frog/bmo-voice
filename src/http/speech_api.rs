@@ -13,7 +13,7 @@ use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::Response;
 use serde_json::{Value, json};
 
-use super::{Refused, Served, body_of, within_bounds};
+use super::{Refused, Served, body_of, within_bounds, within_passage};
 use crate::context::Context;
 use crate::speech::node::{self, NodeShell, Piece};
 use crate::speech::{api, card};
@@ -46,6 +46,7 @@ pub(super) async fn speech(
   }
 
   within_bounds(&asked.input, Some(&asked.input))?;
+  within_passage(asked.passage.as_deref())?;
 
   let spoken = forwarded(&served.context, &asked, format).await?;
   let mut answer = Response::new(Body::from_stream(handed_on(spoken.sound, spoken.demanded)));
@@ -159,7 +160,13 @@ async fn forwarded(
   } = granted(context, format!("voice speech in {}", asked.voice)).await?;
 
   let called = Instant::now();
-  let sound = api::speak_stream(&server.address, &shell, &asked.model, &asked.voice, &asked.input, format)
+  let line = api::Line {
+    model: &asked.model,
+    voice: &asked.voice,
+    input: &asked.input,
+    passage: asked.passage.as_deref(),
+  };
+  let sound = api::speak_stream(&server.address, &shell, &line, format)
     .await
     .map_err(|why| refused(&node, why))?;
   let mut timing = sound
