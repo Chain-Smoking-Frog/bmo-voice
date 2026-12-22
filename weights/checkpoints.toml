@@ -1,22 +1,10 @@
-# Where the voice's weights stand. The weights themselves are runtime data and never stand in this repository;
-# this is the one place their folders are declared, and the service, the node scripts and the training scripts
-# read it (docs/voice-plan.md, 「The voices」).
+# The folders the node scripts read, where the installed voices stand on this machine and on a voice node. The voices
+# are runtime data and never stand in this repository (docs/voice-plan.md, 「The voices」).
 
 # Under the runtime data root on the operations machine: every installed voice, a folder per voice holding its
 # `voice.toml`, which names its engine and the speech API that speaks it. The retired Fish S2-Pro and VoxCPM2 voices
 # keep their weights, settings and clips there, never served.
 voices = "voice/voices"
-
-# Under the same root: the turn model that judges whether a speaker is done, which the service runs itself
-# (docs/boundary-api.md, 「Spoken talk」).
-turn_model = "voice/turn/turn-model.onnx"
-
-# Under the same root: the speaker model that tells speakers apart, which the service runs itself, exported from the CAM++
-# checkpoint by `synth/speaker-export.py` (`install.toml`, `speaker-model`).
-speaker_model = "voice/speaker/speaker-model.onnx"
-
-# Under the same root: the retired VoxCPM2 voices' reference clips, one `<key>.wav` each.
-references = "voice/voices/reference"
 
 # Under the same root: the speech server's voices, one folder each, holding `voice.toml`, `model.pth` and
 # `model.index`, and a reading voice's `reference.wav` and `lora.pt`. This is the record every voice node's copy is

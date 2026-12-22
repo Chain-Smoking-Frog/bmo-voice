@@ -929,7 +929,7 @@ outside them is refused.
 
 The speaker model is the CAM++ model of 3D-Speaker, run by the service in its own process on the processor, as the turn model
 is. `install.toml` (`speaker-model`) exports it with `synth/speaker-export.py`, front end included, to the one ONNX file
-`voice/speaker/speaker-model.onnx` under the data root (`weights/checkpoints.toml`), checked against the maker's pipeline.
+`voice/speaker/speaker-model.onnx` under the data root, checked against the maker's pipeline.
 A sound's speaker is a registered person where the best cosine score reaches the `threshold` and stands `margin` over
 the next person's. Each judged utterance joins the voice of its talk it reaches the `talk_threshold` against, else begins one.
 A voice an utterance of which was judged or learned as a person's is that person's for the rest of the talk, so a later

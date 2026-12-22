@@ -182,12 +182,12 @@ impl Settings {
     self.data_root.join("voice")
   }
 
-  /// The turn model (`weights/checkpoints.toml`).
+  /// The turn model.
   pub fn turn_model_file(&self) -> PathBuf {
     self.voice_folder().join("turn/turn-model.onnx")
   }
 
-  /// The speaker model (`weights/checkpoints.toml`).
+  /// The speaker model.
   pub fn speaker_model_file(&self) -> PathBuf {
     self.voice_folder().join("speaker/speaker-model.onnx")
   }

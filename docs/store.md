@@ -246,7 +246,7 @@ Under the data root's `voice/`:
 
 | Place | What it holds |
 |---|---|
-| `voices/` | the installed voices, a folder per checkpoint, and `reference/` (`weights/checkpoints.toml`) |
+| `voices/` | the installed voices, a folder per checkpoint, and `reference/`, the retired voices' clips |
 | `syntheses/` | a synthesis's sound, one `<id>.ogg` each, OGG/Opus |
 | `encodings/` | an encoding's sound, one `<id>.ogg` each, OGG/Opus |
 | `demands/` | the ledger of the demands of the arbiter's master the service holds, one empty file each, named by the demand's id: written as it is asked, removed once the master answers its give-back or answers `404` for its id, and every one left given back as the service starts, with every demand of a `voice:speech:` work key the master holds |
