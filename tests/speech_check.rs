@@ -24,6 +24,9 @@ struct Answer {
 }
 
 async fn synthesis(State(answer): State<Arc<Answer>>, Json(asked): Json<Value>) -> Json<Value> {
+  // Outlasts seven tenths of a 1 ms sound, so that line is over however fast the machine is.
+  tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+
   Json(json!({
     "id": 7,
     "voiceName": asked["voiceName"],
