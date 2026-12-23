@@ -24,6 +24,18 @@ fn every_line_stands_in_the_units_own_namespace_with_a_subject_a_declaration_may
   assert!(!lines.is_empty());
 
   for line in &lines {
+    // What it asks on another's object the account service judges (bmo-app-sdk's docs/attach.md).
+    if !line.object.starts_with("voice/") {
+      assert_eq!(line.subject, "service:voice", "{}", line.object);
+      continue;
+    }
+    // A line opened to a slot names the slot's facet as its subject.
+    if ["common/", "agency/", "receiver/", "approved:"]
+      .iter()
+      .any(|slot| line.subject.starts_with(slot))
+    {
+      continue;
+    }
     let (namespace, rest) = line.object.split_once('/').expect("an object is <namespace>/<kind>:<id>");
     let (_, id) = rest.split_once(':').expect("an object is <namespace>/<kind>:<id>");
     let subject = line.subject.as_str();

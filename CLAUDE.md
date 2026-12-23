@@ -31,7 +31,7 @@ is spoken, and what it says, is its caller's to decide.
 - **Other units are reached only through their published routes and commands,** as `docs/boundary-api.md`
   states. Nothing here imports another unit's code or reads its files, its paths or its database.
 - **Dependencies:** crates and packages from their registries, pinned in their manifests, and of other
-  repositories only the base libraries `bmo-app-transport`, `bmo-chain`, `bmo-chat`, `bmo-chat-client`, `bmo-ui`
+  repositories only the base libraries `bmo-app-attach`, `bmo-app-transport`, `bmo-chain`, `bmo-chat`, `bmo-chat-client`, `bmo-ui`
   and `bmo-text`. Another unit is reached over HTTP on the road the transport gives it.
 - **No agent is known by name.** The code handles a registered agent by its id; its name, label and voice come
   from the registration and the voice's own tables.

@@ -193,3 +193,135 @@ why = "The testbed probes the unit's health."
 #   second try is made under a key.
 # no relation: the voice's calls of the node, arbiter and artifact services are calls on those
 #   units' objects, which they declare and judge.
+
+# What the core gives this service today, asked for by itself (bmo-app-sdk's docs/attach.md).
+
+[[relation]]
+subject = "service:voice"
+relation = "member"
+object = "web/account-service:root"
+why = "voice calls the account service under its own key"
+
+[[relation]]
+subject = "service:voice"
+relation = "viewer"
+object = "receiver/person:*"
+why = "The unit reads the account a session holder acts for before it acts for them."
+
+[[relation]]
+subject = "service:voice"
+relation = "editor"
+object = "agency/route:slot-requests"
+why = "The voice unit launches and speaks with its runs."
+
+[[relation]]
+subject = "service:voice"
+relation = "editor"
+object = "agency/route:sessions"
+why = "The voice unit launches and speaks with its runs."
+
+[[relation]]
+subject = "service:voice"
+relation = "editor"
+object = "brain/declaration:*"
+why = "The voice unit declares and withdraws its own standing set in every agent's brain; a key stands for its own unit's set alone."
+
+[[relation]]
+subject = "service:voice"
+relation = "editor"
+object = "gate/translation:*"
+why = "The voice has a delivery instruction put into English."
+
+# What it asks of the services filling a slot (bmo-app-sdk's docs/slots.md).
+
+[[relation]]
+subject = "service:voice"
+relation = "viewer"
+object = "common/documents:document"
+why = "Reads the filed documents its own work names."
+
+[[relation]]
+subject = "service:voice"
+relation = "editor"
+object = "common/documents:document"
+why = "Files and changes the documents its own work makes."
+
+[[relation]]
+subject = "service:voice"
+relation = "act_for"
+object = "common/documents:person"
+why = "Reads and files documents for the person a call is made for."
+
+[[relation]]
+subject = "service:voice"
+relation = "act_for"
+object = "common/documents:unit"
+why = "Reads and files the documents of the unit a call is made for."
+
+[[relation]]
+subject = "service:voice"
+relation = "viewer"
+object = "agency/cards:demand"
+why = "Reads the cards and asks for the one a voice model needs."
+
+[[relation]]
+subject = "service:voice"
+relation = "editor"
+object = "agency/cards:demand"
+why = "Reads the cards and asks for the one a voice model needs."
+
+[[relation]]
+subject = "service:voice"
+relation = "viewer"
+object = "agency/cards:placement"
+why = "Reads the cards and asks for the one a voice model needs."
+
+[[relation]]
+subject = "service:voice"
+relation = "editor"
+object = "agency/cards:placement"
+why = "Reads the cards and asks for the one a voice model needs."
+
+[[relation]]
+subject = "service:voice"
+relation = "viewer"
+object = "agency/cards:cluster"
+why = "Reads the cards and asks for the one a voice model needs."
+
+[[relation]]
+subject = "service:voice"
+relation = "editor"
+object = "agency/machines:list"
+why = "Reads and registers the machines voice servers run on."
+
+[[relation]]
+subject = "service:voice"
+relation = "viewer"
+object = "agency/machines:login"
+why = "Reads how to log in to a voice server's machine."
+
+# What it opens to whoever asks for a slot it fills.
+
+[[relation]]
+subject = "receiver/speech:briefings"
+relation = "viewer"
+object = "voice/route:briefings"
+why = "Briefings are read and played."
+
+[[relation]]
+subject = "receiver/speech:events"
+relation = "viewer"
+object = "voice/route:events"
+why = "Speech events are followed."
+
+[[relation]]
+subject = "receiver/speech:voices"
+relation = "viewer"
+object = "voice/route:voices"
+why = "The voices on offer are read."
+
+[[relation]]
+subject = "receiver/speech:syntheses"
+relation = "editor"
+object = "voice/route:syntheses"
+why = "Text is read aloud."

@@ -23,8 +23,6 @@ pub async fn serve() -> Result<(), String> {
     eprintln!("voice-server: gave back {left} demands an earlier process left");
   }
 
-  tokio::spawn(declared::keep_declared(context.settings.clone(), declared::PAUSE));
-
   let token = context.settings.token(&context.settings.token_file).map_err(|why| why.to_string())?;
   let events = Events::new(context.db.clone());
   let served = Served {
@@ -50,6 +48,9 @@ pub async fn serve() -> Result<(), String> {
     .map_err(|why| format!("{} could not be listened on: {why}", served.context.settings.listen))?;
 
   eprintln!("voice-server: listening on {}", served.context.settings.listen);
+
+  let listening = listener.local_addr().map_err(|why| why.to_string())?;
+  tokio::spawn(declared::keep_declared(served.context.settings.clone(), listening, declared::PAUSE));
 
   let events = served.events.clone();
 

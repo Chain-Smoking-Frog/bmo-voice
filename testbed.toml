@@ -28,7 +28,7 @@ personal_data_allowed = ["dev@ahas.io"]
 korean_ledger = "korean-ledger.json"
 # The base libraries every unit may build on. The voice reaches every other unit through the routes and commands
 # `docs/boundary-api.md` states.
-base_libraries = ["bmo-app-transport", "bmo-chain", "bmo-chat", "bmo-chat-client", "bmo-ui", "bmo-text"]
+base_libraries = ["bmo-app-attach", "bmo-app-transport", "bmo-chain", "bmo-chat", "bmo-chat-client", "bmo-ui", "bmo-text"]
 
 # The repository whose root holds the shared versions the manifests and the lock hold to.
 [check.shared_versions]
