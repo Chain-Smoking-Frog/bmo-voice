@@ -10,6 +10,7 @@ description = "Turns words into a sound in a served voice, lists the voice nodes
 icon_name = "i-material-symbols-record-voice-over-outline"
 categories = ["app"]
 repository = "https://github.com/ahas/bmo-voice"
+category = "communication"
 
 [contributes]
 apps = ["voice"]
