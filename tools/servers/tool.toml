@@ -107,7 +107,3 @@ capabilities = ["room.send"]
 
 [entry.hints]
 idempotent = true
-
-# What a run line takes of this tool (bmo-pocket's docs/api.md, 「[[line]]」).
-[[line]]
-name = "chat"
