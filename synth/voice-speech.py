@@ -9,9 +9,10 @@ Every request carries the server's bearer token:
 - `POST /v1/audio/speech` `{model, voice, input, response_format?}`: the line as one unbroken OGG/Opus stream at
   48 kHz, or, as `pcm`, mono 16-bit little-endian samples at 24 kHz, chunked, each piece on its way as soon as it is
   made; the answer's `Speech-Timing` header carries the first piece's stage times and device as JSON;
-- `POST /v1/audio/transcriptions?language=<code>&prefix=<text>`: a WAV body answered as `{text, seconds, timings}`,
-  the text empty where the sound holds nothing to hear; a `prefix`, taken with a `language` alone, is what was heard
-  of the sound's start, which the text goes on from;
+- `POST /v1/audio/transcriptions?language=<code>&prefix=<text>&names=<name,...>`: a WAV body answered as
+  `{text, seconds, timings}`, the text empty where the sound holds nothing to hear; a `prefix`, taken with a
+  `language` alone, is what was heard of the sound's start, which the text goes on from; `names`, taken with a
+  `language` alone, are names to listen for, written only where the sound bears them;
 - `GET /v1/models`: the model;
 - `GET /v1/voices`: the installed voices' names;
 - `GET` and `POST /v1/card` `{use}`: whether the card may be used, read and set; a ban is answered once the card
@@ -89,6 +90,10 @@ HEAR_TOKENS_BASE = 64
 HEAR_TOKENS_PER_SECOND = 8
 # The tokens at a prefix's end that are heard again, since the sound that came after may change them.
 PREFIX_HEARD_AGAIN = 5
+# The most the log probability of an answer that brings in a listened-for name may fall short of the answer made
+# without them; less for an answer of names alone, which a sound that holds no words is apt to draw.
+NAMED_SHORT = 15.0
+NAMES_ALONE_SHORT = 9.0
 # A spoken utterance's WAV is bounded before it is read: five minutes at `HEAR_RATE`, 16 bit, mono.
 MOST_SOUND = 10 * 1024 * 1024
 # Where a line is cut into sentences, which are then joined into the pieces it is made in.
@@ -394,6 +399,13 @@ def heard_sound(raw: bytes):
     return sound if rate == HEAR_RATE else soxr.resample(sound, rate, HEAR_RATE)
 
 
+def names_heard(text: str, names: list[str]) -> list[str]:
+    """The words of a text that are a listened-for name, a particle written onto it or not."""
+    heads = tuple(head for name in names for head in re.findall(r"\w+", name))
+
+    return [word for word in re.findall(r"\w+", text) if word.startswith(heads)] if heads else []
+
+
 def silent(sound) -> bool:
     frame = HEAR_RATE * 30 // 1000
     frames = sound[:len(sound) // frame * frame].reshape(-1, frame)
@@ -424,14 +436,20 @@ class Hearer:
         folder = snapshot_download(os.environ["HEARING_MODEL"], revision=os.environ["HEARING_MODEL_REVISION"],
                                    cache_dir=os.environ["HEARING_CACHE_DIR"], local_files_only=True)
         self.reader = AutoProcessor.from_pretrained(folder)
+        # Answers made together end where their own prompt does.
+        self.reader.tokenizer.padding_side = "left"
         # A prefix's own tokenizer: it is used outside the hearing locks, and the processor's sets state on every call.
         self.cutter = copy.deepcopy(self.reader.tokenizer)
         # The turn that carries a sound, up to where the answer starts; the same for every sound.
-        self.turn = self.reader.apply_chat_template([[{"role": "user", "content": [
-            {"type": "audio", "audio": np.zeros(HEAR_RATE, dtype=np.float32)}]}]],
-            add_generation_prompt=True, tokenize=False)[0]
+        self.turn = self._turn()
         self.processor_copy = AutoModelForMultimodalLM.from_pretrained(folder, dtype=torch.float32)
         self.card_copy = AutoModelForMultimodalLM.from_pretrained(folder, dtype=torch.float16)
+
+    def _turn(self, context: str | None = None) -> str:
+        messages = [{"role": "system", "content": [{"type": "text", "text": context}]}] if context else []
+        messages.append({"role": "user", "content": [{"type": "audio", "audio": np.zeros(HEAR_RATE, dtype=np.float32)}]})
+
+        return self.reader.apply_chat_template([messages], add_generation_prompt=True, tokenize=False)[0]
 
     def stand(self) -> None:
         """The card copy moved onto the card and warmed on a second of nothing, so no utterance pays for it."""
@@ -443,7 +461,7 @@ class Hearer:
 
             try:
                 self.card_copy.to("cuda")
-                self._take_down(self.card_copy, np.zeros(HEAR_RATE, dtype=np.float32), self.turn)
+                self._take_down(self.card_copy, np.zeros(HEAR_RATE, dtype=np.float32), [self.turn])
                 self.on_card = True
                 journal("the card hearer stands")
             except Exception as failure:
@@ -458,28 +476,38 @@ class Hearer:
                 self.card_copy.to("cpu")
                 self.on_card = False
 
-    def hear(self, sound, language: str | None, prefix: str | None = None) -> tuple[str, str]:
+    def hear(self, sound, language: str | None, prefix: str | None = None,
+             names: list[str] | None = None) -> tuple[str, str]:
         """The sound's words and the device they were heard on. A held card is asked to carry on first, as before a
         piece, so a resting turn is not taken for an idle one. A language given starts the answer in it, and the model
         names one itself otherwise. A prefix is what was heard of the sound's start: the answer goes on from it, and
-        the words handed back are both."""
-        prompt = self.turn
+        the words handed back are both. Names to listen for are given to a second answer made beside the first."""
+        said = ""
+        start = ""
         kept = []
 
         if language is not None:
             from transformers.models.qwen3_asr.processing_qwen3_asr import resolve_language
 
-            prompt += f"language {resolve_language(language)}<asr_text>"
+            said = f"language {resolve_language(language)}<asr_text>"
 
         if prefix:
             kept = self._kept(prefix)
-            prompt += self.cutter.decode(kept)
+            start = self.cutter.decode(kept)
+
+        turns = [self.turn] + ([self._turn(f"Vocabulary: {', '.join(names)}.")] if names else [])
+        prompts = [turn + said + start for turn in turns]
+
+        def heard(model) -> str:
+            answers = self._take_down(model, sound, prompts, kept)
+
+            return self._named(model, sound, self.turn + said, answers, names) if names else answers[0]
 
         if self.card.ready() and self.card.keep(0.0):
             with self.card_lock:
                 if self.on_card and self.card.ready():
                     try:
-                        return self._take_down(self.card_copy, sound, prompt, kept), "card"
+                        return heard(self.card_copy), "card"
                     except Exception as failure:
                         if not out_of_card_memory(failure):
                             raise
@@ -487,7 +515,7 @@ class Hearer:
                         journal("the card has no room; this utterance is heard on the processor")
 
         with self.processor_lock:
-            return self._take_down(self.processor_copy, sound, prompt, kept), "processor"
+            return heard(self.processor_copy), "processor"
 
     def _kept(self, prefix: str) -> list[int]:
         """The tokens of a prefix the answer goes on from: all but its last ones, and more where a character would
@@ -499,11 +527,41 @@ class Hearer:
 
         return kept
 
-    def _take_down(self, model, sound, prompt: str, kept: list[int] | None = None) -> str:
+    def _named(self, model, sound, asked: str, answers: list[str], names: list[str]) -> str:
+        """The answer made with the names, where it brings one in and the sound bears it, else the one made without.
+        `asked` is the prompt without them, under which both are weighed."""
+        plain, named = answers
+        already = names_heard(plain, names)
+        brought = names_heard(named, names)
+
+        if all(word in already for word in brought):
+            return plain
+
+        alone = len(brought) == len(re.findall(r"\w+", named))
+        short = self._likelihood(model, sound, asked, plain) - self._likelihood(model, sound, asked, named)
+
+        return named if short <= (NAMES_ALONE_SHORT if alone else NAMED_SHORT) else plain
+
+    def _likelihood(self, model, sound, asked: str, answer: str) -> float:
+        """The log probability the model gives an answer to a prompt."""
         import torch
 
-        inputs = self.reader(text=[prompt], audio=[sound], sampling_rate=HEAR_RATE,
+        start = self.reader(text=[asked], audio=[sound], sampling_rate=HEAR_RATE,
+                            return_tensors="pt")["input_ids"].shape[1]
+        inputs = self.reader(text=[asked + answer], audio=[sound], sampling_rate=HEAR_RATE,
                              return_tensors="pt").to(model.device, model.dtype)
+        ids = inputs["input_ids"][0]
+
+        with torch.inference_mode():
+            chances = model(**inputs).logits[0].float().log_softmax(-1)
+
+        return float(chances[list(range(start - 1, len(ids) - 1)), ids[start:]].sum())
+
+    def _take_down(self, model, sound, prompts: list[str], kept: list[int] | None = None) -> list[str]:
+        import torch
+
+        inputs = self.reader(text=prompts, audio=[sound] * len(prompts), sampling_rate=HEAR_RATE,
+                             return_tensors="pt", padding=True).to(model.device, model.dtype)
         most = HEAR_TOKENS_BASE + HEAR_TOKENS_PER_SECOND * len(sound) // HEAR_RATE
 
         with torch.inference_mode():
@@ -513,9 +571,9 @@ class Hearer:
 
         # Decoded in one, so no space or character is lost where the answer goes on from the prefix.
         if kept:
-            new = [kept + new[0].tolist()]
+            new = [kept + answer for answer in new.tolist()]
 
-        return self.reader.decode(new, return_format="transcription_only")[0].strip()
+        return [text.strip() for text in self.reader.decode(new, return_format="transcription_only")]
 
 
 class Job:
@@ -1117,14 +1175,18 @@ class Service:
     def hear(self, raw: bytes, query: str) -> dict:
         fields = urllib.parse.parse_qs(query, keep_blank_values=True)
 
-        if set(fields) - {"language", "prefix"}:
-            raise Refused(400, "bad-request", "a hearing's query names its language and its prefix alone")
+        if set(fields) - {"language", "prefix", "names"}:
+            raise Refused(400, "bad-request", "a hearing's query names its language, its prefix and its names alone")
 
         language = fields.get("language", [None])[0]
         prefix = fields.get("prefix", [None])[0]
+        names = [name.strip() for name in fields.get("names", [""])[0].split(",") if name.strip()]
 
         if prefix is not None and language is None:
             raise Refused(400, "bad-request", "a hearing with a prefix names its language")
+
+        if names and language is None:
+            raise Refused(400, "bad-request", "a hearing with names names its language")
 
         sound = heard_sound(raw)
         text, device, began = "", "none", time.monotonic()
@@ -1134,7 +1196,7 @@ class Service:
                 self.card.want()
 
             try:
-                text, device = self.hearer.hear(sound, language, prefix)
+                text, device = self.hearer.hear(sound, language, prefix, names)
             except ValueError as why:
                 raise Refused(400, "bad-request", str(why)) from None
             except Exception as failure:
@@ -1291,7 +1353,7 @@ def handler(service: Service):
         protocol_version = "HTTP/1.1"
 
         def log_message(self, format: str, *values) -> None:
-            # A line's words are never logged, and a hearing's prefix is in its query; the path and the status are
+            # A line's words are never logged, and a hearing's prefix and names are in its query; the path and the status are
             # enough.
             path = urllib.parse.urlsplit(self.path).path
             journal(f"{self.command} {path} {values[1] if len(values) > 1 else ''}")

@@ -311,6 +311,10 @@ def said(**entry):
         log.write(json.dumps(entry) + "\\n")
 
 
+# A token no byte and no count of samples takes.
+PAD = 10**9
+
+
 class Features(dict):
     def to(self, device, dtype):
         return self
@@ -334,17 +338,46 @@ class AutoProcessor:
         return cls()
 
     def apply_chat_template(self, conversations, add_generation_prompt, tokenize):
-        return ["<turn>" for _ in conversations]
+        return ["".join(f"<turn {m['content'][0]['text']}>" for m in one if m["role"] == "system") or "<turn>"
+                for one in conversations]
 
-    def __call__(self, text, audio, sampling_rate, return_tensors):
-        return Features(input_ids=np.zeros((1, 3), dtype=int), prompt=text[0], samples=len(audio[0]))
+    def __call__(self, text, audio, sampling_rate, return_tensors, padding=False):
+        # A token for each byte, every prompt padded on the left with a token that is no byte.
+        rows = [list(one.encode()) for one in text]
+        width = max(map(len, rows))
+
+        return Features(input_ids=np.array([[PAD] * (width - len(row)) + row for row in rows]), prompt=text[0],
+                        prompts=text, samples=len(audio[0]))
 
     def decode(self, new, return_format):
-        # Below 256 a token is a byte of a prefix; the one the model made is the count of the samples it heard.
-        said = bytes(one for one in new[0] if one < 256).decode()
-        heard = next(one for one in new[0] if one >= 256)
+        if os.path.exists("hearer-says"):
+            return [bytes(one for one in row if one < 256).decode() for row in new]
 
-        return [f" {said} heard {heard} samples " if said else f" heard {heard} samples "]
+        texts = []
+
+        for row in new:
+            # Below 256 a token is a byte of a prefix; the one the model made is the count of the samples it heard.
+            said = bytes(one for one in row if one < 256).decode()
+            heard = next(one for one in row if one >= 256 and one != PAD)
+            texts.append(f" {said} heard {heard} samples " if said else f" heard {heard} samples ")
+
+        return texts
+
+
+class Logits:
+    def __init__(self, chances):
+        self.chances = chances
+
+    def float(self):
+        return self
+
+    def log_softmax(self, dim):
+        return self.chances
+
+
+class Answer:
+    def __init__(self, chances):
+        self.logits = [Logits(chances)]
 
 
 class AutoModelForMultimodalLM:
@@ -359,13 +392,33 @@ class AutoModelForMultimodalLM:
         said(hearer_moved=device)
         self.device = device
 
-    def generate(self, input_ids, prompt, samples, max_new_tokens):
+    def __call__(self, input_ids, prompt, prompts, samples):
+        # The chances of an answer's tokens, all of its log probability on the last one.
+        with open("hearer-says") as told:
+            likelihood = json.load(told)["likelihood"][prompt.split("<asr_text>", 1)[1]]
+
+        ids = input_ids[0]
+        chances = np.zeros((len(ids), 256))
+        chances[len(ids) - 2, ids[-1]] = likelihood
+
+        return Answer(chances)
+
+    def generate(self, input_ids, prompt, prompts, samples, max_new_tokens):
         if self.device == "cuda" and os.path.exists("hearer-full"):
             raise RuntimeError("CUDA out of memory")
 
-        said(hearing=samples, on=self.device, dtype=self.dtype, prompt=prompt, most=max_new_tokens)
+        said(hearing=samples, on=self.device, dtype=self.dtype, prompt=prompt, prompts=prompts, most=max_new_tokens)
 
-        return np.array([[*input_ids[0], samples]])
+        if os.path.exists("hearer-says"):
+            with open("hearer-says") as told:
+                says = json.load(told)
+
+            rows = [list(says["named" if "<turn Vocabulary:" in one else "plain"].encode()) for one in prompts]
+            width = max(map(len, rows))
+
+            return np.array([[*ids, *row, *[PAD] * (width - len(row))] for ids, row in zip(input_ids, rows)])
+
+        return np.array([[*ids, samples] for ids in input_ids])
 """
 
 PREDICTOR = """
@@ -1968,6 +2021,35 @@ class HearingTest(ServerCase):
         # Five tokens off a byte tokenizer leave part of a character, which is cut with what was left of it.
         self.assertEqual(heard("ab\u00e9\u20ac\u20ac"), ("ab\u00e9 heard 24000 samples", "ab\u00e9"))
         self.assertEqual(heard("short"), ("heard 24000 samples", ""))
+
+    def test_a_name_is_taken_only_where_the_sound_bears_it(self) -> None:
+        self.start()
+        self.wait_hearer()
+        says = self.applio / "hearer-says"
+        query = f"?{urllib.parse.urlencode({'language': 'ko', 'names': 'Bimo,Ahas'})}"
+
+        def heard(plain: str, named: str, plainly: float = 0.0, namedly: float = 0.0) -> str:
+            says.write_text(json.dumps({"plain": plain, "named": named,
+                                        "likelihood": {plain: plainly, named: namedly}}))
+            answer = self.hear(self.spoken(), query)
+            self.assertEqual(answer[0], 200, answer)
+
+            return answer[1]["text"]
+
+        try:
+            self.assertEqual(heard("Imo can you hear", "Bimo can you hear", -3.0, -8.0), "Bimo can you hear")
+            self.assertEqual([one for one in self.asked() if "hearing" in one][-1]["prompts"], [
+                "<turn>language Korean<asr_text>", "<turn Vocabulary: Bimo, Ahas.>language Korean<asr_text>"])
+            self.assertEqual(heard("So then", "Bimo then", -3.0, -23.0), "So then")
+            # A name brought nowhere leaves the other words of that answer unused.
+            self.assertEqual(heard("go away", "come back"), "go away")
+            self.assertEqual(heard("Bimo here", "Bimo there"), "Bimo here")
+            # Names and nothing else are held to less.
+            self.assertEqual(heard("So.", "Bimo, Ahas.", -3.0, -15.0), "So.")
+            self.assertEqual(heard("Imo.", "Bimo.", -3.0, -10.0), "Bimo.")
+            self.assertEqual(self.hear(self.spoken(), "?names=Bimo")[0], 400)
+        finally:
+            says.unlink(missing_ok=True)
 
     def test_a_card_out_of_memory_hears_that_utterance_on_the_processor(self) -> None:
         self.start()

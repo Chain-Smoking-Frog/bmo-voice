@@ -483,7 +483,7 @@ a written line as it is made.
 | Route | Body | Answer |
 |---|---|---|
 | `POST /hearings?language=<code>&talk=<name>&service=<id>` | a WAV of at most 10 MiB | 200, `{text, seconds, timings, speaker?}`: what was heard, the sound's length, the stages of the hearing, and who spoke where a talk is named |
-| `GET /hearing-streams?language=<code>&talk=<name>&silenceMs=<n>&patienceMs=<n>&service=<id>` | a WebSocket upgrade | 101, the socket a live talk is heard over |
+| `GET /hearing-streams?language=<code>&talk=<name>&silenceMs=<n>&patienceMs=<n>&service=<id>&expected=<key,…>&names=<name,…>` | a WebSocket upgrade | 101, the socket a live talk is heard over |
 | `POST /speech-streams` | `voiceName?`, `text`, `language?`, `passage?`, `service?` | 200, `audio/pcm` (24 kHz mono 16-bit little-endian) from the line's first sound on, the stages up to it in the `Speech-Timing` header |
 
 - **A hearing that names `service`** is heard by that registered service (「Using a service」) with no card and no
@@ -516,6 +516,11 @@ a written line as it is made.
   by commas. A call that could not be heard is refused before the upgrade, as a hearing is,
   and so is one while the diarizer, the speaker model or the sound model is not installed (`install.toml`,
   `live-models` and `speaker-model`), `failed`.
+- **Names to listen for** are `names`, optional and separated by commas, the most wanted first. Each is put as the
+  talk's language says it (`docs/voice-plan.md`, 「How names are said」), repeats are dropped and the first four listened for, in the words so
+  far as in a part's. The speech server answers each sound with and without them, and takes a name only where the sound
+  bears it. A server that refuses `names` hears the sound again without them. A talk heard by a `service` sends it no
+  name.
 - **In,** binary messages are the talk's sound, 16 kHz mono 16-bit little-endian, all of it, silence included; one
   holds at most 1 MiB. A text message is passed over.
 - **Who speaks** is heard by the diarizer every `step_ms` (「The policy」), each voice keeping its number for the talk.

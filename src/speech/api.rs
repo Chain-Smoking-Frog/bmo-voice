@@ -299,7 +299,7 @@ struct Installed {
 
 /// What the speech server at `address` on a node hears in a WAV, its JSON answer as it wrote it, within the speech
 /// answer's clock. A `prefix`, taken with a `language` alone, is what was already heard of the sound's start, which
-/// the words go on from.
+/// the words go on from; `names`, taken with a `language` alone, are names to listen for.
 pub async fn hear(
   clocks: &Clocks,
   address: &str,
@@ -307,12 +307,15 @@ pub async fn hear(
   sound: Vec<u8>,
   language: Option<&str>,
   prefix: Option<&str>,
+  names: &[String],
 ) -> Result<Vec<u8>, Unspoken> {
   let url = speech_url(address, "/v1/audio/transcriptions");
   let mut url = reqwest::Url::parse(&url).map_err(|why| silent(address, why))?;
 
-  if language.is_some() || prefix.is_some() {
-    let asked = [("language", language), ("prefix", prefix)];
+  let names = (!names.is_empty()).then(|| names.join(","));
+
+  if language.is_some() || prefix.is_some() || names.is_some() {
+    let asked = [("language", language), ("prefix", prefix), ("names", names.as_deref())];
 
     url
       .query_pairs_mut()

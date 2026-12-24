@@ -9,7 +9,7 @@ use axum::extract::rejection::QueryRejection;
 use axum::extract::ws::rejection::WebSocketUpgradeRejection;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{Query, State};
-use axum::http::HeaderMap;
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use futures_util::future::{BoxFuture, FutureExt, Shared};
 use futures_util::stream::{FuturesOrdered, FuturesUnordered, StreamExt};
@@ -21,13 +21,17 @@ use super::speech_api::{self, Granted};
 use super::speech_services::{self, Reached};
 use super::{Refused, Served, query_of};
 use crate::callers;
+use crate::context::Context;
 use crate::policy::{POLICY, TalkPolicy};
+use crate::script::convert;
+use crate::script::reading::Language;
 use crate::speech::api;
 use crate::speech::parts::{Cut, Parts};
 use crate::speech::sounds::Sounds;
 use crate::speech::speaker::{Named, Rules as Naming, Said as Spoken, Tracked};
 use crate::speech::tracker::{Heard as Voices, Rules};
 use crate::speech::turn;
+use crate::store::voices;
 use crate::wire::{HearingEvent, Speaker, SpeechKind};
 
 /// The longest silence a talk may wait out before a part ends.
@@ -49,6 +53,44 @@ pub(super) struct StreamQuery {
   /// The keys of the voices the caller expects to hear, separated by commas.
   #[serde(default)]
   expected: String,
+  /// The names the caller would have heard rightly, the most wanted first, separated by commas.
+  #[serde(default)]
+  names: String,
+}
+
+/// The most names one hearing listens for; a longer list is apt to be read back from a short sound.
+const MOST_NAMES: usize = 4;
+
+// The names a talk listens for, as its language says them.
+async fn listened_for(context: &Context, asked: &StreamQuery) -> Result<Vec<String>, Refused> {
+  let given: Vec<&str> = asked.names.split(',').map(str::trim).filter(|name| !name.is_empty()).collect();
+
+  if given.is_empty() {
+    return Ok(Vec::new());
+  }
+
+  let table = match Language::parse(&asked.language) {
+    Some(language) => Some((language, voices::said_names(&context.db).await?)),
+    None => None,
+  };
+  let mut names: Vec<String> = Vec::new();
+
+  for name in given {
+    let said = match &table {
+      Some((language, rows)) => {
+        convert::convert(name, *language, rows)
+          .map_err(|why| Refused::failed(format!("a name was not said: {why}")))?
+          .line
+      }
+      None => name.to_owned(),
+    };
+
+    if names.len() < MOST_NAMES && !names.contains(&said) {
+      names.push(said);
+    }
+  }
+
+  Ok(names)
 }
 
 /// `GET /hearing-streams`: refused before the upgrade where the talk could not be heard.
@@ -99,11 +141,12 @@ pub(super) async fn hearing_streams(
   }
 
   let upgrade = upgrade.map_err(|why| Refused::bad_request(why.body_text()))?;
+  let names = listened_for(&served.context, &asked).await?;
 
   Ok(
     upgrade
       .max_message_size(MOST_MESSAGE)
-      .on_upgrade(move |socket| async move { talk(socket, served, person, asked).await }),
+      .on_upgrade(move |socket| async move { talk(socket, served, person, asked, names).await }),
   )
 }
 
@@ -185,6 +228,8 @@ struct Talk<'a> {
   ear: Ear<'a>,
   asked: &'a StreamQuery,
   expected: Arc<Vec<String>>,
+  /// The names listened for.
+  names: Arc<Vec<String>>,
   /// The tracker that numbers the voices heard.
   tracker: u64,
   policy: TalkPolicy,
@@ -316,6 +361,7 @@ impl<'a> Talk<'a> {
     match &self.ear {
       Ear::Node(address) => {
         let address = *address;
+        let names = Arc::clone(&self.names);
 
         async move {
           let waited = Instant::now();
@@ -325,16 +371,27 @@ impl<'a> Talk<'a> {
           };
           let card_wait_ms = waited.elapsed().as_millis() as u64;
           let called = Instant::now();
-          let heard = api::hear(
-            &served.context.clocks,
-            address,
-            &granted.shell,
-            wav,
-            Some(&asked.language),
-            prefix.as_deref(),
-          )
-          .await
-          .map_err(|why| Unheard::from(speech_api::refused(&granted.node, why)))?;
+          let hear = async |sound, names: &[String]| {
+            api::hear(
+              &served.context.clocks,
+              address,
+              &granted.shell,
+              sound,
+              Some(&asked.language),
+              prefix.as_deref(),
+              names,
+            )
+            .await
+          };
+          let mut heard = hear(wav.clone(), &names).await;
+
+          // A node whose speech server is not up to date refuses `names`, and the part is still to be heard.
+          if !names.is_empty() && heard.as_ref().is_err_and(|why| why.status == Some(StatusCode::BAD_REQUEST)) {
+            eprintln!("voice: the speech server on {} refused the names, so none are listened for", granted.node);
+            heard = hear(wav, &[]).await;
+          }
+
+          let heard = heard.map_err(|why| Unheard::from(speech_api::refused(&granted.node, why)))?;
           let mut heard: crate::wire::Hearing = serde_json::from_slice(&heard).map_err(|why| {
             Refused::failed(format!("on {}: the speech server answered no hearing: {why}", granted.node))
           })?;
@@ -678,7 +735,13 @@ async fn named(
 }
 
 // The talk held over `socket` until it closes.
-async fn talk(mut socket: WebSocket, served: Served, person: Option<i64>, asked: StreamQuery) {
+async fn talk(
+  mut socket: WebSocket,
+  served: Served,
+  person: Option<i64>,
+  asked: StreamQuery,
+  names: Vec<String>,
+) {
   let ear = match asked.service {
     Some(id) => match speech_services::used(&served, person, id, SpeechKind::Hearing).await {
       Ok(reached) => Ear::Service(id, Arc::new(reached)),
@@ -698,6 +761,7 @@ async fn talk(mut socket: WebSocket, served: Served, person: Option<i64>, asked:
     served: &served,
     ear,
     asked: &asked,
+    names: Arc::new(names),
     expected: Arc::new(
       asked.expected.split(',').filter(|key| !key.is_empty()).map(str::to_owned).collect(),
     ),

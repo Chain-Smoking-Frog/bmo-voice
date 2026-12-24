@@ -4,6 +4,7 @@
 
 use std::net::SocketAddr;
 use std::path::PathBuf;
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -12,6 +13,7 @@ use bmo_voice::context::Context;
 use bmo_voice::http::{Served, router};
 use bmo_voice::speech::live_models::{CLASSES, Ears, FRAME_SAMPLES, LiveEars, VOICES};
 use bmo_voice::speech::turn::{Judge, Turns};
+use bmo_voice::store::voices;
 use futures_util::future::BoxFuture;
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
@@ -237,6 +239,9 @@ async fn stand(scratch: &Scratch, judge: Arc<Stub>) -> Stand {
   context.ears = LiveEars(Arc::new(Amplitudes));
   context.turns = Turns(judge);
   place_models(context);
+  voices::seed_names(&context.db, &voices::seeds(), 0)
+    .await
+    .expect("the names are seeded");
 
   Stand {
     server,
@@ -388,6 +393,63 @@ async fn another_voice_going_on_without_a_break_gets_a_part_of_its_own() {
     assert_eq!(second["from"], 19_200, "{said} {second}");
     assert_eq!(second["speaker"]["number"], 2, "{said} {second}");
   }
+}
+
+// The names a hearing's query asked the speech server to listen for.
+fn names_of(query: &str) -> Option<String> {
+  let url = reqwest::Url::parse(&format!("http://server/?{query}")).expect("a query");
+
+  url.query_pairs().find(|(name, _)| name == "names").map(|(_, said)| said.into_owned())
+}
+
+#[tokio::test]
+async fn a_talks_names_reach_the_speech_server_as_its_language_says_them() {
+  let scratch = Scratch::new().await;
+  let stand = stand(&scratch, stub(0.95, true)).await;
+  let bmo = voices::seeds()
+    .into_iter()
+    .find(|name| name.written == "BMO")
+    .expect("a seeded name")
+    .ko;
+  let given = format!("{STREAM}&names=BMO,{bmo},one,two,three,four");
+  let path = reqwest::Url::parse(&format!("ws://server{given}")).expect("a path");
+  let path = format!("{}?{}", path.path(), path.query().expect("a query"));
+  let mut socket = open(stand.engine, &path, TOKEN, None).await.expect("the socket opens");
+
+  sound(&mut socket, 400, FIRST).await;
+  next(&mut socket, "partial").await;
+  sound(&mut socket, 400, NOBODY).await;
+  next(&mut socket, "part").await;
+
+  let asked = heard(&stand.server);
+  let listened = format!("{bmo},one,two,three");
+
+  assert!(!asked.is_empty());
+  assert!(
+    asked.iter().all(|(_, query)| names_of(query).as_deref() == Some(listened.as_str())),
+    "{asked:?}"
+  );
+}
+
+#[tokio::test]
+async fn a_speech_server_that_takes_no_names_still_hears_the_part() {
+  let scratch = Scratch::new().await;
+  let stand = stand(&scratch, stub(0.95, true)).await;
+
+  stand.server.takes_no_names.store(true, Ordering::SeqCst);
+
+  let mut socket = open(stand.engine, &format!("{STREAM}&names=one"), TOKEN, None)
+    .await
+    .expect("the socket opens");
+
+  sound(&mut socket, 400, FIRST).await;
+  sound(&mut socket, 400, NOBODY).await;
+
+  assert_eq!(next(&mut socket, "part").await["text"], "heard");
+
+  let asked = heard(&stand.server);
+
+  assert!(asked.iter().any(|(_, query)| names_of(query).is_none()), "{asked:?}");
 }
 
 #[tokio::test]
