@@ -455,10 +455,10 @@ fn opening(words: &str, from: usize) -> Option<usize> {
   rest.contains(char::is_alphanumeric).then(|| words.len() - rest.len())
 }
 
-// Whether a sign makes one word or one number of what stands on its two sides.
+// Whether a sign makes one word or one number of what stands on its two sides, as in "24/7", "R&D" and an address.
 fn binds(before: &str, sign: char, after: &str) -> bool {
   match sign {
-    '\'' | '\u{2019}' | '-' | '_' => {
+    '\'' | '\u{2019}' | '-' | '_' | '/' | '&' | '@' => {
       before.ends_with(char::is_alphanumeric) && after.starts_with(char::is_alphanumeric)
     }
     '.' if abbreviates(before, after) => true,
@@ -467,8 +467,9 @@ fn binds(before: &str, sign: char, after: &str) -> bool {
   }
 }
 
-// Whether a full stop with no space after it stands inside an abbreviation, as in "U.S.", "Ph.D." and "No.5". A
-// sentence that closes on a single Latin letter, or that a figure follows, reads the same.
+// Whether a full stop with no space after it stands inside an abbreviation or a name, as in "U.S.", "Ph.D.", "No.5" and
+// "main.rs". A sentence that closes on a single Latin letter, or that a figure or a small letter follows, reads the
+// same.
 fn abbreviates(before: &str, after: &str) -> bool {
   let mut left = before.chars();
   let mut right = after.chars();
@@ -482,6 +483,7 @@ fn abbreviates(before: &str, after: &str) -> bool {
   let initial = !earlier.is_some_and(char::is_alphanumeric);
 
   next.is_numeric()
+    || next.is_lowercase()
     || is_cased(next) && (initial || right.next() == Some('.'))
     || earlier == Some('.') && next.is_alphanumeric()
 }

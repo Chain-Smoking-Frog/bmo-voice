@@ -6,7 +6,7 @@
   "src/studio/records.rs": 1,
   "src/studio/review.rs": 2,
   "src/studio/subtitles.rs": 6,
-  "tests/alerts.rs": 24,
+  "tests/alerts.rs": 26,
   "tests/briefing_alerts.rs": 13,
   "tests/briefings.rs": 2,
   "tests/hearing_corrections.rs": 5,

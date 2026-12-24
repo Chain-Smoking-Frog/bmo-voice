@@ -347,9 +347,19 @@ fn a_place_inside_a_word_a_number_or_an_abbreviation_is_none() {
     "U.S.|의 시장",
     "U.S.|3",
     "No.|5",
+    "24/|7",
+    "1/|2",
+    "and/|or",
+    "오전/|오후",
+    "R&|D",
+    "me@|example.com",
+    "example.|com",
+    "main.|rs",
   ] {
     assert_eq!(spoken_after(marked), None, "{marked}");
   }
+
+  assert_eq!(heard_before("Open 24/7 now", "7", Language::En, &[]), None);
 }
 
 #[test]
@@ -360,6 +370,9 @@ fn a_place_at_the_signs_closing_a_word_is_the_next_words() {
     ("배포할까요? |네", "네"),
     ("(Done|.) Next", "Next"),
     ("Done.|Next", "Next"),
+    ("Done. |next", "next"),
+    ("됐어요.|next", "next"),
+    ("24/7 |now", "now"),
     ("됐습니다.|다음", "다음"),
     ("됐습니다.|3개", "3개"),
     ("Done.|네.", "네."),

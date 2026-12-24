@@ -414,15 +414,18 @@ any other way.
   it is heard before, counted in `spoken` where the caller gave it and in `text` as it was sent otherwise. The sounds
   are part of the sound kept and served. While it is made that sound is a 24 kHz mono 16-bit WAV that grows, as a
   registered service's is, and then OGG/Opus.
-  - An alert whose sound the folder does not give, or whose place the spoken words do not settle, is left out and
-    told in the journal: one after a web address in `text`, which the script takes out, one inside a word, a number
-    or an abbreviation said, `spoken` the caller gave included, or one no word follows. One asked between a word and
-    the signs closing it is heard after those signs.
+  - An alert whose sound the folder does not give, or whose place the spoken words do not settle, is left out and told
+    in the journal: one after a web address in `text`, which the script takes out, one inside a word, a number or an
+    abbreviation said, `spoken` the caller gave included, or one no word follows. An apostrophe, `-`, `_`, `/`, `&` or
+    `@` between two letters or figures makes one word of them (`24/7`, `R&D`); where signs stand in a row, as in
+    `C++/Rust` or `https://`, none of them does. One asked between a word and the signs closing it is heard after
+    those signs.
   - A full stop no space follows stands inside an abbreviation after a single Latin letter another Latin letter
     follows (`U.S.`), after a Latin letter before a single one with a stop of its own (`Ph.D.`), after the last letter
-    of such a run where a letter or a figure is written onto it, and after a Latin letter before a figure (`No.5`). A
-    sentence's end written the same way with no space after it, as in `Done.3` or `Plan B.Next`, is read as one too, so
-    an alert asked there is left out; with a space after the stop it is heard.
+    of such a run where a letter or a figure is written onto it, after a Latin letter before a figure (`No.5`), and
+    after one before a small letter (`main.rs`, `example.com`). A sentence's end written the same way with no space
+    after it, as in `Done.3`, `done.next` or `Plan B.Next`, is read as one too, so an alert asked there is left out;
+    with a space after the stop it is heard. `Mr.Kim` is written as `Done.Next` is, so an alert is heard inside it.
   - A stretch of signs alone, such as an ellipsis or an opening bracket, is never asked of the speech API by itself:
     it is said with the words after it, and its alerts and theirs are heard in order before the signs. A line of signs
     alone is said without its alerts.
