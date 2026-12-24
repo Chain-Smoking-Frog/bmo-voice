@@ -15,6 +15,7 @@ import torch
 import torchaudio.compliance.kaldi as kaldi
 
 from kaldi_fbank import MELS, RATE, Fbank
+
 EMBEDDING = 192
 MIN_COSINE = 0.999
 
