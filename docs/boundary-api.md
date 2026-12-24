@@ -886,8 +886,9 @@ A part of a line with alerts is asked as bare samples, which name themselves by 
 is held to them before any of it is heard: by its `Content-Type`, and by its first 16 bytes, or all of a shorter
 answer, waited for however they are cut. It is refused where the type is a text's, JSON's or an encoded sound's
 (`audio/` `mpeg`, `mp3`, `aac`, `mp4`, `webm`, `ogg`, `opus`, `flac`), and, whatever the type, where the bytes open an
-Ogg, WAV or FLAC file, an MP3's tags or an MPEG Layer III frame, or are all UTF-8 text. A type that is missing or none
-of these decides nothing. A speech stream's `pcm` is handed on unchecked.
+Ogg, WAV or FLAC file, an MP3's tags or an MPEG Layer III frame, or are all UTF-8 text holding no control character
+but tabs and line ends, which samples near silence hold. A type that is missing or none of these decides nothing.
+A speech stream's `pcm` is handed on unchecked.
 
 The speech server is the one `[speech_server]` names, called on a voice node through that node's shell (「The speech
 API」).
