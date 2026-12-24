@@ -95,9 +95,10 @@ Tests live in `tests/`, never beside the code they test, and a hosted tool's in 
 node scripts' tests are `tests/*.test.ts`, which `bun test` runs from the repository's root. The
 personal-data rule is held by the testbed's `personal-data` check (`PERSONAL-DATA.md`).
 
-A test that needs a store makes a database of its own on the suite's server, the one `BMO_TEST_POSTGRES` names or
-else the local socket's, together with a data root of the same name under the temporary folder; the name is
-`bmo_voice_test_` followed by the harness's process id and a count. The test drops both when it ends, and fails if
+A test that needs a store makes a database of its own on the server `BMO_TEST_POSTGRES` names, else on the
+testbed's own test server; where that server is missing the test stops and says why. The database comes with a data
+root of the same name under the temporary folder; the name is `bmo_voice_test_` followed by the harness's process id
+and a count. The test drops both when it ends, and fails if
 the drop does: the drop first ends the suite role's own sessions on the database and then drops it without forcing,
 since forcing needs the right to end other roles' processes, an autovacuum worker's among them, which the suite's
 role need not hold. Before a harness process makes its first database it drops every one whose process no longer

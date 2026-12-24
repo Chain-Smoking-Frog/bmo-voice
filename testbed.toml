@@ -18,6 +18,9 @@ setup = [
   "sh scripts/onnx-runtime.sh tests/.onnxruntime",
 ]
 
+# The store's tests make their own scratch databases on the suite's server, so no template is named.
+[test.database]
+
 [check]
 # The sweeps that read the tree before anything runs: Korean in the code, the README's folder table and the
 # dependencies the manifests name, and the shared versions the manifests and the lock hold to. The ledger is the

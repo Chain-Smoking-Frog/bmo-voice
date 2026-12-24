@@ -16,12 +16,28 @@ const DROP_ATTEMPTS: usize = 3;
 static MADE: AtomicU32 = AtomicU32::new(0);
 static SWEPT: Once = Once::new();
 
-/// The suite's server, `BMO_TEST_POSTGRES` or the local socket's `bmo_test`.
+/// The suite's server: the one `BMO_TEST_POSTGRES` names, and the testbed's own test server where it names none.
+// Panics where neither is there.
 fn server() -> String {
-  std::env::var("BMO_TEST_POSTGRES")
-    .ok()
-    .filter(|named| !named.is_empty())
-    .unwrap_or_else(|| "postgres:///bmo_test?host=/var/run/postgresql".into())
+  if let Ok(named) = std::env::var("BMO_TEST_POSTGRES")
+    && !named.is_empty()
+  {
+    return named;
+  }
+
+  let directory = std::env::home_dir()
+    .expect("a home directory")
+    .join(".local/state/bmo-test-postgres/socket");
+  let socket = directory.join(".s.PGSQL.5432");
+
+  assert!(
+    socket.exists(),
+    "no test PostgreSQL server: {} is missing. Running the tests through bmo-testbed stands the server up, \
+     or BMO_TEST_POSTGRES names another one.",
+    socket.display()
+  );
+
+  format!("postgres:///bmo_test?host={}", directory.display())
 }
 
 /// The address of `database` on the suite's server.
@@ -40,10 +56,13 @@ pub(crate) struct Scratch {
 
 impl Scratch {
   pub(crate) async fn new() -> Scratch {
+    // Read before the sweep: a panic inside `call_once` would poison it and hide the reason from later tests.
+    let server = address_of("postgres");
+
     SWEPT.call_once(|| on_own_runtime(sweep()));
 
     let name = format!("{PREFIX}{}_{}", std::process::id(), MADE.fetch_add(1, Ordering::SeqCst));
-    let mut admin = PgConnection::connect(&address_of("postgres")).await.expect("the server answers");
+    let mut admin = PgConnection::connect(&server).await.expect("the server answers");
     admin
       .execute(format!("CREATE DATABASE \"{name}\" TEMPLATE template0").as_str())
       .await
