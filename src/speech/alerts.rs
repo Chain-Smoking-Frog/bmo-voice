@@ -364,7 +364,8 @@ pub struct Part<'a> {
   pub words: &'a str,
 }
 
-/// A line's spoken words cut only where an alert whose sound is among `sounds` is heard.
+/// A line's spoken words cut only where an alert whose sound is among `sounds` is heard. A stretch of signs alone is no
+/// part: it opens the next one, whose alerts follow its own. A line of signs alone has none.
 pub fn parts<'a>(text: &'a str, placed: &[Placed], sounds: &'a BTreeMap<String, Alert>) -> Vec<Part<'a>> {
   let mut heard = BTreeMap::from([(0, vec![])]);
 
@@ -376,14 +377,24 @@ pub fn parts<'a>(text: &'a str, placed: &[Placed], sounds: &'a BTreeMap<String, 
 
   let ends = heard.keys().copied().skip(1).chain([text.len()]).collect::<Vec<_>>();
 
-  heard
-    .into_iter()
-    .zip(ends)
-    .map(|((from, alerts), end)| Part {
-      alerts,
-      words: text[from..end].trim_end(),
-    })
-    .collect()
+  let mut parts = vec![];
+  let (mut from, mut alerts) = (0, vec![]);
+
+  for (here, end) in heard.into_values().zip(ends) {
+    let words = &text[from..end];
+
+    alerts.extend(here);
+
+    if words.contains(char::is_alphanumeric) {
+      parts.push(Part {
+        alerts: std::mem::take(&mut alerts),
+        words: words.trim_end(),
+      });
+      from = end;
+    }
+  }
+
+  parts
 }
 
 /// Where the words after the first `at` characters of a caller's own spoken words begin, as a byte of those words
@@ -416,12 +427,10 @@ pub fn place_in_text(
 }
 
 // Where the words from the byte `from` on begin: past the signs closing the word before, then past white space. None
-// inside a word or a number, and where no letter or digit follows.
+// inside a word, a number or an abbreviation, and where no letter or digit follows.
 fn opening(words: &str, from: usize) -> Option<usize> {
   let (before, after) = words.split_at_checked(from)?;
-  let mut left = before.chars().rev();
-  let (last, earlier) = (left.next(), left.next());
-  let rest = if last.is_some_and(char::is_alphanumeric) {
+  let rest = if before.ends_with(char::is_alphanumeric) {
     let past = after.trim_start_matches(|sign: char| !sign.is_whitespace() && !sign.is_alphanumeric());
 
     if past.starts_with(char::is_alphanumeric) {
@@ -430,9 +439,9 @@ fn opening(words: &str, from: usize) -> Option<usize> {
 
     past
   } else {
-    if let (Some(earlier), Some(sign), Some(next)) = (earlier, last, after.chars().next())
-      && binds(earlier, sign, next)
-    {
+    let mut left = before.chars();
+
+    if left.next_back().is_some_and(|sign| binds(left.as_str(), sign, after)) {
       return None;
     }
 
@@ -443,11 +452,38 @@ fn opening(words: &str, from: usize) -> Option<usize> {
   rest.contains(char::is_alphanumeric).then(|| words.len() - rest.len())
 }
 
-// Whether a sign makes one word or one number of the characters on its two sides.
-fn binds(before: char, sign: char, after: char) -> bool {
+// Whether a sign makes one word or one number of what stands on its two sides.
+fn binds(before: &str, sign: char, after: &str) -> bool {
   match sign {
-    '\'' | '\u{2019}' | '-' | '_' => before.is_alphanumeric() && after.is_alphanumeric(),
-    '.' | ',' | ':' => before.is_numeric() && after.is_numeric(),
+    '\'' | '\u{2019}' | '-' | '_' => {
+      before.ends_with(char::is_alphanumeric) && after.starts_with(char::is_alphanumeric)
+    }
+    '.' if abbreviates(before, after) => true,
+    '.' | ',' | ':' => before.ends_with(char::is_numeric) && after.starts_with(char::is_numeric),
     _ => false,
   }
+}
+
+// Whether a full stop with no space after it stands inside an abbreviation, as in "U.S.", "Ph.D." and "No.5". A
+// sentence that closes on a single Latin letter, or that a figure follows, reads the same.
+fn abbreviates(before: &str, after: &str) -> bool {
+  let mut left = before.chars();
+  let mut right = after.chars();
+
+  if !left.next_back().is_some_and(is_cased) {
+    return false;
+  }
+
+  let Some(next) = right.next() else { return false };
+  let earlier = left.next_back();
+  let initial = !earlier.is_some_and(char::is_alphanumeric);
+
+  next.is_numeric()
+    || is_cased(next) && (initial || right.next() == Some('.'))
+    || earlier == Some('.') && next.is_alphanumeric()
+}
+
+// Whether a letter is of a script that writes capitals, as the Latin one does and Hangul does not.
+fn is_cased(letter: char) -> bool {
+  letter.is_lowercase() || letter.is_uppercase()
 }

@@ -285,7 +285,7 @@ struct Spoken {
 }
 
 // The line said by its voice's speech API, with the alerts its voice's folder gives joined into it. Where the folder
-// gives none, or the line cannot be made with them, it is said without.
+// gives none, the line is of signs alone or it cannot be made with them, it is said without.
 async fn speak_by_voice(
   context: &Context,
   events: &Events,
@@ -296,10 +296,9 @@ async fn speak_by_voice(
   out: &std::path::Path,
 ) -> Result<Spoken, String> {
   let sounds = alert_sounds(voice, placed).await;
+  let parts = if sounds.is_empty() { vec![] } else { alerts::parts(text, placed, &sounds) };
 
-  if !sounds.is_empty() {
-    let parts = alerts::parts(text, placed, &sounds);
-
+  if !parts.is_empty() {
     match speak_with_alerts(context, events, id, voice, &parts, out).await {
       Ok(spoken) => return Ok(spoken),
       Err(Unjoined::Failed(why)) => return Err(why),

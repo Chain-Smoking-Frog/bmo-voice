@@ -293,6 +293,7 @@ fn a_place_in_written_words_is_found_in_the_words_said_for_them() {
   assert_eq!(after("다 됐습니다.\n\n- **배포할까요?**", "배포").as_deref(), Some("배포할까요?"));
   assert_eq!(after("## 다 됐습니다.", "다").as_deref(), Some("다 됐습니다."));
   assert_eq!(after("다 됐습니다. 배포할까요?", ". 배포").as_deref(), Some("배포할까요?"));
+  assert_eq!(after("U.S. 시장", "시장").as_deref(), Some("시장"));
 }
 
 #[test]
@@ -307,6 +308,7 @@ fn a_place_the_words_before_do_not_settle_is_none() {
   // A title takes its particle from what follows it, so the part before ends inside the word said.
   assert_eq!(after("**결과:** 다 됐습니다.", "다", Language::Ko), None);
   assert_eq!(place_in_text("Done.", 5, "Done.", Language::En, &[]), None);
+  assert_eq!(after("U.S. 시장", "S.", Language::Ko), None);
 }
 
 #[test]
@@ -326,7 +328,7 @@ fn spoken_after(marked: &str) -> Option<String> {
 }
 
 #[test]
-fn a_place_inside_a_word_or_a_number_is_none() {
+fn a_place_inside_a_word_a_number_or_an_abbreviation_is_none() {
   for marked in [
     "배포|할까요?",
     "don|'t",
@@ -339,6 +341,12 @@ fn a_place_inside_a_word_or_a_number_is_none() {
     "3.|5",
     "1,|000",
     "10:|30",
+    "U.|S. next",
+    "e.|g. this",
+    "Ph.|D. next",
+    "U.S.|의 시장",
+    "U.S.|3",
+    "No.|5",
   ] {
     assert_eq!(spoken_after(marked), None, "{marked}");
   }
@@ -352,6 +360,12 @@ fn a_place_at_the_signs_closing_a_word_is_the_next_words() {
     ("배포할까요? |네", "네"),
     ("(Done|.) Next", "Next"),
     ("Done.|Next", "Next"),
+    ("됐습니다.|다음", "다음"),
+    ("됐습니다.|3개", "3개"),
+    ("Done.|네.", "네."),
+    ("됐습니다.네.|다음", "다음"),
+    ("U.S.| 시장", "시장"),
+    ("U.S|. 시장", "시장"),
     ("Done: |\"next\"", "\"next\""),
   ] {
     assert_eq!(spoken_after(marked).as_deref(), Some(words), "{marked}");

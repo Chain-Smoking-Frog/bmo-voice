@@ -544,6 +544,64 @@ async fn an_alert_in_a_callers_spoken_words_is_heard_between_them_and_never_insi
 }
 
 #[tokio::test]
+async fn an_alert_inside_an_abbreviation_of_the_written_words_is_left_out() {
+  let scratch = Scratch::new().await;
+  let engine = Engine::new(&scratch, Samples::Spoken, ALERTS, ENCODES).await;
+  let line = json!({ "voiceName": "voice-api", "text": "U.S. 시장", "language": "ko", "chatId": -500,
+                     "kind": "speech", "alerts": [{ "sound": "done", "at": 2 }] });
+  let over = engine.over(call(&engine.routes, "POST", "/briefings", Some(line)).await).await;
+
+  assert_eq!(over["state"], "done", "{over}");
+  assert_eq!(engine.asked(), [("U.S. 시장".to_owned(), "opus".to_owned())]);
+}
+
+#[tokio::test]
+async fn signs_alone_are_said_with_the_words_after_them_and_the_alerts_of_both_before_them() {
+  let (done, question) = ("done", "question");
+
+  for (spoken, alerts, before, last) in [
+    ("… 안녕", vec![(question, 1), (done, 2)], None, "… 안녕"),
+    ("… 안녕", vec![(question, 0), (done, 2)], None, "… 안녕"),
+    ("(참고) 끝", vec![(done, 1)], None, "(참고) 끝"),
+    ("네. … 다음", vec![(question, 3), (done, 5)], Some("네."), "… 다음"),
+  ] {
+    let scratch = Scratch::new().await;
+    let engine = Engine::new(&scratch, Samples::Spoken, ALERTS, ENCODES).await;
+    let asked = alerts.iter().map(|(name, at)| json!({ "sound": name, "at": at })).collect::<Vec<_>>();
+    let over = engine.over(engine.ask_said(json!(spoken), json!(asked)).await).await;
+    let speech = said(last);
+    let sounds = alerts.iter().map(|(name, _)| {
+      Alert::read(&engine.folder.join(format!("{name}.wav")))
+        .expect("the alert reads")
+        .beside(&speech)
+    });
+    let line = before.map(said).into_iter().chain(sounds).chain([speech.clone()]).collect::<Vec<_>>();
+
+    assert_eq!(over["state"], "done", "{over}");
+    assert_eq!(
+      engine.asked(),
+      before
+        .into_iter()
+        .chain([last])
+        .map(|words| (words.to_owned(), "pcm".to_owned()))
+        .collect::<Vec<_>>()
+    );
+    assert_joined(&engine.handed(&over), &line);
+  }
+}
+
+#[tokio::test]
+async fn a_line_of_signs_alone_is_said_without_its_alerts() {
+  let scratch = Scratch::new().await;
+  let engine = Engine::new(&scratch, Samples::Spoken, ALERTS, ENCODES).await;
+  let alerts = json!([{ "sound": "done", "at": 0 }]);
+  let over = engine.over(engine.ask_said(json!("…"), alerts).await).await;
+
+  assert_eq!(over["state"], "done", "{over}");
+  assert_eq!(engine.asked(), [("…".to_owned(), "opus".to_owned())]);
+}
+
+#[tokio::test]
 async fn a_line_whose_alert_file_stands_outside_the_voices_folder_is_said_without_it() {
   let scratch = Scratch::new().await;
   let table = "\n[alerts]\ndone = \"../outside.wav\"\n";

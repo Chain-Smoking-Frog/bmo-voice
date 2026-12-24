@@ -415,9 +415,17 @@ any other way.
   are part of the sound kept and served. While it is made that sound is a 24 kHz mono 16-bit WAV that grows, as a
   registered service's is, and then OGG/Opus.
   - An alert whose sound the folder does not give, or whose place the spoken words do not settle, is left out and
-    told in the journal: one after a web address in `text`, which the script takes out, one inside a word or a
-    number said, `spoken` the caller gave included, or one no word follows. One asked between a word and the signs
-    closing it is heard after those signs.
+    told in the journal: one after a web address in `text`, which the script takes out, one inside a word, a number
+    or an abbreviation said, `spoken` the caller gave included, or one no word follows. One asked between a word and
+    the signs closing it is heard after those signs.
+  - A full stop no space follows stands inside an abbreviation after a single Latin letter another Latin letter
+    follows (`U.S.`), after a Latin letter before a single one with a stop of its own (`Ph.D.`), after the last letter
+    of such a run where a letter or a figure is written onto it, and after a Latin letter before a figure (`No.5`). A
+    sentence's end written the same way with no space after it, as in `Done.3` or `Plan B.Next`, is read as one too, so
+    an alert asked there is left out; with a space after the stop it is heard.
+  - A stretch of signs alone, such as an ellipsis or an opening bracket, is never asked of the speech API by itself:
+    it is said with the words after it, and its alerts and theirs are heard in order before the signs. A line of signs
+    alone is said without its alerts.
   - A line no alert is left in is made and kept exactly as one that asked none.
   - A line that cannot be made with its alerts is made again whole without them, which the journal tells: one a part
     of which never begins to be heard, whatever the cause, its speech API refusing it, breaking off before then or
