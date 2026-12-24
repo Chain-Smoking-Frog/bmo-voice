@@ -50,7 +50,6 @@ import hmac
 import io
 import json
 import os
-import re
 import select
 import socket
 import sys
@@ -73,6 +72,7 @@ from intonation import widened
 from effect import Speaker
 from level import Leveller, levelled
 from narrator import Narrator
+from reading import whole_sentences
 
 MODEL = "supertonic-rvc"
 # The rate every line is answered at: OGG/Opus takes no 40 kHz, which many RVC voices are made at.
@@ -91,8 +91,6 @@ HEAR_TOKENS_PER_SECOND = 8
 PREFIX_HEARD_AGAIN = 5
 # A spoken utterance's WAV is bounded before it is read: five minutes at `HEAR_RATE`, 16 bit, mono.
 MOST_SOUND = 10 * 1024 * 1024
-# Where a line is cut into sentences, which are then joined into the pieces it is made in.
-SENTENCE_END = re.compile(r"(?<=[.?!…])\s+|\n+")
 PIECE_PAUSE = 0.25
 # Supertonic ends every read on an abruptly cut syllable, so sentences are read together up to this. Past it Supertonic
 # splits a Korean text itself and puts a pause of its own there, so a longer sentence is cut at its spaces first.
@@ -316,8 +314,8 @@ def installed(voices: Path) -> list[str]:
 
 def sentences(text: str) -> list[str]:
     return [piece
-            for part in SENTENCE_END.split(text) if part.strip()
-            for piece in textwrap.wrap(part.strip(), LONGEST_PIECE, break_on_hyphens=False)]
+            for sentence in whole_sentences(text)
+            for piece in textwrap.wrap(sentence, LONGEST_PIECE, break_on_hyphens=False)]
 
 
 def pieces_of(text: str) -> list[str]:

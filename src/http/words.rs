@@ -8,6 +8,7 @@ use axum::http::StatusCode;
 use super::syntheses::{checked_spoken, unspeakable};
 use super::{Refused, Served, body_of, page, page_size, query_of};
 use crate::script::reading::Language;
+use crate::script::sentences::sentences_of;
 use crate::script::spoken;
 use crate::store::{hearing_corrections, voices};
 use crate::wire::{
@@ -202,32 +203,4 @@ pub(super) fn script_of(text: &str) -> String {
   let script = spoken::finished_script(&spoken::spoken_script(text));
 
   if script.trim().is_empty() { text.trim().to_owned() } else { script }
-}
-
-// A script's sentences: the text cut after each end mark that closes a sentence, its own marks kept. A mark
-// inside a figure or an address closes nothing.
-fn sentences_of(script: &str) -> Vec<String> {
-  let mut sentences = Vec::new();
-  let mut current = String::new();
-  let mut characters = script.chars().peekable();
-
-  while let Some(character) = characters.next() {
-    current.push(character);
-
-    let end = matches!(character, '.' | '!' | '?' | '。' | '！' | '？' | '…')
-      && characters.peek().is_none_or(|next| next.is_whitespace());
-
-    if end {
-      if !current.trim().is_empty() {
-        sentences.push(current.trim().to_owned());
-      }
-      current.clear();
-    }
-  }
-
-  if !current.trim().is_empty() {
-    sentences.push(current.trim().to_owned());
-  }
-
-  sentences
 }

@@ -7,6 +7,7 @@ pub mod dropped;
 pub mod figures;
 pub mod numbers;
 pub mod reading;
+pub mod sentences;
 pub mod spoken;
 pub mod unconverted;
 pub mod words;

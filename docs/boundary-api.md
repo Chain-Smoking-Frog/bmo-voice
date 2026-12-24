@@ -639,7 +639,8 @@ under the data root; no route serves it.
 ## Script readings
 
 `POST /script-readings` with `text` and `language?` answers 200 with `script`, the text made speakable by the
-engine's own reading rules, and `sentences`, the script cut after each of its end marks, their marks kept.
+engine's own reading rules, and `sentences`, the script cut after each end mark that closes a sentence, their marks
+kept; the full stop of an abbreviation (`Dr.`, `e.g.`) or an initial closes none.
 It asks no model, takes no card turn and keeps nothing. A language other than `ko` or `en` is answered 400
 `bad-request`.
 

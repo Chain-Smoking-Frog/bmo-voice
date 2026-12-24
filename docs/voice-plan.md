@@ -371,14 +371,15 @@ A live hearing (`POST /hearings`) is corrected by the hearing corrections (`docs
   node's `bmo-voice/speech-voices/` a copy of it: a push packs the folder whole and unpacks it beside the node's,
   which then takes the directory's place, so a voice the data root no longer holds is gone from the node. A pack that
   does not unpack leaves the node's voices as they stood.
-- **A line is read in pieces of whole sentences,** cut after its end marks and line breaks and joined again with a space
-  up to 60 characters in the first piece and 120 in each later one, since Supertonic ends every read on an abruptly cut
-  syllable. A sentence longer than 120 characters is cut at its spaces into parts, and a first sentence past 60
-  characters is cut at its last comma within that, so the first sound waits on a short piece alone. Each piece is
-  read at the voice's `speed`, its pitch movement is widened about its median by `intonation`, and it is then
-  shifted by the whole semitones, an octave at most either way, that bring its median pitch to the voice's
-  `f0_median_hz`. Each converted piece has its silent start and end cut, at 40 dB below its own peak, is brought to one
-  level on its own (「What the sound carries」), and the pieces are joined with a pause of a quarter of a second.
+- **A line is read in pieces of whole sentences,** cut after its end marks and line breaks, though not after an
+  abbreviation or an initial, and joined again with a space up to 60 characters in the first piece and 120 in each
+  later one, since Supertonic ends every read on an abruptly cut syllable. A sentence longer than 120 characters is
+  cut at its spaces into parts, and a first sentence past 60 characters is cut at its last comma within that, so the
+  first sound waits on a short piece alone. Each piece is read at the voice's `speed`, its pitch movement is widened
+  about its median by `intonation`, and it is then shifted by the whole semitones, an octave at most either way, that
+  bring its median pitch to the voice's `f0_median_hz`. Each converted piece has its silent start and end cut, at 40
+  dB below its own peak, is brought to one level on its own (「What the sound carries」), and the pieces are joined with
+  a pause of a quarter of a second.
 - **The models stand up once, when the server starts,** and stay: Supertonic on the processor at four threads, and
   the Applio converter's processor copy, both warmed onto the first installed voice, and the hearing model, Qwen3-ASR-1.7B, in two copies, the
   processor's and the card's, the latter waiting in host memory. While the node's card turn is held
@@ -451,8 +452,8 @@ environment, told over its standard input when it may use the card; its adapter 
 quantized to int4 and the fast one to int8. What it works out without torch is `synth/reading.py`.
 
 - **A line is read in bundles of whole sentences,** 600 characters at most, each carrying on from the last 10 s of the
-  one before. With `breaths`, a sentence is breathed in before once 20 characters (40 of a Latin script) have been said
-  since the last breath. Square brackets in a line are taken out.
+  one before; an abbreviation or an initial ends no sentence. With `breaths`, a sentence is breathed in before once 20
+  characters (40 of a Latin script) have been said since the last breath. Square brackets in a line are taken out.
 - **The sound streams** in blocks of 11 frames (0.51 s), the codec decoding each on the 8 frames before it; the
   opening silence of a line that carries nothing on is cut and its first 0.4 s of audible sound leave together.
 - **Lines take turns** a block at a time, one with no sound yet first and then the one with the least sound ahead. A

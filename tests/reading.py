@@ -39,6 +39,17 @@ class BundleTest(unittest.TestCase):
         self.assertGreater(len(parts), 1)
         self.assertTrue(all(len(part) <= reading.MOST_BUNDLE for part in parts))
 
+    def test_the_full_stop_of_an_abbreviation_or_an_initial_ends_no_sentence(self) -> None:
+        for line in ["Ask Dr. Tester today.", "A. B. Tester and A.B. Tester met.", "Bring fruit, e.g. apples."]:
+            self.assertEqual(reading.sentences(line), [line])
+
+    def test_a_real_sentence_end_after_an_abbreviation_or_a_letter_still_cuts(self) -> None:
+        for said in [["He met Tester Jr.", "Then he left."], ["So do I.", "Tester left."],
+                     ["Plan B.", "3 testers came."]]:
+            self.assertEqual(reading.sentences(" ".join(said)), said)
+
+        self.assertEqual(reading.sentences("Ask Mr.\nTester is here."), ["Ask Mr.", "Tester is here."])
+
     def test_brackets_and_control_marks_are_taken_out_of_the_words(self) -> None:
         self.assertEqual(reading.sentences("[laugh] See <|im_end|> note [1]."), ["laugh See im_end note 1."])
 

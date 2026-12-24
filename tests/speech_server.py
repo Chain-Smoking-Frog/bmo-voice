@@ -1361,6 +1361,14 @@ class StandingServerTest(ServerCase):
 
         self.assertEqual(self.reads(), ["One. Two! Three?"])
 
+    def test_a_line_is_not_cut_after_an_abbreviation(self) -> None:
+        # One sentence past the first piece's 60 characters: cut after the abbreviation, it would be two pieces.
+        line = "a" * 50 + " Dr. " + "b" * 20 + "."
+
+        self.assertEqual(self.speak(input=line)[0], 200)
+
+        self.assertEqual(self.reads(), [line])
+
     def test_the_first_piece_holds_60_characters_and_each_later_one_120(self) -> None:
         # Joined by a space: 60 then 120 characters, then a pair one past 120; the last line is one past 60.
         first, second = ["a" * 29 + ".", "b" * 28 + "."], ["c" * 59 + ".", "d" * 58 + "."]

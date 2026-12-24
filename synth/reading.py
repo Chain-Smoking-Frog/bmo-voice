@@ -28,6 +28,17 @@ ANSWERS_KEPT = 4
 BREATH_AFTER, BREATH_AFTER_LATIN = 20, 40
 BREATH = "[inhale]"
 SENTENCE_END = re.compile(r"(?<=[.?!…])\s+|\n+")
+# The full stops that end no sentence, by the rule `src/script/sentences.rs` holds for a script: the marks that may open
+# a word, the abbreviations a sentence always goes on after, those and the initials it may end on (`I` alone is the
+# word), and the common first words of a sentence, one a full stop follows at once being an initial.
+OPENING = "\"'“‘([{"
+GOES_ON = re.compile(r"(?:Mr|Mrs|Ms|Dr|Prof|[Vv]s|[Ee]\.g|[Ii]\.e)\.")
+MAY_END = re.compile(r"(?:Jr|Sr|St|[A-HJ-Z]|(?:[A-Z]\.)+[A-Z])\.")
+OPENS = re.compile(r"""(?:
+    A|After|And|Are|At|But|Can|Could|Did|Do|Does|He|Her|His|How|I|If|In|Is|It|
+    Its|My|Now|On|Our|Please|Shall|She|Should|That|The|Their|Then|There|These|They|
+    This|Those|Was|We|Were|What|When|Where|Which|Who|Why|Will|Would|Yes|You|Your
+)(?:[^\w.]|$)""", re.VERBOSE)
 # What the model reads as a tag or a control token, never as words: its brackets are taken out of a line.
 MARKS = re.compile(r"\[|\]|<\||\|>")
 # A line's sound starts at the first 10 ms louder than -45 dBFS, kept with 20 ms before it, and is held until 0.4 s of
@@ -60,11 +71,33 @@ def named(text: str, names: list) -> str:
     return text
 
 
+def goes_on(said: str, gap: str, rest: str) -> bool:
+    """Whether the words said so far end on an abbreviation or an initial that the rest carries on from, the gap between
+    them holding no line break."""
+    word = said.split()[-1].lstrip(OPENING) if said.strip() else ""
+    rest = rest.lstrip(OPENING)
+
+    return "\n" not in gap and bool(
+        GOES_ON.fullmatch(word) or MAY_END.fullmatch(word) and latin(rest[:1]) and not OPENS.match(rest))
+
+
+def whole_sentences(text: str) -> list[str]:
+    """The text cut after its end marks and at its line breaks, but not after an abbreviation or an initial."""
+    out, start = [], 0
+
+    for end in SENTENCE_END.finditer(text):
+        if not goes_on(text[start:end.start()], end[0], text[end.end():]):
+            out.append(text[start:end.start()].strip())
+            start = end.end()
+
+    return [sentence for sentence in [*out, text[start:].strip()] if sentence]
+
+
 def sentences(text: str, names: list = []) -> list[str]:
     """The line's sentences as they are read, names respelled, one longer than a bundle cut at its spaces."""
     return [part
-            for piece in SENTENCE_END.split(MARKS.sub("", text)) if piece.strip()
-            for part in textwrap.wrap(named(piece.strip(), names), MOST_BUNDLE, break_on_hyphens=False)]
+            for sentence in whole_sentences(MARKS.sub("", text))
+            for part in textwrap.wrap(named(sentence, names), MOST_BUNDLE, break_on_hyphens=False)]
 
 
 def bundles(text: str, names: list = []) -> list[list[str]]:
