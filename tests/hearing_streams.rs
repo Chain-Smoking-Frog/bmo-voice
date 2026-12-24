@@ -697,10 +697,11 @@ async fn an_unfinished_part_another_voice_follows_is_not_told_rested() {
   let stand = stand(&scratch, judge.clone()).await;
   let mut socket = open(stand.engine, STREAM, TOKEN, None).await.expect("the socket opens");
   let first = left_unfinished(&mut socket, &judge).await;
+  let judged = *judge.asked.lock().unwrap();
 
   sound(&mut socket, 400, SECOND).await;
   sound(&mut socket, 400, NOBODY).await;
-  until("the second pause is judged", async || *judge.asked.lock().unwrap() >= 2).await;
+  until("the second pause is judged", async || *judge.asked.lock().unwrap() > judged).await;
   sound(&mut socket, 1_000, NOBODY).await;
 
   let second = next(&mut socket, "part").await;
