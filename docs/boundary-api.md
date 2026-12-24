@@ -148,7 +148,7 @@ asking `Accept: application/json`.
   failure of the speech API or by a stop, cuts the read without ending its body, so no half a sound reads as a
   whole one, and the engine removes its file. Once it is done the routes answer as they always have.
 - **A read that was cut is settled by the state.** `failed` and `stopped` are ends, and no sound comes. `speaking` is
-  a line with alerts being made again without them (「Briefings」), or for a moment one whose end is not written yet: its
+  a line with alerts being made again without them, the rest of it not to be had either (「Briefings」), or for a moment one whose end is not written yet: its
   reader drops what it heard and reads `sound` again from its start, answered 404 until the new first sound stands and
   with the whole sound once the line is `done`, until it is answered or the state is an end. No second `synthesis.sounding` or `briefing.sounding` tells of it, and `soundAt` and `timings` stay those
   of the first.
@@ -199,7 +199,7 @@ it, and each command on the node's shell (「The speech API」, 「Voice servers
 | Clock | Span | What it bounds | `failure` |
 |---|---|---|---|
 | the caller's | `caller_gone_seconds`, 120 | a synthesis taken in through `POST /syntheses` that its caller has not read for the span | its caller has gone, not having read it for the span |
-| the speech answer's | `speech_answer_seconds`, 600 | a call of a speech API to its first sound, and each piece of the sound after it, for a whole line and for each part of a line with alerts alike | the API's address, and that it did not answer within the span; none for a part that never begins to be heard, whose line is said without its alerts (「Briefings」) |
+| the speech answer's | `speech_answer_seconds`, 600 | a call of a speech API to its first sound, and each piece of the sound after it, for a whole line and for each part of a line with alerts alike | the API's address, and that it did not answer within the span; none for a part that never begins to be heard, whose words are asked again without alerts (「Briefings」) |
 | a registered service's | `service_answer_seconds`, 10 | a call of a registered speech service to its words or first sound, and each piece of the sound after it (「Using a service」) | none; it ends a call, answered 502 `service-slow` |
 | the name table's tries | `names_first_wait_seconds`, 5, doubled up to `names_longest_wait_seconds`, 300, over `names_tries`, 10 | a line whose voice name table did not answer when it was converted: the wait after each try that failed and how many tries fail before the line does (「How the engine derives the spoken words」) | that its spoken words could not be converted after so many tries, and why the last one failed |
 
@@ -425,17 +425,22 @@ any other way.
     it is said with the words after it, and its alerts and theirs are heard in order before the signs. A line of signs
     alone is said without its alerts.
   - A line no alert is left in is made and kept exactly as one that asked none.
-  - A line that cannot be made with its alerts is made again whole without them, which the journal tells: one a part
-    of which never begins to be heard, whatever the cause, its speech API refusing it, answering it in another form
-    than bare samples (「A speech API」), breaking off before then or passing the speech answer's clock (「The clocks」)
-    among them, and one whose encoder fails. Where an earlier part was already being heard, its reader is cut and
-    reads the sound again (「Hearing a line while it is made」). A speech API that breaks off a part being heard fails
-    the line, as it does any line.
+  - A part is had once it begins to be heard, and an alert after the first part is written only then. One is not had
+    whatever the cause: its speech API refusing it, answering it in another form than bare samples (「A speech API」),
+    breaking off before then or passing the speech answer's clock (「The clocks」).
+  - Where a part after the first is not had, the line goes on in the same sound: its words from that part to its end
+    are asked once more as one part and joined with no further alert, which the journal tells. The reader is not cut
+    and hears no word twice.
+  - A line is made again whole without its alerts, which the journal tells, where its first part or that rest of it is
+    not had, or its encoder fails. Where something of it was already being heard, its reader is cut and reads the
+    sound again (「Hearing a line while it is made」). A speech API that breaks off a sound being heard fails the line,
+    as it does any line, since which words were heard is not known.
   - Each part is waited for as long as a whole line is, on the speech answer's clock, and so is each piece of the
     speech an alert opening the line waits for. A speech server answers nothing until it holds a card and its first
     sound stands, so a part queued for a card and a server that will never answer look the same from outside: a
-    shorter clock would give up a part whose turn is coming and queue the whole line anew, and the line may therefore
-    stand silent before a part while a card is awaited.
+    shorter clock would give up a part whose turn is coming and queue its words anew. The line may therefore stand
+    silent before a part while a card is awaited, and a server that never answers is waited for once for the part, once
+    for the rest of the line and once for the whole of it.
   - A line a registered service says, and one a restart takes up again, are said without alerts.
 - **A key makes a briefing once,** as it does a synthesis (「Syntheses」): the key is its synthesis's, and a `POST`
   naming a key the synthesis of a briefing holds, not yet `failed`, is answered 200 with that briefing. A key a

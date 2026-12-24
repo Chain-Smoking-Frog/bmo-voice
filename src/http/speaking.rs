@@ -401,12 +401,35 @@ async fn heard_on(
   Ok(())
 }
 
-// The line asked of its voice's speech API a part at a time as bare samples, each part's alerts written before it: a
-// WAV grows that readers follow, and the line's OGG is made at its place from the whole of it. An alert opening the
-// line waits until the speech after it tells how loud it is, a second of it at most, and takes that loudness; a later
-// one takes that of the speech before it. What is joined rises and falls at the joins.
-// A part that never begins to sound, or is answered in another form, leaves the line to be said without its alerts,
-// and one that breaks off as it is heard fails the line.
+// Words of a line asked of its voice's speech API as bare samples: the answer once its sound began, and its first
+// bytes. An answer in another form is none.
+async fn samples_begun(
+  context: &Context,
+  speech: &api::Speech,
+  key: Option<&str>,
+  words: &str,
+) -> Result<(api::Answering, Vec<u8>), String> {
+  let line = api::Line {
+    model: &speech.model,
+    voice: &speech.voice,
+    input: words,
+    passage: None,
+  };
+  let mut answering = api::speak(&context.clocks, &speech.address, key, &line, api::SoundFormat::Pcm)
+    .await
+    .map_err(|why| why.why)?;
+  let first = answering.opening_samples(&context.clocks).await.map_err(|why| why.why)?;
+
+  Ok((answering, first))
+}
+
+// The line asked of its voice's speech API a part at a time as bare samples, each part's alerts written before it once
+// its own sound began: a WAV grows that readers follow, and the line's OGG is made at its place from the whole of it.
+// An alert opening the line waits until the speech after it tells how loud it is, a second of it at most, and takes
+// that loudness; a later one takes that of the speech before it. What is joined rises and falls at the joins.
+// Where a part after the first never begins to sound, the rest of the line is asked as one and goes on in the same
+// sound with no further alert. A first part or a rest that never begins leaves the line to be said whole without its
+// alerts, and a sound that breaks off as it is heard fails the line.
 async fn speak_with_alerts(
   context: &Context,
   events: &Events,
@@ -418,7 +441,6 @@ async fn speak_with_alerts(
   let (speech, key) = asking(context, id, voice).await.map_err(Unjoined::Failed)?;
   let asked = std::time::Instant::now();
   let failed = |why: std::io::Error| Unjoined::Failed(unwritten(why));
-  let unbegun = |why: api::Unspoken| Unjoined::Alone(why.why);
   let header =
     speech_services::endless_wav().map_err(|why| Unjoined::Failed(format!("no WAV was begun: {why}")))?;
   let mut growing: Option<Sounding> = None;
@@ -426,41 +448,39 @@ async fn speak_with_alerts(
   let mut said = Vec::new();
 
   for (at, part) in parts.iter().enumerate() {
-    if let Some(sound) = &mut growing {
-      let alerts = alert_bytes(&part.alerts, &said);
+    let mut before = part.alerts.as_slice();
+    let mut last = at + 1 == parts.len();
+    let begun = match samples_begun(context, &speech, key.as_deref(), part.words).await {
+      Err(why) if growing.is_some() => {
+        eprintln!("voice: synthesis {id} says the rest of its line without alerts: {why}");
+        before = &[];
+        last = true;
 
-      sound.write(&alerts).await.map_err(failed)?;
-      samples.extend_from_slice(&alerts);
-    }
-
-    let mut answering = api::speak(
-      &context.clocks,
-      &speech.address,
-      key.as_deref(),
-      &api::Line {
-        model: &speech.model,
-        voice: &speech.voice,
-        input: part.words,
-        passage: None,
-      },
-      api::SoundFormat::Pcm,
-    )
-    .await
-    .map_err(unbegun)?;
-    let mut piece = answering.opening_samples(&context.clocks).await.map_err(unbegun)?;
+        samples_begun(context, &speech, key.as_deref(), part.rest).await
+      }
+      begun => begun,
+    };
+    let (mut answering, mut piece) = begun.map_err(Unjoined::Alone)?;
+    let mut joined = Joined::new(growing.is_some() || !before.is_empty(), !last);
 
     let sound = match &mut growing {
-      Some(sound) => sound,
+      Some(sound) => {
+        let alerts = alert_bytes(before, &said);
+
+        sound.write(&alerts).await.map_err(failed)?;
+        samples.extend_from_slice(&alerts);
+
+        sound
+      }
       None => {
-        while !part.alerts.is_empty() && piece.len() < SECOND && !alerts::settled(&samples_of(&piece)) {
-          let Some(bytes) = answering.next(&context.clocks).await.map_err(unbegun)? else {
-            break;
-          };
+        while !before.is_empty() && piece.len() < SECOND && !alerts::settled(&samples_of(&piece)) {
+          let next = answering.next(&context.clocks).await;
+          let Some(bytes) = next.map_err(|why| Unjoined::Alone(why.why))? else { break };
 
           piece.extend_from_slice(&bytes);
         }
 
-        samples = alert_bytes(&part.alerts, &samples_of(&piece));
+        samples = alert_bytes(before, &samples_of(&piece));
 
         let mut sound = context.sounds.begin(id, &out.with_extension("wav")).await.map_err(failed)?;
 
@@ -472,7 +492,6 @@ async fn speak_with_alerts(
       }
     };
 
-    let mut joined = Joined::new(!part.alerts.is_empty(), at + 1 < parts.len());
     let mut coming = Some(axum::body::Bytes::from(piece));
 
     while let Some(bytes) = coming {
@@ -484,6 +503,10 @@ async fn speak_with_alerts(
     }
 
     heard_on(sound, &mut samples, &mut said, &joined.end()).await?;
+
+    if last {
+      break;
+    }
   }
 
   let mut sound = growing.expect("a line has a part");

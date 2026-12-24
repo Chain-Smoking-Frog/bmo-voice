@@ -357,11 +357,13 @@ pub struct Placed {
   pub place: usize,
 }
 
-/// A stretch of a line's spoken words with no alert inside it, and the alerts heard before it, in order.
+/// A stretch of a line's spoken words with no alert inside it, the alerts heard before it, in order, and the `rest` of
+/// the line: its words from this stretch's first to the line's last.
 #[derive(Clone, Debug)]
 pub struct Part<'a> {
   pub alerts: Vec<&'a Alert>,
   pub words: &'a str,
+  pub rest: &'a str,
 }
 
 /// A line's spoken words cut only where an alert whose sound is among `sounds` is heard. A stretch of signs alone is no
@@ -389,6 +391,7 @@ pub fn parts<'a>(text: &'a str, placed: &[Placed], sounds: &'a BTreeMap<String, 
       parts.push(Part {
         alerts: std::mem::take(&mut alerts),
         words: words.trim_end(),
+        rest: text[from..].trim_end(),
       });
       from = end;
     }
