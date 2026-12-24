@@ -542,18 +542,15 @@ fn opens_mp3_frame(bytes: &[u8]) -> bool {
     && sample_rate != 0b11
 }
 
-// Whether bytes open an ADTS frame of one or two channels: its sync, a sample rate that stands in the format's table,
-// and no mark of a copy or an original. Taken for samples, one or two channels leap past 16,000 at the second sample,
-// which speech opening as near silence as the first does not, so the sync alone does not tell.
+// Whether bytes open an ADTS frame of one or two channels, however it is marked: its sync and a sample rate that stands
+// in the format's table. Taken for samples, one or two channels leap past 16,000 at the second sample, which speech
+// opening as near silence as the first does not. A frame that leaves its channels to its data does not leap so, and
+// speech may open as it does.
 fn opens_adts_frame(bytes: &[u8]) -> bool {
   let &[sync, kind, rates, marks, ..] = bytes else { return false };
   let (sample_rate, channels) = (rates >> 2 & 0b1111, (rates & 0b1) << 2 | marks >> 6);
 
-  sync == 0xff
-    && kind & 0xf6 == 0xf0
-    && sample_rate < 13
-    && (1..=2).contains(&channels)
-    && marks & 0b0011_1100 == 0
+  sync == 0xff && kind & 0xf6 == 0xf0 && sample_rate < 13 && (1..=2).contains(&channels)
 }
 
 // Whether bytes are UTF-8 text, its last letter whole or cut. Samples near silence are UTF-8 too, of control characters.

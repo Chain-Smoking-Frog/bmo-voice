@@ -779,7 +779,7 @@ async fn a_line_that_cannot_be_joined_is_said_without_its_alerts() {
   }
 }
 
-const OTHER_FORMS: [Form; 14] = [
+const OTHER_FORMS: [Form; 17] = [
   // An MPEG-1 Layer III frame's head: 128 kbit/s at 44.1 kHz.
   form(&[b"\xff\xfb\x90\x64"]),
   form(&[b"ID3\x04\x00\x00\x00\x00\x00\x00"]),
@@ -789,6 +789,11 @@ const OTHER_FORMS: [Form; 14] = [
   form(&[b"RI", b"FF\x24\x00\x00\x00WAVE"]),
   // An ADTS frame's head: AAC-LC at 24 kHz, one channel.
   form(&[b"\xff\xf1\x58\x40\x15\x5f\xfc"]),
+  // The same marked an original, and with all four of its marks set.
+  form(&[b"\xff\xf1\x58\x60\x15\x5f\xfc"]),
+  form(&[b"\xff\xf1\x58\x7c\x15\x5f\xfc"]),
+  // The same in two channels, with all four of its marks set.
+  form(&[b"\xff\xf1\x58\xbc\x15\x5f\xfc"]),
   form(&[b"\x00\x00\x00\x1cftypM4A "]),
   form(&[b"\x1a\x45\xdf\xa3\x9f\x42\x86\x81\x01"]),
   form(&[br#"{"error":{"message":"no such voice"}}"#]),
