@@ -415,12 +415,10 @@ async fn samples_begun(
     input: words,
     passage: None,
   };
-  let mut answering = api::speak(&context.clocks, &speech.address, key, &line, api::SoundFormat::Pcm)
-    .await
-    .map_err(|why| why.why)?;
-  let first = answering.opening_samples(&context.clocks).await.map_err(|why| why.why)?;
 
-  Ok((answering, first))
+  api::speak_samples(&context.clocks, &speech.address, key, &line)
+    .await
+    .map_err(|why| why.why)
 }
 
 // The line asked of its voice's speech API a part at a time as bare samples, each part's alerts written before it once

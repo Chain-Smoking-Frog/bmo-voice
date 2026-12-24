@@ -146,29 +146,10 @@ pub async fn speak(
   line: &Line<'_>,
   format: SoundFormat,
 ) -> Result<Answering, Unspoken> {
-  let body = line.body(format);
-  let url = speech_url(address, "/v1/audio/speech");
   let opened = async {
-    let client = road_client(address).map_err(|why| unanswered(why.to_string()))?;
-    let mut request = client.post(&url).json(&body);
-
-    if let Some(key) = key {
-      request = request.bearer_auth(key);
-    }
-
-    let answer = request.send().await.map_err(|why| silent(address, why))?;
+    let answer = accepted(address, key, line, format).await?;
     let status = answer.status();
-
-    if !status.is_success() {
-      return Err(refusal(address, status, &answer.text().await.unwrap_or_default()));
-    }
-
-    let answering = begun(address, answer).await.map_err(|why| match why {
-      NotBegun::BrokeOff(why) => {
-        unanswered(format!("the speech API at {address} broke off its answer: {why}"))
-      }
-      NotBegun::NoSound => no_sound(address),
-    })?;
+    let answering = sounding(address, answer).await?;
 
     held_to_ogg(address, format, &answering.first, Some(status))?;
 
@@ -176,6 +157,85 @@ pub async fn speak(
   };
 
   in_time(clocks, address, opened).await
+}
+
+/// A line asked of the speech API at `address` as bare samples: the answer, and the first 50 ms or more of its sound,
+/// taken from it. An answer whose type or first bytes are a sound file's, or a text's, is the failure, since its bytes
+/// taken for samples would be heard as noise: told by its type once its head came, and by its bytes once 16 did, so one
+/// that then stands open is not waited for. So is one that ends or breaks off before those 50 ms, since the words asked
+/// are not in it.
+pub async fn speak_samples(
+  clocks: &Clocks,
+  address: &str,
+  key: Option<&str>,
+  line: &Line<'_>,
+) -> Result<(Answering, Vec<u8>), Unspoken> {
+  let no_samples = || unanswered(format!("the speech API at {address} answered no bare samples"));
+  let opened = async {
+    let answer = accepted(address, key, line, SoundFormat::Pcm).await?;
+    let kind = answer.headers().get("content-type").and_then(|kind| kind.to_str().ok());
+
+    if kind.is_some_and(names_no_samples) {
+      return Err(no_samples());
+    }
+
+    sounding(address, answer).await
+  };
+  let mut answering = in_time(clocks, address, opened).await?;
+  let mut opening = std::mem::take(&mut answering.first);
+
+  answering.fill(&mut opening, TELLING, clocks).await?;
+
+  let told = &opening[..opening.len().min(TELLING)];
+
+  if is_sound_file(told) || is_text(told) {
+    return Err(no_samples());
+  }
+
+  answering.fill(&mut opening, HAD, clocks).await?;
+
+  if opening.len() < HAD {
+    return Err(unanswered(format!(
+      "the speech API at {address} ended its sound after {} bytes, too few to hold a word",
+      opening.len()
+    )));
+  }
+
+  Ok((answering, opening))
+}
+
+// The answer to a line asked of the speech API, once its head came with no refusal.
+async fn accepted(
+  address: &str,
+  key: Option<&str>,
+  line: &Line<'_>,
+  format: SoundFormat,
+) -> Result<reqwest::Response, Unspoken> {
+  let client = road_client(address).map_err(|why| unanswered(why.to_string()))?;
+  let mut request = client.post(speech_url(address, "/v1/audio/speech")).json(&line.body(format));
+
+  if let Some(key) = key {
+    request = request.bearer_auth(key);
+  }
+
+  let answer = request.send().await.map_err(|why| silent(address, why))?;
+  let status = answer.status();
+
+  if !status.is_success() {
+    return Err(refusal(address, status, &answer.text().await.unwrap_or_default()));
+  }
+
+  Ok(answer)
+}
+
+// `begun`, its failure said.
+async fn sounding(address: &str, answer: reqwest::Response) -> Result<Answering, Unspoken> {
+  begun(address, answer).await.map_err(|why| match why {
+    NotBegun::BrokeOff(why) => {
+      unanswered(format!("the speech API at {address} broke off its answer: {why}"))
+    }
+    NotBegun::NoSound => no_sound(address),
+  })
 }
 
 /// Why an answer never came to its first sound.
@@ -186,10 +246,11 @@ pub(crate) enum NotBegun {
 
 /// The answer a speech API began, held once its first bytes of sound are there.
 pub(crate) async fn begun(address: &str, answer: reqwest::Response) -> Result<Answering, NotBegun> {
-  let header =
-    |name: &str| answer.headers().get(name).and_then(|said| said.to_str().ok()).map(str::to_owned);
-  let timing = header("speech-timing");
-  let content_type = header("content-type");
+  let timing = answer
+    .headers()
+    .get("speech-timing")
+    .and_then(|said| said.to_str().ok())
+    .map(str::to_owned);
   let mut rest = answer.bytes_stream().fuse().boxed();
   let first = loop {
     match rest.next().await {
@@ -205,18 +266,16 @@ pub(crate) async fn begun(address: &str, answer: reqwest::Response) -> Result<An
     first,
     rest,
     address: address.to_owned(),
-    content_type,
   })
 }
 
 /// A speech API's answer whose first sound is there: the server's own timing header where it sent one, the first bytes,
-/// which are checked to be Ogg where Opus was asked, the rest as it comes, and the content type it named.
+/// which are checked to be Ogg where Opus was asked, and the rest as it comes.
 pub struct Answering {
   pub timing: Option<String>,
   pub first: Vec<u8>,
   rest: futures_util::stream::BoxStream<'static, Result<axum::body::Bytes, reqwest::Error>>,
   address: String,
-  content_type: Option<String>,
 }
 
 /// Why a sound stopped before its end.
@@ -226,33 +285,15 @@ pub(crate) enum Stopped {
 }
 
 impl Answering {
-  /// The first 50 ms or more of an answer asked as bare samples, taken from it once they came: an answer whose type or
-  /// first bytes are a sound file's, or a text's, is the failure, since its bytes taken for samples would be heard as
-  /// noise, and so is one that ends or breaks off sooner, since the words asked are not in it.
-  pub async fn opening_samples(&mut self, clocks: &Clocks) -> Result<Vec<u8>, Unspoken> {
-    let mut opening = std::mem::take(&mut self.first);
-
-    while opening.len() < HAD {
+  // `opening` grown by the sound as it comes until it holds `least` bytes or the sound ended.
+  async fn fill(&mut self, opening: &mut Vec<u8>, least: usize, clocks: &Clocks) -> Result<(), Unspoken> {
+    while opening.len() < least {
       let Some(bytes) = self.next(clocks).await? else { break };
 
       opening.extend_from_slice(&bytes);
     }
 
-    let told = &opening[..opening.len().min(TELLING)];
-
-    if self.content_type.as_deref().is_some_and(names_no_samples) || is_sound_file(told) || is_text(told) {
-      return Err(unanswered(format!("the speech API at {} answered no bare samples", self.address)));
-    }
-
-    if opening.len() < HAD {
-      return Err(unanswered(format!(
-        "the speech API at {} ended its sound after {} bytes, too few to hold a word",
-        self.address,
-        opening.len()
-      )));
-    }
-
-    Ok(opening)
+    Ok(())
   }
 
   /// The next bytes of the sound, none once it ended; a sound the API does not go on with within the speech answer's

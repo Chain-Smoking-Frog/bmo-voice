@@ -18,7 +18,7 @@ use bmo_voice::events::Events;
 use bmo_voice::http::{Served, router};
 use bmo_voice::speech::alerts::{Alert, RATE, samples_of};
 use bmo_voice::wire::Event;
-use futures_util::StreamExt;
+use futures_util::{Stream, StreamExt};
 use serde_json::{Value, json};
 use tokio::sync::Semaphore;
 use tokio::sync::broadcast::Receiver;
@@ -73,6 +73,8 @@ enum Samples {
   LaterRefused,
   /// The part of this number answered in another form, and every other spoken.
   Other(usize, Form),
+  /// The part of this number answered with another form's opening alone and its call left open, and every other spoken.
+  Unended(usize, Form),
   /// This text answered for every part, and nothing after it.
   Said(&'static str),
   /// The part of this number answered with these bytes alone, and every other spoken.
@@ -85,8 +87,7 @@ enum Samples {
   Opening(&'static [i16]),
 }
 
-/// An answer that is no bare samples: the type it names, where it names one, and the pieces it opens in, which the
-/// samples of a part follow.
+/// An answer that is no bare samples: the type it names, where it names one, and the pieces it opens in.
 #[derive(Clone, Copy, Debug)]
 struct Form {
   kind: Option<&'static str>,
@@ -128,10 +129,10 @@ fn opening(first: &[i16], words: &str) -> Vec<i16> {
   [first, &said(words)].concat()
 }
 
-/// An answer in another form, each piece of its opening sent once the stream waits.
-fn other(form: Form, samples: Vec<Vec<u8>>) -> Response {
-  let pieces = form.opening.iter().map(|piece| piece.to_vec()).chain(samples);
-  let sent = futures_util::stream::iter(pieces).then(async |piece| {
+/// An answer in another form and `rest` after its opening, each piece sent once the stream waits.
+fn other(form: Form, rest: impl Stream<Item = Vec<u8>> + Send + 'static) -> Response {
+  let opening = futures_util::stream::iter(form.opening).map(|piece| piece.to_vec());
+  let sent = opening.chain(rest).then(async |piece| {
     tokio::time::sleep(Duration::from_millis(1)).await;
 
     Ok::<_, std::io::Error>(piece)
@@ -187,7 +188,8 @@ async fn speech(State(api): State<Arc<Api>>, Json(body): Json<Value>) -> Respons
 
       vec![]
     }
-    Samples::Other(part, form) if nth == part => return other(form, pieces),
+    Samples::Other(part, form) if nth == part => return other(form, futures_util::stream::iter(pieces)),
+    Samples::Unended(part, form) if nth == part => return other(form, futures_util::stream::pending()),
     Samples::Silent => std::future::pending().await,
     Samples::SecondSilent if nth == 2 => std::future::pending().await,
     Samples::Empty => return ().into_response(),
@@ -221,7 +223,8 @@ async fn speech(State(api): State<Arc<Api>>, Json(body): Json<Value>) -> Respons
     | Samples::LaterRefused
     | Samples::Only(..)
     | Samples::Cut(..)
-    | Samples::Other(..) => vec![],
+    | Samples::Other(..)
+    | Samples::Unended(..) => vec![],
   };
   let then = async move {
     match samples {
@@ -791,7 +794,7 @@ const OTHER_FORMS: [Form; 14] = [
   form(&[br#"{"error":{"message":"no such voice"}}"#]),
   form(&[b"{\n\t\"error\": ", b"\"no such voice\"\n}"]),
   // The sixteenth byte cuts a letter in two.
-  form(&["그런 목소리가 없습니다.".as_bytes()]),
+  form(&["이런 말은 못 합니다.".as_bytes()]),
   Form {
     kind: Some("Audio/MPEG; rate=24000"),
     opening: &[],
@@ -831,6 +834,42 @@ async fn an_answer_in_another_form_than_bare_samples_is_never_heard() {
   }
 
   assert!(heard.is_empty(), "{heard:#?}");
+}
+
+const HELD_OPEN: [Form; 6] = [
+  Form {
+    kind: Some("application/json"),
+    opening: &[],
+  },
+  Form {
+    kind: Some("application/json"),
+    opening: &[b"{}"],
+  },
+  form(&[br#"{"error":{"message":"no such voice"}}"#]),
+  form(&[b"no such voice", b" x", b"yz"]),
+  // The sixteenth byte cuts a letter in two.
+  form(&["이런 말은 못 합니다.".as_bytes()]),
+  form(&[b"\xff\xf1\x58\x40\x15\x5f\xfc\x01\x02\x03\x04\x05\x06\x07\x08\x09"]),
+];
+
+#[tokio::test]
+async fn an_answer_in_another_form_is_told_while_its_call_stands_open() {
+  let scratch = Scratch::new().await;
+  // A clock never moved, so nothing here is told by its running out.
+  let engine = Engine::on(&scratch, Samples::Spoken, ALERTS, ENCODES, policy_on(&HandClock::new())).await;
+  let whole = vec![asked_part(FIRST), asked_whole()];
+  let gone_on = vec![asked_part(FIRST), asked_part(SECOND), asked_part(SECOND)];
+
+  for form in HELD_OPEN {
+    for (part, asked) in [(1, &whole), (2, &gone_on)] {
+      engine.answers(Samples::Unended(part, form));
+
+      let over = engine.spoken(both()).await;
+
+      assert_eq!(over["state"], "done", "{part} {form:?}: {over}");
+      assert_eq!(engine.asked(), *asked, "{part} {form:?}");
+    }
+  }
 }
 
 #[tokio::test]
