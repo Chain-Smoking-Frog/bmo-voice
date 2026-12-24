@@ -420,8 +420,8 @@ any other way.
     closing it is heard after those signs.
   - A line no alert is left in is made and kept exactly as one that asked none.
   - A line that cannot be made with its alerts is made again whole without them, which the journal tells: one a part
-    of which its speech API refuses, answers with no bare samples or does not begin within the part's clock (「The
-    clocks」), and one whose encoder fails. Where an earlier part was already being heard, its reader is cut and reads
+    of which never begins to be heard, whatever the cause, its speech API refusing it, breaking off before then or
+    passing the part's clock (「The clocks」) among them, and one whose encoder fails. Where an earlier part was already being heard, its reader is cut and reads
     the sound again (「Hearing a line while it is made」). A speech API that breaks off a part being heard fails the
     line, as it does any line.
   - A line a registered service says, and one a restart takes up again, are said without alerts.
