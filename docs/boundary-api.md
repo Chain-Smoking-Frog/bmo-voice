@@ -112,6 +112,8 @@ asking `Accept: application/json`.
   `checkpoint` (where its weights stand), `engine` (the engine its folder's `voice.toml` names, `voxcpm2` for a
   folder that names none; a `voice.toml` that does not read is answered 500 `failed`, naming it), `served` (true where that engine is one the voice speaks, among the policy's `engines`),
   `emotions` (the emotions it may be asked to speak with) and `changedAt` (epoch milliseconds of its last change).
+- **A voice with a `[reading]` table** (`docs/voice-plan.md`, 「A reading voice」) may sound different from one part to
+  the next of a line with alerts (「Briefings」).
 - **The cursor is the last voice's `name`.** A name no voice holds is answered 404 `not-found`.
 - **The emotions are the engine's policy values** (`policy/voice.toml`, 「The policy」), the same for every
   voice, each one English word: `neutral`, `happy`, `sad`, `surprised`, `angry`, `sleepy`, `laughing`,
@@ -435,6 +437,8 @@ any other way.
     not had, or its encoder fails. Where something of it was already being heard, its reader is cut and reads the
     sound again (「Hearing a line while it is made」). A speech API that breaks off a sound being heard fails the line,
     as it does any line, since which words were heard is not known.
+  - In a voice with a `[reading]` table (`docs/voice-plan.md`, 「A reading voice」), the voice may sound different from
+    one part of the line to the next.
   - Each part is waited for as long as a whole line is, on the speech answer's clock, and so is each piece of the
     speech an alert opening the line waits for. A speech server answers nothing until it holds a card and its first
     sound stands, so a part queued for a card and a server that will never answer look the same from outside: a

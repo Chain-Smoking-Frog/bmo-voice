@@ -291,7 +291,8 @@ A live hearing (`POST /hearings`) is corrected by the hearing corrections (`docs
   path that is absolute or holds `..`, and a link that leads out of the folder, give none. The engine ships none, and
   `scripts/voice-install.ts` carries `voice.toml` alone, so the user puts the files into the voice's folder under the
   voices folder. A file that is missing, does not read, is silent or breaks these bounds is left out and told in the
-  journal. A voice with no such table gives no alert and tells nothing.
+  journal. A voice with no such table gives no alert and tells nothing. In a voice with a `[reading]` table, a line with
+  alerts may sound different from one part to the next.
 - **The voices table says which one speaks** (`docs/store.md`): one row per voice, at most one current. The current
   voice is the chat agent's where its registration names none.
 - **No served voice takes a continuation prompt.** The prompt columns stand only on the retired VoxCPM2 rows.
