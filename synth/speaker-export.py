@@ -12,54 +12,23 @@ import sys
 import numpy as np
 import onnxruntime
 import torch
-import torch.nn.functional as F
 import torchaudio.compliance.kaldi as kaldi
 
-RATE = 16_000
-FRAME = 400
-HOP = 160
-FFT = 512
-MELS = 80
+from kaldi_fbank import MELS, RATE, Fbank
 EMBEDDING = 192
 MIN_COSINE = 0.999
 
 
-class Fbank(torch.nn.Module):
-    """Kaldi's snip-edges fbank with its time mean taken off, as 3D-Speaker feeds CAM++, as convolutions."""
-
-    def __init__(self):
-        super().__init__()
-        centre = torch.eye(FRAME, dtype=torch.float64) - 1.0 / FRAME
-        emphasis = torch.eye(FRAME, dtype=torch.float64)
-        emphasis[torch.arange(1, FRAME), torch.arange(FRAME - 1)] = -0.97
-        emphasis[0, 0] = 1.0 - 0.97
-        window = torch.hann_window(FRAME, periodic=False, dtype=torch.float64) ** 0.85
-        angle = (
-            2
-            * torch.pi
-            * torch.outer(torch.arange(FFT // 2 + 1, dtype=torch.float64), torch.arange(FRAME, dtype=torch.float64))
-            / FFT
-        )
-        frame = torch.diag(window) @ emphasis @ centre
-        self.register_buffer("cos", (angle.cos() @ frame).float().unsqueeze(1))
-        self.register_buffer("sin", (angle.sin() @ frame).float().unsqueeze(1))
-        bank, _ = kaldi.get_mel_banks(MELS, FFT, float(RATE), 20.0, 0.0, 100.0, -500.0, 1.0)
-        self.register_buffer("bank", F.pad(bank, (0, 1)).float())
-
-    def forward(self, samples):
-        x = samples.unsqueeze(1)
-        power = F.conv1d(x, self.cos, stride=HOP) ** 2 + F.conv1d(x, self.sin, stride=HOP) ** 2
-        logs = torch.clamp(torch.matmul(self.bank, power), min=torch.finfo(torch.float32).eps).log()
-        return (logs - logs.mean(dim=2, keepdim=True)).transpose(1, 2)
-
-
 class Speaker(torch.nn.Module):
+    """CAM++ behind the front end 3D-Speaker feeds it: Kaldi's fbank with its time mean taken off."""
+
     def __init__(self, body):
         super().__init__()
-        self.front, self.body = Fbank(), body
+        self.front, self.body = Fbank(0.0), body
 
     def forward(self, samples):
-        return self.body(self.front(samples))
+        features = self.front(samples)
+        return self.body(features - features.mean(dim=1, keepdim=True))
 
 
 def main():

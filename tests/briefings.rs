@@ -143,6 +143,7 @@ pub(crate) async fn served_with(
     cards: Default::default(),
     sounds: Default::default(),
     turns: Default::default(),
+    ears: Default::default(),
     speakers: Default::default(),
     services: Default::default(),
   };

@@ -23,6 +23,8 @@ pub struct VoicePolicy {
   pub speakers: SpeakerPolicy,
   /// How a live talk is heard.
   pub talk: TalkPolicy,
+  /// How a live talk's voices and sounds are listened for.
+  pub live: LivePolicy,
 }
 
 /// The values a live talk is heard by (`docs/boundary-api.md`, 「The policy」).
@@ -41,6 +43,20 @@ pub struct TalkPolicy {
   pub early_probability: f32,
   /// The probability that ends a part in a longer pause.
   pub probability: f32,
+}
+
+/// The values the models listening to a live talk are fed by (`docs/boundary-api.md`, 「The policy」).
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct LivePolicy {
+  /// The new sound, in milliseconds, between two hearings of the diarizer.
+  pub step_ms: u64,
+  /// The most speech, in seconds, the diarizer hears again before the new sound.
+  pub memory_seconds: u64,
+  /// The latest speech, in seconds, of each voice the diarizer hears again whatever its age.
+  pub voice_memory_seconds: u64,
+  /// The sound just before the new one, in milliseconds, the diarizer hears again as it came.
+  pub tail_ms: u64,
 }
 
 /// The values speakers are told apart by (`docs/boundary-api.md`, 「The policy」).

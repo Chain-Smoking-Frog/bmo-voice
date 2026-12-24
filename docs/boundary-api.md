@@ -1050,6 +1050,9 @@ keeps to learn from; and `talk`, how a live talk is heard: `partial_new_ms`, the
 again for, `judge_again_ms`, the time between two judgings of a pause, `card_hold_seconds`, how long the card stays
 held after the last sound, and `early_pause_ms`, `early_probability` and `probability`, the probability of an ended
 turn that ends a part, `early_probability` in a pause shorter than `early_pause_ms` and `probability` in a longer one.
+And `live`, what the diarizer of a live talk is fed: `step_ms`, the new sound between two hearings, `memory_seconds`,
+the latest speech heard again, `voice_memory_seconds`, each voice's latest speech heard again whatever its age, and
+`tail_ms`, the sound just before the new one.
 No route serves them; the voices list the emotions, and a synthesis
 outside them is refused.
 
@@ -1062,6 +1065,10 @@ A voice an utterance of which was judged or learned as a person's is that person
 utterance of it is theirs below the `threshold` too; any other is an unknown voice, numbered within its talk from 1, its
 number never given to another. A talk keeps the embeddings of its latest `talk_utterances_most` utterances, the oldest
 let go first. Voices and utterances are held in memory only and forgotten with their talk.
+
+A live talk's two models run in the same process. `install.toml` (`live-models`) makes each into one ONNX file that
+takes samples with `synth/live-export.py`: `voice/live/diarizer.onnx`, which tells for every 10 ms which of eight
+voices speak, and `voice/live/sounds.onnx`, which answers the probabilities of the AudioSet classes.
 
 ## Settings
 

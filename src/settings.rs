@@ -192,6 +192,16 @@ impl Settings {
     self.voice_folder().join("speaker/speaker-model.onnx")
   }
 
+  /// The diarizer of a live talk.
+  pub fn diarizer_file(&self) -> PathBuf {
+    self.voice_folder().join("live/diarizer.onnx")
+  }
+
+  /// The sound tagger of a live talk.
+  pub fn sounds_file(&self) -> PathBuf {
+    self.voice_folder().join("live/sounds.onnx")
+  }
+
   /// The ledger of the demands of the arbiter's master the service holds, one file each.
   pub fn demands_folder(&self) -> PathBuf {
     self.voice_folder().join("demands")

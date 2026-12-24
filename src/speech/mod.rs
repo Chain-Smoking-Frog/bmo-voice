@@ -1,12 +1,13 @@
 //! Where a line becomes sound (`docs/voice-plan.md`): a speech API asked for a line over HTTP, the card of a voice
 //! node the arbiter's master grants a forwarded line, the speech server on that node reached through the node's own
-//! shell, the voice's tool entry on this machine, the turn model that judges whether a speaker is done, and the
-//! speaker model that tells who spoke.
+//! shell, the voice's tool entry on this machine, the turn model that judges whether a speaker is done, the speaker
+//! model that tells who spoke, and the models that listen to a live talk for who is speaking and what sounds.
 
 pub mod api;
 pub mod card;
 pub mod correction;
 pub mod growing;
+pub mod live_models;
 pub mod node;
 pub mod parts;
 pub mod runtime;

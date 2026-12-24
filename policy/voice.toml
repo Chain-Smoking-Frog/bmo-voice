@@ -62,6 +62,16 @@ early_pause_ms = 500
 early_probability = 0.9
 probability = 0.5
 
+# How a live talk's voices are listened for (docs/boundary-api.md, 「The policy」).
+[live]
+# The new sound between two hearings of the diarizer.
+step_ms = 400
+# What the diarizer hears again before the new sound: the latest speech, each voice's latest speech whatever its
+# age, and the sound just before the new one as it came.
+memory_seconds = 20
+voice_memory_seconds = 4
+tail_ms = 1600
+
 # How the service tells speakers apart (docs/boundary-api.md, 「The policy」), measured on Korean speech: a
 # score is the cosine of two speaker embeddings, and a speaker is taken for a registered person only at `threshold` or above
 # and ahead of the next person by `margin`; anyone else is an unknown voice.

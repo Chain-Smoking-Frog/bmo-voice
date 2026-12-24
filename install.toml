@@ -197,12 +197,41 @@ git -C "$from/source" checkout --quiet FETCH_HEAD
 uv venv --quiet --python 3.12 "$from/env"
 uv pip install --quiet --python "$from/env/bin/python" --index-url https://download.pytorch.org/whl/cpu torch==2.5.1 torchaudio==2.5.1
 uv pip install --quiet --python "$from/env/bin/python" onnx onnxruntime numpy
-"$from/env/bin/python" synth/speaker-export.py --source "$from/source" --checkpoint "$from/campplus.bin" --output "$from/speaker-model.onnx"
+PYTHONDONTWRITEBYTECODE=1 "$from/env/bin/python" synth/speaker-export.py --source "$from/source" --checkpoint "$from/campplus.bin" --output "$from/speaker-model.onnx"
 mkdir -p "$BMO_DATA_DIR/voice/speaker"
 cp "$from/speaker-model.onnx" "$BMO_DATA_DIR/voice/speaker/speaker-model.onnx.writing"
 mv "$BMO_DATA_DIR/voice/speaker/speaker-model.onnx.writing" "$BMO_DATA_DIR/voice/speaker/speaker-model.onnx"
 '''
 done = 'test -f "$BMO_DATA_DIR/voice/speaker/speaker-model.onnx"'
+
+# The two models a live talk is heard by: the Nemotron-3-Diarization diarizer and the AudioSet sound tagger, their
+# files at pinned revisions with their bytes checked, each made into one ONNX graph that takes samples by
+# synth/live-export.py in a throwaway environment, which checks the graphs against the computations they replace.
+[[after]]
+id = "live-models"
+run = '''
+set -eu
+from="$(mktemp -d)"
+trap 'rm -rf "$from"' EXIT
+uvx --from huggingface_hub hf download Olicorne/Nemotron-3-Diarization-web-onnx embed.onnx int8/step.int8.onnx --revision dc7ddd23a2242c61eb20914af226d9e5f24b6cf0 --local-dir "$from/diarizer" >/dev/null
+uvx --from huggingface_hub hf download k2-fsa/sherpa-onnx-zipformer-small-audio-tagging-2024-04-15 --include model.int8.onnx --include class_labels_indices.csv --include 'test_wavs/*' --revision c24f9d0fdf7d0b8c0c4f9733aa0cac51fda10c95 --local-dir "$from/tagger" >/dev/null
+sha256sum --check --quiet <<SUMS
+d876351688b436ed8e893c00ee6f274aca2423c1a3981f12686885e1f0c9abbd  $from/diarizer/embed.onnx
+22c3c518a47a4b495b06beaba560b397269cc2576d8d8a4665e7dbf1cfa38c8f  $from/diarizer/int8/step.int8.onnx
+69304b8a1b96bbe6b7d16c24079f0732c65faf3568a14cb82a8238c709afe76c  $from/tagger/model.int8.onnx
+cdd1049833c4b86127c2773ac0d14a2754b6a6d0d1798002ed5c66e699708429  $from/tagger/class_labels_indices.csv
+SUMS
+uv venv --quiet --python 3.12 "$from/env"
+uv pip install --quiet --python "$from/env/bin/python" --index-url https://download.pytorch.org/whl/cpu torch==2.5.1 torchaudio==2.5.1
+uv pip install --quiet --python "$from/env/bin/python" onnx==1.24.0 onnxruntime==1.32.0 numpy==2.5.5 librosa==1.0.1 soundfile==0.14.0 sherpa-onnx==2.0.4
+PYTHONDONTWRITEBYTECODE=1 "$from/env/bin/python" synth/live-export.py --embed "$from/diarizer/embed.onnx" --step "$from/diarizer/int8/step.int8.onnx" --tagger "$from/tagger/model.int8.onnx" --labels "$from/tagger/class_labels_indices.csv" --diarizer "$from/diarizer.onnx" --sounds "$from/sounds.onnx" "$from"/tagger/test_wavs/*.wav
+mkdir -p "$BMO_DATA_DIR/voice/live"
+for model in diarizer sounds; do
+  cp "$from/$model.onnx" "$BMO_DATA_DIR/voice/live/$model.onnx.writing"
+  mv "$BMO_DATA_DIR/voice/live/$model.onnx.writing" "$BMO_DATA_DIR/voice/live/$model.onnx"
+done
+'''
+done = 'test -f "$BMO_DATA_DIR/voice/live/diarizer.onnx" && test -f "$BMO_DATA_DIR/voice/live/sounds.onnx"'
 
 # The machine the person gave, listed in the node service as an ssh node through its registry route, at the
 # address the voice's own settings name: under the voice's key, and with their token file where that is refused.

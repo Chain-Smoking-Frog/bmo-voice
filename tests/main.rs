@@ -9,6 +9,7 @@ mod demands;
 mod hearing_corrections;
 mod hearing_streams;
 mod keys;
+mod live_models;
 mod mcp;
 mod narration;
 mod narration_owner;
