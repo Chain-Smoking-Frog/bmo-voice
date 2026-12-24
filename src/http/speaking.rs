@@ -363,15 +363,6 @@ enum Unjoined {
   Alone(String),
 }
 
-impl From<api::Unspoken> for Unjoined {
-  fn from(unspoken: api::Unspoken) -> Self {
-    match unspoken.status {
-      Some(_) => Self::Alone(unspoken.why),
-      None => Self::Failed(unspoken.why),
-    }
-  }
-}
-
 // The bytes a second of bare samples takes.
 const SECOND: usize = alerts::RATE as usize * 2;
 
@@ -394,6 +385,8 @@ fn alert_bytes(alerts: &[&Alert], speech: &[i16]) -> Vec<u8> {
 // The line asked of its voice's speech API a part at a time as bare samples, each part's alerts written before it: a
 // WAV grows that readers follow, and the line's OGG is made at its place from the whole of it. An alert opening the
 // line waits for the first second of speech, whose loudness it takes; a later one takes that of the speech before it.
+// A part that never begins to sound leaves the line to be said without its alerts, and one that breaks off as it is
+// heard fails the line.
 async fn speak_with_alerts(
   context: &Context,
   events: &Events,
@@ -406,6 +399,8 @@ async fn speak_with_alerts(
   let asked = std::time::Instant::now();
   let unwritten = |why: std::io::Error| format!("the line's sound could not be written: {why}");
   let failed = |why: std::io::Error| Unjoined::Failed(unwritten(why));
+  let unbegun = |why: api::Unspoken| Unjoined::Alone(why.why);
+  let beginning = context.clocks.of_parts();
   let header =
     speech_services::endless_wav().map_err(|why| Unjoined::Failed(format!("no WAV was begun: {why}")))?;
   let mut growing: Option<Sounding> = None;
@@ -421,7 +416,7 @@ async fn speak_with_alerts(
     }
 
     let mut answering = api::speak(
-      &context.clocks,
+      &beginning,
       &speech.address,
       key.as_deref(),
       &api::Line {
@@ -432,7 +427,8 @@ async fn speak_with_alerts(
       },
       api::SoundFormat::Pcm,
     )
-    .await?;
+    .await
+    .map_err(unbegun)?;
     let mut piece = std::mem::take(&mut answering.first);
 
     // A sound file taken for bare samples would be heard as noise.
@@ -447,7 +443,7 @@ async fn speak_with_alerts(
       Some(sound) => sound,
       None => {
         while !part.alerts.is_empty() && piece.len() < SECOND {
-          let Some(bytes) = answering.next(&context.clocks).await? else { break };
+          let Some(bytes) = answering.next(&beginning).await.map_err(unbegun)? else { break };
 
           piece.extend_from_slice(&bytes);
         }
@@ -478,7 +474,8 @@ async fn speak_with_alerts(
       said.drain(..said.len().saturating_sub(MATCHED));
       piece = odd;
 
-      let Some(bytes) = answering.next(&context.clocks).await? else { break };
+      let heard = answering.next(&context.clocks).await;
+      let Some(bytes) = heard.map_err(|why| Unjoined::Failed(why.why))? else { break };
 
       piece.extend_from_slice(&bytes);
     }

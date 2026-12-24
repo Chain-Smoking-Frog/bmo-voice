@@ -146,8 +146,12 @@ asking `Accept: application/json`.
 - **While the line is made, either `sound` route answers 200 with the whole sound from its start,** ignoring
   `Range` and carrying no length, and goes on as the file grows until the sound is whole. A sound broken off, by a
   failure of the speech API or by a stop, cuts the read without ending its body, so no half a sound reads as a
-  whole one; the engine ends such a synthesis `failed` and removes its file. Once it is done the routes answer as
-  they always have.
+  whole one, and the engine removes its file. Once it is done the routes answer as they always have.
+- **A read that was cut is settled by the state.** `failed` and `stopped` are ends, and no sound comes. `speaking` is
+  a line with alerts being made again without them (「Briefings」), or for a moment one whose end is not written yet: its
+  reader drops what it heard and reads `sound` again from its start, answered 404 until the new first sound stands and
+  with the whole sound once the line is `done`, until it is answered or the state is an end. No second `synthesis.sounding` or `briefing.sounding` tells of it, and `soundAt` and `timings` stay those
+  of the first.
 
 ### Its states
 
@@ -188,7 +192,8 @@ flowchart TD
 
 ### The clocks
 
-Three clocks end a synthesis that nothing else would end, and a fourth a call of a registered speech service. Their spans are the policy's (「The policy」), as is
+Three clocks end a synthesis that nothing else would end, a fourth a call of a registered speech service, and a fifth the
+making of a line with its alerts. Their spans are the policy's (「The policy」), as is
 `node_answer_seconds`, 60, within which each call made to reach a voice node answers: the node service's target for
 it, and each command on the node's shell (「The speech API」, 「Voice servers」).
 
@@ -196,6 +201,7 @@ it, and each command on the node's shell (「The speech API」, 「Voice servers
 |---|---|---|---|
 | the caller's | `caller_gone_seconds`, 120 | a synthesis taken in through `POST /syntheses` that its caller has not read for the span | its caller has gone, not having read it for the span |
 | the speech answer's | `speech_answer_seconds`, 600 | a call of a speech API to its first sound, and each piece of the sound after it | the API's address, and that it did not answer within the span |
+| a part's | `part_answer_seconds`, 30 | a call of a speech API for one part of a line with alerts to its first sound, and each piece up to the first second of speech, which an alert opening the line waits for; a part being heard stands on the speech answer's | none; the line is said without its alerts (「Briefings」) |
 | a registered service's | `service_answer_seconds`, 10 | a call of a registered speech service to its words or first sound, and each piece of the sound after it (「Using a service」) | none; it ends a call, answered 502 `service-slow` |
 | the name table's tries | `names_first_wait_seconds`, 5, doubled up to `names_longest_wait_seconds`, 300, over `names_tries`, 10 | a line whose voice name table did not answer when it was converted: the wait after each try that failed and how many tries fail before the line does (「How the engine derives the spoken words」) | that its spoken words could not be converted after so many tries, and why the last one failed |
 
@@ -412,8 +418,12 @@ any other way.
     told in the journal: one after a web address in `text`, which the script takes out, one inside a word or a
     number said, `spoken` the caller gave included, or one no word follows. One asked between a word and the signs
     closing it is heard after those signs.
-  - A line no alert is left in is made and kept exactly as one that asked none. So is one whose speech API refuses
-    bare samples or whose encoder fails, which the journal tells.
+  - A line no alert is left in is made and kept exactly as one that asked none.
+  - A line that cannot be made with its alerts is made again whole without them, which the journal tells: one a part
+    of which its speech API refuses, answers with no bare samples or does not begin within the part's clock (「The
+    clocks」), and one whose encoder fails. Where an earlier part was already being heard, its reader is cut and reads
+    the sound again (「Hearing a line while it is made」). A speech API that breaks off a part being heard fails the
+    line, as it does any line.
   - A line a registered service says, and one a restart takes up again, are said without alerts.
 - **A key makes a briefing once,** as it does a synthesis (「Syntheses」): the key is its synthesis's, and a `POST`
   naming a key the synthesis of a briefing holds, not yet `failed`, is answered 200 with that briefing. A key a
@@ -1093,7 +1103,7 @@ asked to speak with; `engines`, the engines a served voice may belong to (`opena
 `token_prefix`, what every token the voice makes as a credential opens with (`sk-bmo-`, 「Tokens」); and `clocks`, the
 spans of the clocks that end a synthesis (「Syntheses」, 「The clocks」) or a transcription (「Transcriptions」) and of each
 call to a voice node: `caller_gone_seconds`, `transcription_seconds`, `node_answer_seconds`,
-`speech_answer_seconds`, `service_answer_seconds`, and the name table's `names_first_wait_seconds`, `names_longest_wait_seconds` and
+`speech_answer_seconds`, `part_answer_seconds`, `service_answer_seconds`, and the name table's `names_first_wait_seconds`, `names_longest_wait_seconds` and
 `names_tries`; and `speakers`, how speakers are told apart: the `model` the embeddings come from, the cosine `threshold` and
 `margin` a speaker must clear to be taken for a registered person, `talk_threshold`, the cosine an utterance must
 reach against a voice of its talk to join it, `min_seconds`, the shortest sound that is judged,

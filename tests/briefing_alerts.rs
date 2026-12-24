@@ -5,6 +5,7 @@
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use axum::body::Body;
 use axum::extract::State;
@@ -13,15 +14,20 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use axum::{Json, Router};
 use bmo_voice::context::{Clocks, Context};
+use bmo_voice::events::Events;
 use bmo_voice::http::{Served, router};
 use bmo_voice::speech::alerts::{Alert, RATE};
+use futures_util::StreamExt;
 use serde_json::{Value, json};
+use tokio::sync::Semaphore;
 use tower::ServiceExt;
 
 use super::alerts::{pcm, tone, write};
 use super::briefings::{TOKEN, call, ended, served_with};
 use super::scratch::Scratch;
+use super::sounding::heard as heard_event;
 use super::speech_road::{NAMED, declaration, sound, voice};
+use super::synthesis_clocks::{HandClock, long_on};
 
 const FIRST: &str = "세개를 고쳤습니다.";
 const SECOND: &str = "배포할까요?";
@@ -29,17 +35,40 @@ const WRITTEN: &str = "3개를 고쳤습니다. 배포할까요?";
 const ALERTS: &str =
   "\n[alerts]\ndone = \"done.wav\"\nquestion = \"question.wav\"\nmissing = \"missing.wav\"\n";
 
+/// The bytes of each piece the stand-in speech API answers bare samples in: an odd count, which cuts samples in two.
+const PIECE: usize = 4_801;
+
+/// The pieces that hold more than the first second of speech, which an opening alert waits for.
+const PAST_A_SECOND: usize = 11;
+
 /// How the stand-in speech API answers a line asked as bare samples.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 enum Samples {
   Spoken,
   Refused,
-  BrokenOff,
+  Empty,
+  /// Never answered.
+  Silent,
+  /// So many pieces, and then the call broken off.
+  BrokenOff(usize),
+  /// So many pieces, and the rest once the test opens the gate.
+  Held(usize),
+  /// The first part spoken and the second answered with nothing.
+  SecondEmpty,
+  /// The first part spoken; the second refused, and the whole line answered, each once the test opens the gate.
+  SecondRefused,
 }
 
 struct Api {
   samples: Samples,
   asked: Mutex<Vec<Value>>,
+  gate: Semaphore,
+}
+
+impl Api {
+  async fn opened(&self) {
+    self.gate.acquire().await.expect("the gate stands").forget();
+  }
 }
 
 /// The samples a part is said in: quieter for the question, so each part's own are told apart.
@@ -55,29 +84,55 @@ async fn speech(State(api): State<Arc<Api>>, Json(body): Json<Value>) -> Respons
   api.asked.lock().unwrap().push(body.clone());
 
   if body["response_format"] == "opus" {
+    if matches!(api.samples, Samples::SecondRefused) {
+      api.opened().await;
+    }
+
     return sound().into_response();
   }
 
-  // Pieces of an odd length, which cut samples in two.
-  let mut pieces = bytes(&said(body["input"].as_str().expect("the words")))
-    .chunks(4_801)
-    .map(|piece| Ok(piece.to_vec()))
-    .collect::<Vec<_>>();
+  let words = body["input"].as_str().expect("the words");
+  let mut pieces = bytes(&said(words)).chunks(PIECE).map(<[u8]>::to_vec).collect::<Vec<_>>();
 
-  match api.samples {
-    Samples::Spoken => {}
+  let rest = match api.samples {
     Samples::Refused => return (StatusCode::BAD_REQUEST, "opus alone").into_response(),
-    Samples::BrokenOff => {
-      pieces.truncate(1);
-      pieces.push(Err(std::io::Error::other("gone")));
-    }
-  }
+    Samples::SecondRefused if words == SECOND => {
+      api.opened().await;
 
-  Response::new(Body::from_stream(futures_util::stream::iter(pieces)))
+      return (StatusCode::BAD_REQUEST, "opus alone").into_response();
+    }
+    Samples::Silent => std::future::pending().await,
+    Samples::Empty => return ().into_response(),
+    Samples::SecondEmpty if words == SECOND => return ().into_response(),
+    Samples::BrokenOff(after) | Samples::Held(after) => pieces.split_off(after),
+    Samples::Spoken | Samples::SecondEmpty | Samples::SecondRefused => vec![],
+  };
+  let then = async move {
+    match api.samples {
+      // The pieces before it are sent once the stream waits.
+      Samples::BrokenOff(_) => {
+        tokio::task::yield_now().await;
+
+        vec![Err(std::io::Error::other("gone"))]
+      }
+      Samples::Held(_) => {
+        api.opened().await;
+
+        rest.into_iter().map(Ok).collect()
+      }
+      _ => vec![],
+    }
+  };
+  let first = futures_util::stream::iter(pieces.into_iter().map(Ok));
+
+  Response::new(Body::from_stream(
+    first.chain(futures_util::stream::once(then).flat_map(futures_util::stream::iter)),
+  ))
 }
 
 struct Engine {
   api: Arc<Api>,
+  events: Events,
   routes: Router,
   folder: PathBuf,
   root: PathBuf,
@@ -86,9 +141,14 @@ struct Engine {
 impl Engine {
   /// An engine whose voice names the alerts `table` gives, and whose encoder runs `encoder` with what it was `asked`.
   async fn new(scratch: &Scratch, samples: Samples, table: &str, encoder: &str) -> Self {
+    Self::on(scratch, samples, table, encoder, Clocks::default()).await
+  }
+
+  async fn on(scratch: &Scratch, samples: Samples, table: &str, encoder: &str, clocks: Clocks) -> Self {
     let api = Arc::new(Api {
       samples,
       asked: Mutex::default(),
+      gate: Semaphore::new(0),
     });
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("a port");
     let at: SocketAddr = listener.local_addr().expect("its address");
@@ -96,7 +156,7 @@ impl Engine {
 
     tokio::spawn(async move { axum::serve(listener, speaking).await });
 
-    let served = served_with(scratch, None, None, Clocks::default()).await;
+    let served = served_with(scratch, None, None, clocks).await;
     let folder = served.context.settings.voice_folder().join("voices/voice-api");
 
     voice(&served.context, "voice-api", &format!("{}{table}", declaration(at, NAMED))).await;
@@ -122,6 +182,7 @@ impl Engine {
 
     Self {
       api,
+      events: served.events.clone(),
       routes: router(Served {
         context: Arc::new(context),
         ..served
@@ -164,12 +225,17 @@ impl Engine {
     ended(&self.routes, briefing["id"].as_i64().expect("an id")).await
   }
 
-  async fn kept(&self, briefing: &Value) -> Vec<u8> {
+  async fn sound(&self, briefing: &Value) -> Response {
     let request = Request::get(format!("/briefings/{}/sound", briefing["id"]))
       .header("authorization", format!("Bearer {TOKEN}"))
       .body(Body::empty())
       .expect("a request");
-    let answer = self.routes.clone().oneshot(request).await.expect("an answer");
+
+    self.routes.clone().oneshot(request).await.expect("an answer")
+  }
+
+  async fn kept(&self, briefing: &Value) -> Vec<u8> {
+    let answer = self.sound(briefing).await;
 
     axum::body::to_bytes(answer.into_body(), 1 << 20).await.expect("a body").to_vec()
   }
@@ -295,25 +361,157 @@ async fn a_line_whose_alert_file_stands_outside_the_voices_folder_is_said_withou
 
 #[tokio::test]
 async fn a_line_that_cannot_be_joined_is_said_without_its_alerts() {
-  for (samples, encoder) in [(Samples::Refused, ENCODES), (Samples::Spoken, ENCODES_NOTHING)] {
+  for (samples, encoder) in [
+    (Samples::Refused, ENCODES),
+    (Samples::Empty, ENCODES),
+    (Samples::BrokenOff(1), ENCODES),
+    (Samples::SecondEmpty, ENCODES),
+    (Samples::Spoken, ENCODES_NOTHING),
+  ] {
     let scratch = Scratch::new().await;
     let engine = Engine::new(&scratch, samples, ALERTS, encoder).await;
     let over = engine.spoken(both()).await;
 
-    assert_eq!(over["state"], "done", "{over}");
-    assert_eq!(engine.asked().last(), Some(&asked_whole()));
-    assert_eq!(engine.kept(&over).await, sound());
+    assert_eq!(over["state"], "done", "{samples:?}: {over}");
+    assert_eq!(engine.asked().last(), Some(&asked_whole()), "{samples:?}");
+    assert_eq!(engine.kept(&over).await, sound(), "{samples:?}");
   }
 }
 
 #[tokio::test]
-async fn a_speech_api_that_breaks_off_fails_a_line_with_alerts() {
+async fn a_speech_api_that_breaks_off_a_part_being_heard_fails_the_line() {
   let scratch = Scratch::new().await;
-  let engine = Engine::new(&scratch, Samples::BrokenOff, ALERTS, ENCODES).await;
+  let engine = Engine::new(&scratch, Samples::BrokenOff(PAST_A_SECOND), ALERTS, ENCODES).await;
   let over = engine.spoken(both()).await;
 
   assert_eq!(over["state"], "failed", "{over}");
   assert_eq!(engine.asked().len(), 1);
+}
+
+const PART_ANSWER: Duration = Duration::from_millis(300);
+
+fn quick_parts(hand: &Arc<HandClock>) -> Clocks {
+  Clocks {
+    part_answer: PART_ANSWER,
+    ..long_on(hand)
+  }
+}
+
+#[tokio::test]
+async fn a_part_that_does_not_begin_within_its_clock_leaves_the_line_said_without_its_alerts() {
+  for samples in [Samples::Silent, Samples::Held(1)] {
+    let scratch = Scratch::new().await;
+    let hand = HandClock::new();
+    let engine = Engine::on(&scratch, samples, ALERTS, ENCODES, quick_parts(&hand)).await;
+    let (status, briefing) = engine.ask(both()).await;
+
+    assert_eq!(status, StatusCode::CREATED, "{briefing}");
+
+    // Moved from the first call until the line ends, since when the engine begins each wait is not told. All of it
+    // together stays under the line's own clock.
+    let moving = async {
+      for _ in 0..1_000 {
+        if !engine.asked().is_empty() {
+          hand.advance(PART_ANSWER);
+        }
+
+        tokio::time::sleep(Duration::from_millis(10)).await;
+      }
+    };
+    let over = tokio::select! {
+      over = ended(&engine.routes, briefing["id"].as_i64().expect("an id")) => over,
+      () = moving => panic!("{samples:?}: the line never ended"),
+    };
+
+    assert_eq!(over["state"], "done", "{samples:?}: {over}");
+    assert_eq!(engine.asked(), [(FIRST.to_owned(), "pcm".to_owned()), asked_whole()], "{samples:?}");
+  }
+}
+
+#[tokio::test]
+async fn a_part_being_heard_may_stand_still_past_the_clock_it_begins_in() {
+  let scratch = Scratch::new().await;
+  let hand = HandClock::new();
+  let samples = Samples::Held(PAST_A_SECOND);
+  let engine = Engine::on(&scratch, samples, ALERTS, ENCODES, quick_parts(&hand)).await;
+  let mut events = engine.events.listen();
+  let (status, briefing) = engine.ask(both()).await;
+
+  assert_eq!(status, StatusCode::CREATED, "{briefing}");
+  heard_event(&mut events, "briefing.sounding").await;
+
+  // The pieces sent before the hold are read to their end, so the engine waits on the rest as the clock moves.
+  let alert = Alert::read(&engine.folder.join("done.wav")).expect("the alert reads").beside(&[]);
+  let written = 44 + alert.len() * 2 + PIECE * PAST_A_SECOND / 2 * 2;
+  let mut growing = engine.sound(&briefing).await.into_body().into_data_stream();
+  let mut read = 0;
+
+  while read < written {
+    read += growing.next().await.expect("the sound goes on").expect("bytes").len();
+  }
+
+  tokio::task::yield_now().await;
+  hand.advance(PART_ANSWER * 2);
+  engine.api.gate.add_permits(2);
+
+  let over = ended(&engine.routes, briefing["id"].as_i64().expect("an id")).await;
+
+  assert_eq!(over["state"], "done", "{over}");
+  assert_eq!(
+    engine.asked(),
+    [(FIRST.to_owned(), "pcm".to_owned()), (SECOND.to_owned(), "pcm".to_owned())]
+  );
+}
+
+#[tokio::test]
+async fn a_line_made_again_midway_cuts_its_listener_who_reads_the_whole_sound_anew() {
+  let scratch = Scratch::new().await;
+  let engine = Engine::new(&scratch, Samples::SecondRefused, ALERTS, ENCODES).await;
+  let mut events = engine.events.listen();
+  let (status, briefing) = engine.ask(both()).await;
+  let id = briefing["id"].as_i64().expect("an id");
+  let state = async || call(&engine.routes, "GET", &format!("/briefings/{id}"), None).await.1;
+
+  assert_eq!(status, StatusCode::CREATED, "{briefing}");
+  heard_event(&mut events, "briefing.sounding").await;
+
+  let growing = engine.sound(&briefing).await;
+
+  assert_eq!(growing.status(), StatusCode::OK);
+
+  let mut growing = growing.into_body().into_data_stream();
+
+  assert!(growing.next().await.expect("the first sound").is_ok());
+  engine.api.gate.add_permits(1);
+
+  loop {
+    let piece = growing.next().await.expect("the sound is cut before it ends");
+
+    if piece.is_err() {
+      break;
+    }
+  }
+
+  assert_eq!(state().await["state"], "speaking", "the line is being made again");
+  assert_eq!(engine.sound(&briefing).await.status(), StatusCode::NOT_FOUND);
+
+  engine.api.gate.add_permits(1);
+
+  let over = ended(&engine.routes, id).await;
+
+  assert_eq!(over["state"], "done", "{over}");
+  assert_eq!(engine.asked().last(), Some(&asked_whole()));
+  assert_eq!(engine.kept(&over).await, sound());
+
+  loop {
+    let event = events.recv().await.expect("the event log is open");
+
+    assert_ne!(event.kind, "briefing.sounding", "a line is told sounding once");
+
+    if event.kind == "briefing.ended" {
+      break;
+    }
+  }
 }
 
 #[tokio::test]

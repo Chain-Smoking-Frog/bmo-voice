@@ -69,7 +69,7 @@ fn pages() -> (Vec<u8>, Vec<u8>) {
 }
 
 // Ends once an event of `kind` is heard.
-async fn heard(events: &mut broadcast::Receiver<Event>, kind: &str) -> Event {
+pub(crate) async fn heard(events: &mut broadcast::Receiver<Event>, kind: &str) -> Event {
   loop {
     let event = events.recv().await.expect("the event log is open");
 
