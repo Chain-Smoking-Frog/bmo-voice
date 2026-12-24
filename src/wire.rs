@@ -328,22 +328,17 @@ pub struct VoicePrint {
   pub consented_at: i64,
 }
 
-/// What a hearing stream (`GET /hearing-streams`) is told beside its sound.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(tag = "type", rename_all = "camelCase", deny_unknown_fields)]
-pub enum HearingControl {
-  /// The speaker fell silent the talk's `silenceMs` ago.
-  Pause,
-  /// The speaker speaks again.
-  Resume,
-}
-
 /// What a hearing stream (`GET /hearing-streams`) tells.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum HearingEvent {
+  /// Whether a part is being said: true as one opens; false once every opened part was told or dropped and nobody
+  /// speaks.
+  Speaking { on: bool },
   /// The words so far of the part being said.
   Partial { text: String },
+  /// No part holds any sound before the sample `to`; told while nobody speaks.
+  Quiet { to: u64 },
   /// A part the speaker finished.
   Part {
     /// A number no other part of this service holds.
@@ -358,6 +353,8 @@ pub enum HearingEvent {
     /// The silence between the part told before and this one, in milliseconds; absent from the first.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     after_ms: Option<u64>,
+    /// How long before this event its speaker stopped speaking, in milliseconds.
+    quiet_ms: u64,
     timings: serde_json::Value,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     speaker: Option<Speaker>,

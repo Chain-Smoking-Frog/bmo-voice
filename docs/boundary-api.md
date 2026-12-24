@@ -509,33 +509,42 @@ a written line as it is made.
   it counts for no voice. Where the speaker cannot be told apart at all, the print key is missing or the model is not
   installed, the hearing is answered without `speaker` and `timings.speakerFailed` says why; otherwise `timings.speakerMs`
   is what judging took. Telling a voice apart grants nothing, and the engine answers a key and never a name.
-- **A hearing stream** takes `language` and `talk` as a hearing does, both required, `silenceMs`, the silence after
-  which its caller tells a pause, and `patienceMs`, the pause that ends a part whatever it sounds like, at least
-  `silenceMs` and at most 60000. A call that could not be heard is refused before the upgrade, as a hearing is.
-- **In,** binary messages are the talk's sound, 16 kHz mono 16-bit little-endian, sent on through its pauses; the
-  text messages `{"type":"pause"}`, sent once the speaker has been silent `silenceMs`, and `{"type":"resume"}`, sent
-  when they speak again. Any other text closes the socket. One message holds at most 1 MiB.
-- **A part** is a stretch of the talk the speaker finished, told as `{"type":"part","id","text","from","to","more",
-  "afterMs","timings","speaker"}`, in the order said. At a pause the words are heard and the turn model judges, again
-  every `judge_again_ms` of the pause, whether the speaker is done (「The policy」); the part ends once it is judged
-  ended or the pause lasts `patienceMs`, and a `resume` before that goes on with it. It is cut in the middle of the
-  pause, so no word is split: `from` and `to` are sample numbers of the sound sent, and each part's `to` is the next
-  one's `from`, but for silence before speech. A part said five minutes long is cut where it stands. `more` is true
-  where the pause reached `patienceMs` judged not ended, the part was cut at its length, or the speaker speaks on
-  already. `afterMs` is the silence between the part
-  told before and this one, absent from the first. `id` is never given twice. `text` is put right and `speaker`
-  judged as a hearing's are; a part with no words is not told. `timings` is a hearing's, with `speakerMs` or
-  `speakerFailed` and `settledMs`, from the cut to the telling.
+- **A hearing stream** takes `language` and `talk` as a hearing does, both required, `silenceMs`, the silence of a
+  part's voice at which its pause is judged, and `patienceMs`, the pause that ends a part whatever it sounds like, at
+  least `silenceMs` and at most 60000. A call that could not be heard is refused before the upgrade, as a hearing is,
+  and so is one while the diarizer or the speaker model is not installed (`install.toml`, `live-models` and
+  `speaker-model`), `failed`.
+- **In,** binary messages are the talk's sound, 16 kHz mono 16-bit little-endian, all of it, silence included; one
+  holds at most 1 MiB. A text message is passed over.
+- **Who speaks** is heard by the diarizer every `step_ms` (「The policy」), each voice keeping its number for the talk.
+  A voice that speaks 0.3 s opens a part, from 300 ms before its first word, and the part is its own; while no part is
+  open the latest second of sound is kept. `{"type":"speaking","on"}` is true as a part opens, and false, after the
+  last part, once every opened part was told or dropped and nobody speaks.
+- **A part** is a stretch one voice spoke, told as `{"type":"part","id","text","from","to","more","afterMs",
+  "quietMs","timings","speaker"}`, in the order said. A pause is its voice's silence for `silenceMs`, whatever else
+  sounds. At a pause the words are heard and the turn model judges, again every `judge_again_ms` of the pause, whether
+  the speaker is done (「The policy」); the part ends once it is judged ended or the pause lasts `patienceMs`, and its
+  voice speaking again before that goes on with it. It is cut in the middle of the pause, and no later than another
+  voice's first word in it. Where its voice has paused and another voice has spoken 0.4 s since, it is cut there and
+  the other's part begins. `from` and `to` are sample numbers of the sound sent; a part's `to` is the next one's
+  `from`, but for sound no part holds. A part said five minutes long is cut where it stands. `more` is true where the
+  pause reached `patienceMs` judged not ended, the part was cut at its length, or its voice speaks on already.
+  `afterMs` is the silence between the part told before and this one, absent from the first, and `quietMs` the time
+  since its voice stopped. `id` is never given twice. `text` is put right and `speaker` judged as a hearing's are; a
+  part with no words is not told. `timings` is a hearing's, with `speakerMs` or `speakerFailed` and `settledMs`, from
+  the cut to the telling.
 - **The words so far** are told as `{"type":"partial","text"}`: the part is heard again once `partial_new_ms` of new
   sound stands and no hearing of it is out, after its first two hearings going on from the words last heard. A talk
   whose service cannot go on from words is told no partial, and hears each part whole once it ends.
+- **While nobody speaks,** `{"type":"quiet","to"}` is told every five seconds of sound: no part holds any sound before
+  the sample `to`.
 - **What could not be done** is told as `{"type":"failed","code","reason"}`: a part that could not be heard, which is
-  dropped, or `turn-unjudged`, told once, where the turn model is not installed or does not run, parts then ending
-  at `patienceMs`.
+  dropped; `turn-unjudged`, told once, where the turn model is not installed or does not run, parts then ending at
+  `patienceMs`; or who speaks not being heard, `failed`, after which the socket closes.
 - **The turn model** is run by the service itself, on the last eight seconds of the part; where it is not installed
   (`install.toml`, `turn-model`) no pause is judged.
-- **The card** is held from the talk's first sound until `card_hold_seconds` after its last, so no hearing of the
-  talk waits for one; a talk that names a service asks none.
+- **The card** is held from the talk's first sound until `card_hold_seconds` after its last voice, so no hearing of
+  the talk waits for one; a talk that names a service asks none.
 - **A speech stream that names `service`** is said by that registered service in its voice (「Using a service」).
   The words are made as below, in `language`, else the one they are written in, else that of the voice
   `voiceName` names where one is given; where none of these says it, the script is handed on unconverted. An
@@ -1048,7 +1057,7 @@ reach against a voice of its talk to join it, `min_seconds`, the shortest sound 
 `talk_forget_minutes`, how long a talk nobody spoke in is kept, and `talk_utterances_most`, the most utterances a talk
 keeps to learn from; and `talk`, how a live talk is heard: `partial_new_ms`, the new sound a part's words are heard
 again for, `judge_again_ms`, the time between two judgings of a pause, `card_hold_seconds`, how long the card stays
-held after the last sound, and `early_pause_ms`, `early_probability` and `probability`, the probability of an ended
+held after the last voice, and `early_pause_ms`, `early_probability` and `probability`, the probability of an ended
 turn that ends a part, `early_probability` in a pause shorter than `early_pause_ms` and `probability` in a longer one.
 And `live`, what the diarizer of a live talk is fed: `step_ms`, the new sound between two hearings, `memory_seconds`,
 the latest speech heard again, `voice_memory_seconds`, each voice's latest speech heard again whatever its age, and

@@ -55,7 +55,7 @@ long = 1500
 partial_new_ms = 400
 # How long after one judging of a pause the next is made.
 judge_again_ms = 150
-# How long the card stays held after a talk's last sound.
+# How long the card stays held after a talk's last voice.
 card_hold_seconds = 30
 # A pause shorter than this ends a part at `early_probability` alone, a longer one at `probability`.
 early_pause_ms = 500

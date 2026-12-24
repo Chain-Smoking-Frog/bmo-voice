@@ -1421,9 +1421,6 @@
           }
         ],
         "x-messages": {
-          "in": {
-            "$ref": "#/components/schemas/HearingControl"
-          },
           "out": {
             "$ref": "#/components/schemas/HearingEvent"
           }
@@ -3660,41 +3657,25 @@
         ],
         "description": "Who spoke a sound in a talk (`POST /hearings`). Recognising a voice grants nothing."
       },
-      "HearingControl": {
-        "oneOf": [
-          {
-            "type": "object",
-            "properties": {
-              "type": {
-                "type": "string",
-                "const": "pause"
-              }
-            },
-            "required": [
-              "type"
-            ],
-            "additionalProperties": false,
-            "description": "The speaker fell silent the talk's `silenceMs` ago."
-          },
-          {
-            "type": "object",
-            "properties": {
-              "type": {
-                "type": "string",
-                "const": "resume"
-              }
-            },
-            "required": [
-              "type"
-            ],
-            "additionalProperties": false,
-            "description": "The speaker speaks again."
-          }
-        ],
-        "description": "What a hearing stream (`GET /hearing-streams`) is told beside its sound."
-      },
       "HearingEvent": {
         "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "speaking"
+              },
+              "on": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "type",
+              "on"
+            ],
+            "description": "Whether a part is being said: true as one opens; false once every opened part was told or dropped and nobody\nspeaks."
+          },
           {
             "type": "object",
             "properties": {
@@ -3711,6 +3692,25 @@
               "text"
             ],
             "description": "The words so far of the part being said."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "quiet"
+              },
+              "to": {
+                "type": "integer",
+                "format": "uint64",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "type",
+              "to"
+            ],
+            "description": "No part holds any sound before the sample `to`; told while nobody speaks."
           },
           {
             "type": "object",
@@ -3752,6 +3752,12 @@
                 "minimum": 0,
                 "description": "The silence between the part told before and this one, in milliseconds; absent from the first."
               },
+              "quietMs": {
+                "type": "integer",
+                "format": "uint64",
+                "minimum": 0,
+                "description": "How long before this event its speaker stopped speaking, in milliseconds."
+              },
               "timings": true,
               "speaker": {
                 "anyOf": [
@@ -3771,6 +3777,7 @@
               "from",
               "to",
               "more",
+              "quietMs",
               "timings"
             ],
             "description": "A part the speaker finished."

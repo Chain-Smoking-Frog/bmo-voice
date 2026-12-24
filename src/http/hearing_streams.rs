@@ -24,14 +24,17 @@ use crate::callers;
 use crate::policy::{POLICY, TalkPolicy};
 use crate::speech::api;
 use crate::speech::parts::{Cut, Parts};
+use crate::speech::tracker::{Heard as Voices, Rules};
 use crate::speech::turn;
-use crate::wire::{HearingControl, HearingEvent, Speaker, SpeechKind};
+use crate::wire::{HearingEvent, Speaker, SpeechKind};
 
 /// The longest silence a talk may wait out before a part ends.
 const MOST_PATIENCE_MS: u64 = 60_000;
 /// The most one message of the socket holds.
 const MOST_MESSAGE: usize = 1024 * 1024;
 const PER_MS: u64 = turn::SAMPLE_RATE as u64 / 1_000;
+/// The sound between two tellings that no part holds any before it, while nobody speaks.
+const QUIET_EVERY: u64 = 5_000 * PER_MS;
 
 #[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -74,6 +77,19 @@ pub(super) async fn hearing_streams(
     None => {}
   }
 
+  // A talk's parts are cut by who speaks, which takes both models.
+  let settings = &served.context.settings;
+
+  for (model, file) in [("diarizer", settings.diarizer_file()), ("speaker", settings.speaker_model_file())]
+  {
+    if !file.is_file() {
+      return Err(Refused::failed(format!(
+        "the {model} model is not installed: there is no {}",
+        file.display()
+      )));
+    }
+  }
+
   let upgrade = upgrade.map_err(|why| Refused::bad_request(why.body_text()))?;
 
   Ok(
@@ -110,6 +126,8 @@ type Card<'a> = Shared<BoxFuture<'a, Result<Arc<Granted>, Unheard>>>;
 
 // A hearing answered: where its sound began and ended, and what was heard.
 type Heard<'a> = BoxFuture<'a, (u64, u64, Result<Words, Unheard>)>;
+// A step of the talk answered: its sound, and who spoke in it.
+type Diarized<'a> = BoxFuture<'a, (Vec<i16>, Result<Voices, String>)>;
 // A judging answered: its pause, where its sound ended, and the probability.
 type Judging<'a> = BoxFuture<'a, (u64, u64, Result<f32, String>)>;
 
@@ -126,12 +144,13 @@ struct Settled {
   unfinished: bool,
   words: Result<Words, Unheard>,
   speaker: (Result<Option<Speaker>, String>, u64),
-  /// When its speech began and ended.
-  began: Instant,
-  ended: Instant,
+  /// Where its voice began and ended speaking.
+  began: u64,
+  ended: u64,
   cut_at: Instant,
-  /// How often speech had begun again when it was cut.
-  resumes: u64,
+  owner: u32,
+  /// How many parts its voice had opened when it was cut.
+  opening: u64,
 }
 
 // What the part being said has had heard of it.
@@ -155,10 +174,20 @@ struct Talk<'a> {
   parts: Parts,
   said: Said<'a>,
   card: Option<Card<'a>>,
-  began: Option<Instant>,
-  /// When the pause standing was told.
-  paused: Option<Instant>,
-  resumes: u64,
+  /// Whether a card was asked at the talk's first sound.
+  warmed: bool,
+  /// When a voice was last heard.
+  voiced: tokio::time::Instant,
+  /// The sound still to be a step, and how much sound has come, and when the latest of it did.
+  pending: Vec<i16>,
+  received: u64,
+  arrived: Instant,
+  /// The pause the part's words were last heard at.
+  heard_pause: Option<u64>,
+  /// Whether `speaking` was last told on, and the sound up to which no part holds any was last told.
+  told_speaking: bool,
+  told_quiet: u64,
+  diarizing: FuturesUnordered<Diarized<'a>>,
   hearings: FuturesUnordered<Heard<'a>>,
   judgings: FuturesUnordered<Judging<'a>>,
   cards: FuturesUnordered<Card<'a>>,
@@ -318,62 +347,120 @@ impl<'a> Talk<'a> {
     );
   }
 
-  fn pause(&mut self) {
-    if !self.parts.paused() {
-      return;
-    }
+  fn receive(&mut self, samples: Vec<i16>) {
+    self.received += samples.len() as u64;
+    self.arrived = Instant::now();
+    self.pending.extend(samples);
 
-    self.paused = Some(Instant::now());
-
-    let prefix = self.prefix();
-
-    self.said.last = Some(self.listen(prefix));
-
-    match self.parts.outlasted() {
-      Some(cut) => self.settle(cut),
-      None => self.judge(),
-    }
-  }
-
-  fn hear(&mut self, samples: Vec<i16>) {
-    self.began.get_or_insert_with(Instant::now);
-    // A card refused is asked again by the next hearing, not by the next sound.
-    if self.card.is_none() {
+    // The card is asked at the first sound, so that the first part does not wait for it.
+    if !std::mem::replace(&mut self.warmed, true) {
+      self.voiced = tokio::time::Instant::now();
       self.card();
     }
 
-    match self.parts.hear(samples) {
-      Some(cut) => self.settle(cut),
-      None => {
-        self.judge();
-        self.listen_on();
+    self.diarize();
+  }
+
+  // Who speaks is asked of the next step's sound, one step at a time.
+  fn diarize(&mut self) {
+    let step = (POLICY.live.step_ms * PER_MS) as usize;
+
+    if !self.diarizing.is_empty() || self.pending.len() < step {
+      return;
+    }
+
+    let fresh: Vec<i16> = self.pending.drain(..step).collect();
+    let context = &self.served.context;
+    let talk = self.asked.talk.clone();
+
+    self.diarizing.push(
+      async move {
+        let now = Instant::now();
+        let tracker = context.trackers.of(&talk, Rules::policy(), now);
+        let diarizer = context.settings.diarizer_file();
+        let speaker = context.settings.speaker_model_file();
+        let heard = tracker
+          .lock()
+          .await
+          .hear(
+            &fresh,
+            now,
+            |sound| context.ears.0.voices(diarizer, sound),
+            |sound| context.speakers.embed(speaker.clone(), sound),
+          )
+          .await;
+
+        (fresh, heard)
+      }
+      .boxed(),
+    );
+  }
+
+  fn hear(&mut self, sound: &[i16], heard: &Voices) {
+    if heard.frames.iter().skip(heard.before).any(|voices| !voices.is_empty()) {
+      self.voiced = tokio::time::Instant::now();
+      // A card let go, or refused, is asked again as a voice is heard.
+      self.card();
+    }
+
+    let cuts = self.parts.hear(sound, heard);
+
+    self.follow(cuts);
+    self.diarize();
+  }
+
+  // Settles the parts cut, and hears and judges what the part now open asks for.
+  fn follow(&mut self, cuts: Vec<Cut>) {
+    for cut in cuts {
+      self.settle(cut);
+    }
+
+    let pause = self.parts.pause();
+
+    if pause != self.heard_pause {
+      self.heard_pause = pause;
+      self.said.last = None;
+
+      if pause.is_some() {
+        let prefix = self.prefix();
+
+        self.said.last = Some(self.listen(prefix));
       }
     }
+
+    self.judge();
+    self.listen_on();
   }
 
   // A part cut off is heard to its end and judged for its speaker, and goes out after the parts before it.
   fn settle(&mut self, cut: Cut) {
-    // A part cut at its length stands in no pause, so no hearing of its end is out yet.
+    // The hearing of its own pause serves, unless another voice's words may be in it.
     let hearing = match self.said.last.take() {
-      Some(hearing) => hearing,
-      None => self.hearing(turn::wav(&cut.samples), self.prefix()),
+      Some(hearing) if !cut.mixed && cut.pause == self.heard_pause => hearing,
+      _ => {
+        let prefix = if cut.mixed { None } else { self.prefix() };
+
+        self.hearing(turn::wav(&cut.samples), prefix)
+      }
     };
     let cut_at = Instant::now();
-    let silence = Duration::from_millis(self.asked.silence_ms);
-    let began = self.began.take().unwrap_or(cut_at);
-    // A part cut at its length stands in no pause: it was being said as it was cut.
-    let ended = self.paused.take().and_then(|told| told.checked_sub(silence)).unwrap_or(cut_at);
     let context = &self.served.context;
     let talk = self.asked.talk.clone();
-    let resumes = self.resumes;
     let Cut {
       from,
       to,
       samples,
       unfinished,
+      owner,
+      opening,
+      began,
+      ended,
+      ..
     } = cut;
 
     self.said = Said::default();
+    self.heard_pause = None;
+    self.told_quiet = to;
     self.settling.push_back(
       async move {
         let wav = turn::wav(&samples);
@@ -388,11 +475,39 @@ impl<'a> Talk<'a> {
           began,
           ended,
           cut_at,
-          resumes,
+          owner,
+          opening,
         }
       }
       .boxed(),
     );
+  }
+
+  // How long ago the sample `at` of the sound sent was made, in milliseconds.
+  fn ago(&self, at: u64) -> u64 {
+    self.received.saturating_sub(at) / PER_MS + self.arrived.elapsed().as_millis() as u64
+  }
+
+  // What the talk's state has to tell that it has not: whether a part is being said, and while none is, how far the
+  // sound holds no part.
+  fn news(&mut self) -> Option<HearingEvent> {
+    let on = self.parts.open() || !self.settling.is_empty() || (self.told_speaking && !self.parts.hushed());
+
+    if on != self.told_speaking {
+      self.told_speaking = on;
+
+      return Some(HearingEvent::Speaking { on });
+    }
+
+    if on || !self.parts.hushed() || self.parts.from() < self.told_quiet + QUIET_EVERY {
+      return None;
+    }
+
+    self.told_quiet = self.parts.from();
+
+    Some(HearingEvent::Quiet {
+      to: self.told_quiet,
+    })
   }
 }
 
@@ -421,18 +536,23 @@ async fn talk(mut socket: WebSocket, served: Served, person: Option<i64>, asked:
     parts: Parts::new(policy, asked.silence_ms, asked.patience_ms),
     said: Said::default(),
     card: None,
-    began: None,
-    paused: None,
-    resumes: 0,
+    warmed: false,
+    voiced: tokio::time::Instant::now(),
+    pending: Vec::new(),
+    received: 0,
+    arrived: Instant::now(),
+    heard_pause: None,
+    told_speaking: false,
+    told_quiet: 0,
+    diarizing: FuturesUnordered::new(),
     hearings: FuturesUnordered::new(),
     judgings: FuturesUnordered::new(),
     cards: FuturesUnordered::new(),
     settling: FuturesOrdered::new(),
   };
   let held = Duration::from_secs(policy.card_hold_seconds);
-  let mut last_sound = tokio::time::Instant::now();
   let mut numbered = 0_i64;
-  let mut sent_ended: Option<Instant> = None;
+  let mut sent_ended: Option<u64> = None;
   let mut unjudged = false;
   // The first byte of a sample whose second is still to come.
   let mut half: Option<u8> = None;
@@ -442,8 +562,6 @@ async fn talk(mut socket: WebSocket, served: Served, person: Option<i64>, asked:
       message = socket.recv() => {
         match message {
           Some(Ok(Message::Binary(bytes))) => {
-            last_sound = tokio::time::Instant::now();
-
             let mut sound = half.take().into_iter().collect::<Vec<u8>>();
 
             sound.extend_from_slice(&bytes);
@@ -451,30 +569,30 @@ async fn talk(mut socket: WebSocket, served: Served, person: Option<i64>, asked:
             let (samples, rest) = sound.as_chunks::<2>();
 
             half = rest.first().copied();
-            talk.hear(samples.iter().map(|&sample| i16::from_le_bytes(sample)).collect());
+            talk.receive(samples.iter().map(|&sample| i16::from_le_bytes(sample)).collect());
           }
-          Some(Ok(Message::Text(said))) => match serde_json::from_str(&said) {
-            Ok(HearingControl::Pause) => talk.pause(),
-            Ok(HearingControl::Resume) => {
-              talk.said.last = None;
-              talk.paused = None;
-
-              if talk.parts.resumed() {
-                talk.began = Some(Instant::now());
-                talk.resumes += 1;
-              }
-            }
-            Err(why) => {
-              eprintln!("voice: a hearing stream was told something it does not know: {why}");
-
-              break;
-            }
-          },
-          Some(Ok(Message::Ping(_) | Message::Pong(_))) => {}
+          // Text says nothing the sound does not.
+          Some(Ok(Message::Text(_) | Message::Ping(_) | Message::Pong(_))) => {}
           Some(Ok(Message::Close(_)) | Err(_)) | None => break,
         }
 
         None
+      }
+      Some((sound, heard)) = talk.diarizing.next() => {
+        match heard {
+          Ok(heard) => {
+            talk.hear(&sound, &heard);
+
+            None
+          }
+          // Without who speaks no part can be told from the next.
+          Err(why) => {
+            eprintln!("voice: who speaks in a talk was not heard: {why}");
+            let _ = tell(&mut socket, &HearingEvent::failed("failed", why)).await;
+
+            break;
+          }
+        }
       }
       Some((from, to, heard)) = talk.hearings.next() => {
         if from != talk.parts.from() {
@@ -503,10 +621,9 @@ async fn talk(mut socket: WebSocket, served: Served, person: Option<i64>, asked:
       Some((number, to, judged)) = talk.judgings.next() => {
         match judged {
           Ok(probability) => {
-            match talk.parts.judged(number, to, probability) {
-              Some(cut) => talk.settle(cut),
-              None => talk.judge(),
-            }
+            let cuts = talk.parts.judged(number, to, probability);
+
+            talk.follow(cuts);
             None
           }
           // Unjudged, a part ends at the patience; said once.
@@ -539,7 +656,7 @@ async fn talk(mut socket: WebSocket, served: Served, person: Option<i64>, asked:
 
               let after_ms = sent_ended
                 .replace(settled.ended)
-                .map(|ended| settled.began.saturating_duration_since(ended).as_millis() as u64);
+                .map(|ended| settled.began.saturating_sub(ended) / PER_MS);
 
               numbered = crate::now_ms().max(numbered + 1);
 
@@ -548,8 +665,9 @@ async fn talk(mut socket: WebSocket, served: Served, person: Option<i64>, asked:
                 text,
                 from: settled.from,
                 to: settled.to,
-                more: settled.unfinished || talk.resumes > settled.resumes,
+                more: settled.unfinished || talk.parts.openings(settled.owner) > settled.opening,
                 after_ms,
+                quiet_ms: talk.ago(settled.ended),
                 timings: words.timings,
                 speaker,
               })
@@ -557,7 +675,7 @@ async fn talk(mut socket: WebSocket, served: Served, person: Option<i64>, asked:
           },
         }
       }
-      () = tokio::time::sleep_until(last_sound + held), if talk.card.is_some() => {
+      () = tokio::time::sleep_until(talk.voiced + held), if talk.card.is_some() => {
         // A hearing still out keeps its own hold to its end.
         talk.card = None;
 
@@ -565,10 +683,10 @@ async fn talk(mut socket: WebSocket, served: Served, person: Option<i64>, asked:
       }
     };
 
-    if let Some(event) = event
-      && tell(&mut socket, &event).await.is_err()
-    {
-      break;
+    for event in event.into_iter().chain(std::iter::from_fn(|| talk.news())) {
+      if tell(&mut socket, &event).await.is_err() {
+        return;
+      }
     }
   }
 }

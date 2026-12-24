@@ -1,6 +1,6 @@
-//! The socket a live talk is heard over (`docs/boundary-api.md`, 「Spoken talk」): the words so far while a part is
-//! said, the parts told in order and touching each other, a pause ended by what it sounds like or by its length, and
-//! who may open one.
+//! The socket a live talk is heard over (`docs/boundary-api.md`, 「Spoken talk」): parts opened and ended by who speaks,
+//! the words so far while one is said, a pause ended by what it sounds like or by its length, and who may open one.
+//! A sound here says who speaks by its amplitude, which the stand-in diarizer reads.
 
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -8,7 +8,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use axum::Router;
-use bmo_voice::http::router;
+use bmo_voice::context::Context;
+use bmo_voice::http::{Served, router};
+use bmo_voice::speech::live_models::{Ears, FRAME_SAMPLES, LiveEars, VOICES};
 use bmo_voice::speech::turn::{Judge, Turns};
 use futures_util::future::BoxFuture;
 use futures_util::{SinkExt, StreamExt};
@@ -24,6 +26,7 @@ use super::demands::{self, Answer};
 use super::scratch::Scratch;
 use super::speech_api::{Server, served_on_nodes, speech_server, until};
 use super::speech_services::engine;
+use super::support::lay_onnx_runtime;
 
 type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
@@ -82,34 +85,112 @@ async fn open(at: SocketAddr, path: &str, token: &str, person: Option<&str>) -> 
   }
 }
 
-/// `ms` of sound, sent whole.
-async fn sound(socket: &mut Socket, ms: usize) {
-  socket.send(Message::binary(vec![0_u8; ms * 32])).await.expect("the sound goes");
+const NOBODY: i16 = 0;
+// The two speakers' prints are as unlike as prints can be: the test speaker model answers a sound's first samples.
+const FIRST: i16 = 1_000;
+const SECOND: i16 = -1_000;
+const BOTH: i16 = 3_000;
+
+/// Hears the first speaker in the first channel and the second in the second, by amplitude.
+#[derive(Debug)]
+struct Amplitudes;
+
+impl Ears for Amplitudes {
+  fn voices(
+    &self,
+    _file: PathBuf,
+    samples: Vec<f32>,
+  ) -> BoxFuture<'_, Result<Vec<[bool; VOICES]>, String>> {
+    Box::pin(async move {
+      Ok(
+        samples
+          .chunks(FRAME_SAMPLES)
+          .map(|frame| {
+            let said = (frame[0] * 32_768.0) as i16;
+
+            std::array::from_fn(|channel| match channel {
+              0 => said == FIRST || said == BOTH,
+              1 => said == SECOND || said == BOTH,
+              _ => false,
+            })
+          })
+          .collect(),
+      )
+    })
+  }
+
+  fn sounds(&self, _file: PathBuf, _samples: Vec<f32>) -> BoxFuture<'_, Result<Vec<f32>, String>> {
+    Box::pin(async { Err("no sound is told here".to_owned()) })
+  }
+}
+
+// The speaker model the test model and the diarizer a file the stand-in never reads.
+fn place_models(context: &Context) {
+  lay_onnx_runtime();
+
+  let speaker = context.settings.speaker_model_file();
+  let diarizer = context.settings.diarizer_file();
+
+  for file in [&speaker, &diarizer] {
+    std::fs::create_dir_all(file.parent().expect("a folder")).expect("the folder is made");
+  }
+
+  std::fs::write(diarizer, "a stand-in").expect("the file is placed");
+  std::fs::copy(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/speaker-first-samples.onnx"), speaker)
+    .expect("the model is placed");
+}
+
+/// `ms` of sound saying `who` speaks, sent whole.
+async fn sound(socket: &mut Socket, ms: usize, who: i16) {
+  let samples: Vec<u8> = std::iter::repeat_n(who.to_le_bytes(), ms * 16).flatten().collect();
+
+  socket.send(Message::binary(samples)).await.expect("the sound goes");
 }
 
 async fn tell(socket: &mut Socket, kind: &str) {
   socket.send(Message::text(json!({ "type": kind }).to_string())).await.expect("it goes");
 }
 
-/// The next event of the kind `kind`, those of other kinds passed over.
-async fn next(socket: &mut Socket, kind: &str) -> Value {
+async fn event(socket: &mut Socket) -> Value {
   let read = async {
     loop {
       let message = socket.next().await.expect("the socket stands").expect("a message");
 
       if let Message::Text(said) = message {
-        let event: Value = serde_json::from_str(&said).expect("an event");
-
-        if event["type"] == kind {
-          return event;
-        }
+        return serde_json::from_str(&said).expect("an event");
       }
     }
   };
 
-  tokio::time::timeout(Duration::from_secs(20), read)
-    .await
-    .unwrap_or_else(|_| panic!("no {kind} came"))
+  tokio::time::timeout(Duration::from_secs(20), read).await.expect("an event comes")
+}
+
+/// Every event up to the one that tells nobody speaks any more.
+async fn until_silent(socket: &mut Socket) -> Vec<Value> {
+  let mut events = Vec::new();
+
+  loop {
+    events.push(event(socket).await);
+
+    if events.last() == Some(&json!({ "type": "speaking", "on": false })) {
+      return events;
+    }
+  }
+}
+
+fn of<'a>(events: &'a [Value], kind: &str) -> Vec<&'a Value> {
+  events.iter().filter(|event| event["type"] == kind).collect()
+}
+
+/// The next event of the kind `kind`, those of other kinds passed over.
+async fn next(socket: &mut Socket, kind: &str) -> Value {
+  loop {
+    let event = event(socket).await;
+
+    if event["type"] == kind {
+      return event;
+    }
+  }
 }
 
 // The samples of each WAV the speech server was handed, and its query.
@@ -123,114 +204,167 @@ fn heard(server: &Server) -> Vec<(usize, String)> {
     .collect()
 }
 
-#[tokio::test]
-async fn the_words_come_while_a_part_is_said_and_a_part_judged_finished_ends_at_its_pause() {
-  let scratch = Scratch::new().await;
+struct Stand {
+  server: Arc<Server>,
+  master: Arc<demands::Stand>,
+  engine: SocketAddr,
+  _node: Arc<super::speech_api::ShellNode>,
+}
+
+// The engine with the stand-in ears, speech server and `judge`.
+async fn stand(scratch: &Scratch, judge: Arc<Stub>) -> Stand {
   let server = Arc::new(Server::default());
   let at = speech_server(Arc::clone(&server)).await;
-  let (stand, master) = demands::master(Answer::Granted, vec![]).await;
-  let (mut served, _node) = served_on_nodes(&scratch, at, Some(master), &[]).await;
+  let (master, road) = demands::master(Answer::Granted, vec![]).await;
+  let (mut served, node) = served_on_nodes(scratch, at, Some(road), &[]).await;
+  let context = Arc::get_mut(&mut served.context).expect("nothing else holds it yet");
 
-  Arc::get_mut(&mut served.context).expect("nothing else holds it yet").turns = Turns(stub(0.95, true));
+  context.ears = LiveEars(Arc::new(Amplitudes));
+  context.turns = Turns(judge);
+  place_models(context);
 
-  let engine = serve(router(served)).await;
-  let mut socket = open(engine, STREAM, TOKEN, None).await.expect("the socket opens");
+  Stand {
+    server,
+    master,
+    engine: serve(router(served)).await,
+    _node: node,
+  }
+}
+
+#[tokio::test]
+async fn a_voice_opens_a_part_and_a_pause_judged_finished_ends_it() {
+  let scratch = Scratch::new().await;
+  let stand = stand(&scratch, stub(0.95, true)).await;
+  let mut socket = open(stand.engine, STREAM, TOKEN, None).await.expect("the socket opens");
+
+  // Text says nothing the sound does not.
+  tell(&mut socket, "pause").await;
+  sound(&mut socket, 400, FIRST).await;
+  assert_eq!(event(&mut socket).await, json!({ "type": "speaking", "on": true }));
 
   // The first two hearings of a part hear it afresh, the next goes on from its words.
-  for _ in 0..3 {
-    sound(&mut socket, 500).await;
+  assert_eq!(next(&mut socket, "partial").await["text"], "heard");
+
+  for _ in 0..2 {
+    sound(&mut socket, 400, FIRST).await;
     assert_eq!(next(&mut socket, "partial").await["text"], "heard");
   }
 
-  let asked = heard(&server);
+  let asked = heard(&stand.server);
 
   assert_eq!(asked.len(), 3, "{asked:?}");
   assert!(!asked[0].1.contains("prefix") && !asked[1].1.contains("prefix"), "{asked:?}");
   assert!(asked[2].1.contains("prefix=heard"), "{asked:?}");
 
-  tell(&mut socket, "pause").await;
+  sound(&mut socket, 400, NOBODY).await;
 
-  let part = next(&mut socket, "part").await;
+  let events = until_silent(&mut socket).await;
+  // Nobody speaks only once the part has been told.
+  let part = &events[events.len() - 2];
 
-  // Cut in the middle of the 300 ms of silence before the 1500 ms sent.
+  assert_eq!(part["type"], "part", "{events:?}");
+  // Cut in the middle of the 400 ms the voice had stopped for.
   assert_eq!(
     (&part["from"], &part["to"], &part["more"]),
-    (&json!(0), &json!(21_600), &json!(false)),
+    (&json!(0), &json!(22_400), &json!(false)),
     "{part}"
   );
   assert_eq!(part["text"], "heard");
+  assert!(part["quietMs"].as_u64().is_some_and(|quiet| quiet >= 400), "{part}");
   assert!(part.get("afterMs").is_none(), "{part}");
   assert_eq!(part["timings"]["node"], "node-a", "{part}");
-  assert_eq!(stand.asked.lock().unwrap().len(), 1, "one card holds the whole talk");
-  assert!(stand.given.lock().unwrap().is_empty(), "the card is held between hearings");
+  assert_eq!(stand.master.asked.lock().unwrap().len(), 1, "one card holds the whole talk");
+  assert!(stand.master.given.lock().unwrap().is_empty(), "the card is held between hearings");
 
   drop(socket);
-  until("the card went back with the socket", async || !stand.given.lock().unwrap().is_empty()).await;
+  until("the card went back with the socket", async || {
+    !stand.master.given.lock().unwrap().is_empty()
+  })
+  .await;
 }
 
 #[tokio::test]
-async fn parts_ended_by_the_patience_come_in_order_and_touch() {
+async fn a_part_ends_where_its_voice_stops_while_another_goes_on_in_a_part_of_its_own() {
   let scratch = Scratch::new().await;
-  let server = Arc::new(Server::default());
-  let at = speech_server(Arc::clone(&server)).await;
-  let (_stand, master) = demands::master(Answer::Granted, vec![]).await;
-  let (mut served, _node) = served_on_nodes(&scratch, at, Some(master), &[]).await;
-  let judge = stub(0.1, true);
+  let stand = stand(&scratch, stub(0.1, true)).await;
+  let mut socket = open(stand.engine, STREAM, TOKEN, None).await.expect("the socket opens");
 
-  Arc::get_mut(&mut served.context).expect("nothing else holds it yet").turns = Turns(judge.clone());
+  sound(&mut socket, 800, FIRST).await;
+  sound(&mut socket, 800, BOTH).await;
+  sound(&mut socket, 800, SECOND).await;
+  sound(&mut socket, 1_200, NOBODY).await;
 
-  let engine = serve(router(served)).await;
-  let mut socket = open(engine, STREAM, TOKEN, None).await.expect("the socket opens");
+  let events = until_silent(&mut socket).await;
+  let parts = of(&events, "part");
 
-  for pause in 1..=2 {
-    sound(&mut socket, 500).await;
-    tell(&mut socket, "pause").await;
-    until("the pause is judged", async || *judge.asked.lock().unwrap() == pause).await;
-    sound(&mut socket, 1_000).await;
-    tell(&mut socket, "resume").await;
-  }
+  assert_eq!(of(&events, "speaking").len(), 2, "speech goes on from one part to the next: {events:?}");
+  assert_eq!(parts.len(), 2, "{events:?}");
+  assert_eq!((&parts[0]["from"], &parts[0]["to"]), (&json!(0), &json!(25_600)), "{}", parts[0]);
+  assert_eq!((&parts[1]["from"], &parts[1]["to"]), (&json!(25_600), &json!(48_000)), "{}", parts[1]);
+  // Another voice speaking on says nothing of whether this one had finished.
+  assert_eq!(parts[0]["more"], false);
+  assert_eq!(parts[1]["afterMs"], 0);
+  assert!(parts[1]["id"].as_i64() > parts[0]["id"].as_i64());
 
-  let first = next(&mut socket, "part").await;
-  let second = next(&mut socket, "part").await;
+  // The first part is heard anew from its own sound, not on from the words heard while it was said.
+  let asked = heard(&stand.server);
 
-  assert_eq!((&first["from"], &first["to"]), (&json!(0), &json!(13_600)), "{first}");
-  assert_eq!((&second["from"], &second["to"]), (&json!(13_600), &json!(37_600)), "{second}");
-  assert_eq!((&first["more"], &second["more"]), (&json!(true), &json!(true)));
-  assert!(second["afterMs"].is_u64(), "{second}");
-  assert!(second["id"].as_i64() > first["id"].as_i64());
+  assert!(
+    asked.iter().any(|(samples, query)| *samples == 25_600 && !query.contains("prefix")),
+    "{asked:?}"
+  );
+}
+
+#[tokio::test]
+async fn sound_nobody_speaks_in_is_heard_by_no_transcriber_and_is_told_quiet() {
+  let scratch = Scratch::new().await;
+  let stand = stand(&scratch, stub(0.95, true)).await;
+  let mut socket = open(stand.engine, STREAM, TOKEN, None).await.expect("the socket opens");
+
+  sound(&mut socket, 6_400, NOBODY).await;
+
+  // Five seconds of it, up to the second still kept.
+  assert_eq!(event(&mut socket).await, json!({ "type": "quiet", "to": 80_000 }));
+  assert!(heard(&stand.server).is_empty());
 }
 
 #[tokio::test]
 async fn a_judgement_of_a_pause_the_speaker_ended_cuts_nothing() {
   let scratch = Scratch::new().await;
-  let server = Arc::new(Server::default());
-  let at = speech_server(Arc::clone(&server)).await;
-  let (_stand, master) = demands::master(Answer::Granted, vec![]).await;
-  let (mut served, _node) = served_on_nodes(&scratch, at, Some(master), &[]).await;
   let judge = stub(0.95, false);
+  let stand = stand(&scratch, judge.clone()).await;
+  let mut socket = open(stand.engine, STREAM, TOKEN, None).await.expect("the socket opens");
 
-  Arc::get_mut(&mut served.context).expect("nothing else holds it yet").turns = Turns(judge.clone());
-
-  let engine = serve(router(served)).await;
-  let mut socket = open(engine, STREAM, TOKEN, None).await.expect("the socket opens");
-
-  sound(&mut socket, 500).await;
-  tell(&mut socket, "pause").await;
+  sound(&mut socket, 400, FIRST).await;
+  sound(&mut socket, 400, NOBODY).await;
   until("the pause is judged", async || *judge.asked.lock().unwrap() == 1).await;
-  next(&mut socket, "partial").await;
-  tell(&mut socket, "resume").await;
-  sound(&mut socket, 500).await;
+  sound(&mut socket, 400, FIRST).await;
   until("the speech after the pause is heard", async || {
-    heard(&server).iter().any(|(samples, _)| *samples == 16_000)
+    heard(&stand.server).iter().any(|(samples, _)| *samples == 19_200)
   })
   .await;
   judge.open.add_permits(1);
-  tell(&mut socket, "pause").await;
+  sound(&mut socket, 400, NOBODY).await;
 
   let part = next(&mut socket, "part").await;
 
-  // The second pause's own cut, not the first's at 5600.
-  assert_eq!((&part["from"], &part["to"]), (&json!(0), &json!(13_600)), "{part}");
+  // The second pause's own cut, not the first's.
+  assert_eq!((&part["from"], &part["to"]), (&json!(0), &json!(22_400)), "{part}");
+}
+
+#[tokio::test]
+async fn a_talk_is_refused_before_the_upgrade_where_the_diarizer_is_missing() {
+  let scratch = Scratch::new().await;
+  let at = speech_server(Arc::new(Server::default())).await;
+  let (_master, road) = demands::master(Answer::Granted, vec![]).await;
+  let (served, _node) = served_on_nodes(&scratch, at, Some(road), &[]).await;
+
+  place_models(&served.context);
+  std::fs::remove_file(served.context.settings.diarizer_file()).expect("the diarizer is taken away");
+
+  let engine = serve(router(served)).await;
+
+  assert_eq!(open(engine, STREAM, TOKEN, None).await.err(), Some(500));
 }
 
 #[tokio::test]
@@ -245,7 +379,16 @@ async fn a_socket_opens_only_for_the_token_and_a_service_the_person_may_use_and_
               "model": "model-h" }),
     )
     .await;
-  let at = serve(engine.routes.clone()).await;
+  let mut context = (*engine.context).clone();
+
+  context.ears = LiveEars(Arc::new(Amplitudes));
+  place_models(&context);
+
+  let served = Served {
+    context: Arc::new(context),
+    ..engine.served.clone()
+  };
+  let at = serve(router(served)).await;
   let path = format!("{STREAM}&service={own}");
 
   assert_eq!(open(at, &path, "", Some("7")).await.err(), Some(401));
@@ -257,24 +400,18 @@ async fn a_socket_opens_only_for_the_token_and_a_service_the_person_may_use_and_
 
   let mut socket = open(at, &path, TOKEN, Some("7")).await.expect("its owner opens it");
 
-  sound(&mut socket, 500).await;
-  tell(&mut socket, "pause").await;
+  sound(&mut socket, 400, FIRST).await;
+  sound(&mut socket, 400, NOBODY).await;
   // With the service's own judge and no model installed, only the patience ends a part.
   assert_eq!(next(&mut socket, "failed").await["code"], "turn-unjudged");
-  sound(&mut socket, 1_000).await;
+  sound(&mut socket, 800, NOBODY).await;
 
-  loop {
-    let Message::Text(said) = socket.next().await.expect("the socket stands").expect("a message") else {
-      continue;
-    };
-    let event: Value = serde_json::from_str(&said).expect("an event");
+  let events = until_silent(&mut socket).await;
 
-    assert_ne!(event["type"], "partial", "{event}");
+  assert!(of(&events, "partial").is_empty(), "{events:?}");
 
-    if event["type"] == "part" {
-      assert_eq!((&event["text"], &event["more"]), (&json!("model-h no key"), &json!(false)), "{event}");
-      assert_eq!(event["timings"]["service"], own, "{event}");
-      break;
-    }
-  }
+  let part = of(&events, "part")[0];
+
+  assert_eq!((&part["text"], &part["more"]), (&json!("model-h no key"), &json!(false)), "{part}");
+  assert_eq!(part["timings"]["service"], own, "{part}");
 }

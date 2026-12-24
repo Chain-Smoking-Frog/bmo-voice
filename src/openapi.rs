@@ -13,12 +13,11 @@ use crate::mcp::{ENTRY, MCP, PLUGIN, generator, tools};
 use crate::speech::services::{BAD_ANSWER, KEY_REFUSED, OVER_LIMIT, REFUSED, SLOW, UNREACHABLE};
 use crate::wire::{
   AccountCounts, AccountRemoved, Briefing, BriefingLine, BriefingQuery, BriefingStop, Encoding, Event,
-  EventQuery, Health, Hearing, HearingControl, HearingCorrection, HearingEvent, ModelList, NewBriefing,
-  NewEncoding, NewHearingCorrection, NewLearning, NewScriptReading, NewSpeech, NewSpeechService,
-  NewSpeechStream, NewSpokenConversion, NewSynthesis, NewTranscription, NewVoiceName, Page, ScriptReading,
-  SpeechProvider, SpeechService, SpeechServiceChange, SpeechServiceQuery, SpeechServiceTest,
-  SpeechServiceTested, SpokenConversion, Synthesis, Transcription, Voice, VoiceName, VoicePrint,
-  VoiceServer, WireError,
+  EventQuery, Health, Hearing, HearingCorrection, HearingEvent, ModelList, NewBriefing, NewEncoding,
+  NewHearingCorrection, NewLearning, NewScriptReading, NewSpeech, NewSpeechService, NewSpeechStream,
+  NewSpokenConversion, NewSynthesis, NewTranscription, NewVoiceName, Page, ScriptReading, SpeechProvider,
+  SpeechService, SpeechServiceChange, SpeechServiceQuery, SpeechServiceTest, SpeechServiceTested,
+  SpokenConversion, Synthesis, Transcription, Voice, VoiceName, VoicePrint, VoiceServer, WireError,
 };
 
 /// Where the schemas the routes refer to stand in the document.
@@ -735,7 +734,6 @@ pub fn openapi() -> Value {
   );
 
   stream["x-messages"] = json!({
-    "in": generator.subschema_for::<HearingControl>(),
     "out": generator.subschema_for::<HearingEvent>(),
   });
   path("/hearing-streams", "get", stream);

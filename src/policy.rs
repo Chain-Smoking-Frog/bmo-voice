@@ -35,7 +35,7 @@ pub struct TalkPolicy {
   pub partial_new_ms: u64,
   /// How many milliseconds after one judging of a pause the next is made.
   pub judge_again_ms: u64,
-  /// How long the card stays held after a talk's last sound.
+  /// How long the card stays held after a talk's last voice.
   pub card_hold_seconds: u64,
   /// The pause, in milliseconds, below which a part ends at `early_probability` alone.
   pub early_pause_ms: u64,
