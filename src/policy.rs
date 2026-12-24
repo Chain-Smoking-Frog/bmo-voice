@@ -132,8 +132,6 @@ pub struct ClockSpans {
   pub node_answer_seconds: u64,
   /// How long a speech API may take to answer a line's first sound, and each piece after it.
   pub speech_answer_seconds: u64,
-  /// How long a speech API may take to begin a part of a line with alerts before the line is said without them.
-  pub part_answer_seconds: u64,
   /// How long a registered speech service may take to answer a call, and each piece of its sound after it.
   pub service_answer_seconds: u64,
   /// How long a line whose name table did not answer waits after its first try that failed, doubled after each one

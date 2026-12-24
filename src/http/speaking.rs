@@ -405,8 +405,8 @@ async fn heard_on(
 // WAV grows that readers follow, and the line's OGG is made at its place from the whole of it. An alert opening the
 // line waits until the speech after it tells how loud it is, a second of it at most, and takes that loudness; a later
 // one takes that of the speech before it. What is joined rises and falls at the joins.
-// A part that never begins to sound leaves the line to be said without its alerts, and one that breaks off as it is
-// heard fails the line.
+// A part that never begins to sound, or is answered in another form, leaves the line to be said without its alerts,
+// and one that breaks off as it is heard fails the line.
 async fn speak_with_alerts(
   context: &Context,
   events: &Events,
@@ -419,7 +419,6 @@ async fn speak_with_alerts(
   let asked = std::time::Instant::now();
   let failed = |why: std::io::Error| Unjoined::Failed(unwritten(why));
   let unbegun = |why: api::Unspoken| Unjoined::Alone(why.why);
-  let beginning = context.clocks.of_parts();
   let header =
     speech_services::endless_wav().map_err(|why| Unjoined::Failed(format!("no WAV was begun: {why}")))?;
   let mut growing: Option<Sounding> = None;
@@ -435,7 +434,7 @@ async fn speak_with_alerts(
     }
 
     let mut answering = api::speak(
-      &beginning,
+      &context.clocks,
       &speech.address,
       key.as_deref(),
       &api::Line {
@@ -448,21 +447,15 @@ async fn speak_with_alerts(
     )
     .await
     .map_err(unbegun)?;
-    let mut piece = std::mem::take(&mut answering.first);
-
-    // A sound file taken for bare samples would be heard as noise.
-    if piece.starts_with(b"OggS") || piece.starts_with(b"RIFF") {
-      return Err(Unjoined::Alone(format!(
-        "the speech API at {} answered no bare samples",
-        speech.address
-      )));
-    }
+    let mut piece = answering.opening_samples(&context.clocks).await.map_err(unbegun)?;
 
     let sound = match &mut growing {
       Some(sound) => sound,
       None => {
         while !part.alerts.is_empty() && piece.len() < SECOND && !alerts::settled(&samples_of(&piece)) {
-          let Some(bytes) = answering.next(&beginning).await.map_err(unbegun)? else { break };
+          let Some(bytes) = answering.next(&context.clocks).await.map_err(unbegun)? else {
+            break;
+          };
 
           piece.extend_from_slice(&bytes);
         }

@@ -192,16 +192,14 @@ flowchart TD
 
 ### The clocks
 
-Three clocks end a synthesis that nothing else would end, a fourth a call of a registered speech service, and a fifth the
-making of a line with its alerts. Their spans are the policy's (「The policy」), as is
+Three clocks end a synthesis that nothing else would end, and a fourth a call of a registered speech service. Their spans are the policy's (「The policy」), as is
 `node_answer_seconds`, 60, within which each call made to reach a voice node answers: the node service's target for
 it, and each command on the node's shell (「The speech API」, 「Voice servers」).
 
 | Clock | Span | What it bounds | `failure` |
 |---|---|---|---|
 | the caller's | `caller_gone_seconds`, 120 | a synthesis taken in through `POST /syntheses` that its caller has not read for the span | its caller has gone, not having read it for the span |
-| the speech answer's | `speech_answer_seconds`, 600 | a call of a speech API to its first sound, and each piece of the sound after it | the API's address, and that it did not answer within the span |
-| a part's | `part_answer_seconds`, 30 | a call of a speech API for one part of a line with alerts to its first sound, and each piece of the speech an alert opening the line waits for, a second at most; a part being heard stands on the speech answer's | none; the line is said without its alerts (「Briefings」) |
+| the speech answer's | `speech_answer_seconds`, 600 | a call of a speech API to its first sound, and each piece of the sound after it, for a whole line and for each part of a line with alerts alike | the API's address, and that it did not answer within the span; none for a part that never begins to be heard, whose line is said without its alerts (「Briefings」) |
 | a registered service's | `service_answer_seconds`, 10 | a call of a registered speech service to its words or first sound, and each piece of the sound after it (「Using a service」) | none; it ends a call, answered 502 `service-slow` |
 | the name table's tries | `names_first_wait_seconds`, 5, doubled up to `names_longest_wait_seconds`, 300, over `names_tries`, 10 | a line whose voice name table did not answer when it was converted: the wait after each try that failed and how many tries fail before the line does (「How the engine derives the spoken words」) | that its spoken words could not be converted after so many tries, and why the last one failed |
 
@@ -428,10 +426,16 @@ any other way.
     alone is said without its alerts.
   - A line no alert is left in is made and kept exactly as one that asked none.
   - A line that cannot be made with its alerts is made again whole without them, which the journal tells: one a part
-    of which never begins to be heard, whatever the cause, its speech API refusing it, breaking off before then or
-    passing the part's clock (「The clocks」) among them, and one whose encoder fails. Where an earlier part was already being heard, its reader is cut and reads
-    the sound again (「Hearing a line while it is made」). A speech API that breaks off a part being heard fails the
-    line, as it does any line.
+    of which never begins to be heard, whatever the cause, its speech API refusing it, answering it in another form
+    than bare samples (「A speech API」), breaking off before then or passing the speech answer's clock (「The clocks」)
+    among them, and one whose encoder fails. Where an earlier part was already being heard, its reader is cut and
+    reads the sound again (「Hearing a line while it is made」). A speech API that breaks off a part being heard fails
+    the line, as it does any line.
+  - Each part is waited for as long as a whole line is, on the speech answer's clock, and so is each piece of the
+    speech an alert opening the line waits for. A speech server answers nothing until it holds a card and its first
+    sound stands, so a part queued for a card and a server that will never answer look the same from outside: a
+    shorter clock would give up a part whose turn is coming and queue the whole line anew, and the line may therefore
+    stand silent before a part while a card is awaited.
   - A line a registered service says, and one a restart takes up again, are said without alerts.
 - **A key makes a briefing once,** as it does a synthesis (「Syntheses」): the key is its synthesis's, and a `POST`
   naming a key the synthesis of a briefing holds, not yet `failed`, is answered 200 with that briefing. A key a
@@ -878,6 +882,13 @@ The address, the model, the voice and the key's file are the voice's own (`docs/
 any API of this shape serves. The key, where one is named, goes as the bearer. A non-2xx answer fails the line with
 the address, the status and the start of the body; the synthesis asks no card for such a line.
 
+A part of a line with alerts is asked as bare samples, which name themselves by no header of their own, so its answer
+is held to them before any of it is heard: by its `Content-Type`, and by its first 16 bytes, or all of a shorter
+answer, waited for however they are cut. It is refused where the type is a text's, JSON's or an encoded sound's
+(`audio/` `mpeg`, `mp3`, `aac`, `mp4`, `webm`, `ogg`, `opus`, `flac`), and, whatever the type, where the bytes open an
+Ogg, WAV or FLAC file, an MP3's tags or an MPEG Layer III frame, or are all UTF-8 text. A type that is missing or none
+of these decides nothing. A speech stream's `pcm` is handed on unchecked.
+
 The speech server is the one `[speech_server]` names, called on a voice node through that node's shell (「The speech
 API」).
 
@@ -1111,7 +1122,7 @@ asked to speak with; `engines`, the engines a served voice may belong to (`opena
 `token_prefix`, what every token the voice makes as a credential opens with (`sk-bmo-`, 「Tokens」); and `clocks`, the
 spans of the clocks that end a synthesis (「Syntheses」, 「The clocks」) or a transcription (「Transcriptions」) and of each
 call to a voice node: `caller_gone_seconds`, `transcription_seconds`, `node_answer_seconds`,
-`speech_answer_seconds`, `part_answer_seconds`, `service_answer_seconds`, and the name table's `names_first_wait_seconds`, `names_longest_wait_seconds` and
+`speech_answer_seconds`, `service_answer_seconds`, and the name table's `names_first_wait_seconds`, `names_longest_wait_seconds` and
 `names_tries`; and `speakers`, how speakers are told apart: the `model` the embeddings come from, the cosine `threshold` and
 `margin` a speaker must clear to be taken for a registered person, `talk_threshold`, the cosine an utterance must
 reach against a voice of its talk to join it, `min_seconds`, the shortest sound that is judged,

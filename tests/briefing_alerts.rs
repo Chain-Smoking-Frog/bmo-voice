@@ -9,11 +9,11 @@ use std::time::Duration;
 
 use axum::body::Body;
 use axum::extract::State;
-use axum::http::{Request, StatusCode};
+use axum::http::{HeaderValue, Request, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use axum::{Json, Router};
-use bmo_voice::context::{Clocks, Context};
+use bmo_voice::context::{Clock, Clocks, Context};
 use bmo_voice::events::Events;
 use bmo_voice::http::{Served, router};
 use bmo_voice::speech::alerts::{Alert, RATE, samples_of};
@@ -27,7 +27,7 @@ use super::briefings::{TOKEN, call, ended, served_with};
 use super::scratch::Scratch;
 use super::sounding::heard as heard_event;
 use super::speech_road::{NAMED, declaration, sound, voice};
-use super::synthesis_clocks::{HandClock, long_on};
+use super::synthesis_clocks::HandClock;
 
 const FIRST: &str = "세개를 고쳤습니다.";
 const SECOND: &str = "배포할까요?";
@@ -62,10 +62,26 @@ enum Samples {
   SecondEmpty,
   /// The first part spoken; the second refused, and the whole line answered, each once the test opens the gate.
   SecondRefused,
+  /// The first part spoken, and the second only once the test opens the gate.
+  SecondHeld,
+  /// The part of this number answered in another form, and every other spoken.
+  Other(usize, Form),
+  /// This text answered for every part, and nothing after it.
+  Said(&'static str),
+  /// Spoken, each part's speech opening on these samples.
+  Opening(&'static [i16]),
+}
+
+/// An answer that is no bare samples: the type it names, where it names one, and the pieces it opens in, which the
+/// samples of a part follow.
+#[derive(Clone, Copy, Debug)]
+struct Form {
+  kind: Option<&'static str>,
+  opening: &'static [&'static [u8]],
 }
 
 struct Api {
-  samples: Samples,
+  samples: Mutex<Samples>,
   asked: Mutex<Vec<Value>>,
   gate: Semaphore,
 }
@@ -94,11 +110,39 @@ fn bytes(samples: &[i16]) -> Vec<u8> {
   samples.iter().flat_map(|sample| sample.to_le_bytes()).collect()
 }
 
+/// A part whose speech opens on these samples.
+fn opening(first: &[i16], words: &str) -> Vec<i16> {
+  [first, &said(words)].concat()
+}
+
+/// An answer in another form, each piece of its opening sent once the stream waits.
+fn other(form: Form, samples: Vec<Vec<u8>>) -> Response {
+  let pieces = form.opening.iter().map(|piece| piece.to_vec()).chain(samples);
+  let sent = futures_util::stream::iter(pieces).then(async |piece| {
+    tokio::time::sleep(Duration::from_millis(1)).await;
+
+    Ok::<_, std::io::Error>(piece)
+  });
+  let mut answer = Response::new(Body::from_stream(sent));
+
+  if let Some(kind) = form.kind {
+    answer.headers_mut().insert("content-type", HeaderValue::from_static(kind));
+  }
+
+  answer
+}
+
 async fn speech(State(api): State<Arc<Api>>, Json(body): Json<Value>) -> Response {
-  api.asked.lock().unwrap().push(body.clone());
+  let samples = *api.samples.lock().unwrap();
+  let nth = {
+    let mut asked = api.asked.lock().unwrap();
+
+    asked.push(body.clone());
+    asked.len()
+  };
 
   if body["response_format"] == "opus" {
-    if matches!(api.samples, Samples::SecondRefused) {
+    if matches!(samples, Samples::SecondRefused) {
       api.opened().await;
     }
 
@@ -106,24 +150,41 @@ async fn speech(State(api): State<Arc<Api>>, Json(body): Json<Value>) -> Respons
   }
 
   let words = body["input"].as_str().expect("the words");
-  let spoken = if matches!(api.samples, Samples::Rising) { rising() } else { said(words) };
+  let spoken = match samples {
+    Samples::Rising => rising(),
+    Samples::Opening(first) => opening(first, words),
+    _ => said(words),
+  };
   let mut pieces = bytes(&spoken).chunks(PIECE).map(<[u8]>::to_vec).collect::<Vec<_>>();
 
-  let rest = match api.samples {
+  let rest = match samples {
     Samples::Refused => return (StatusCode::BAD_REQUEST, "opus alone").into_response(),
     Samples::SecondRefused if words == SECOND => {
       api.opened().await;
 
       return (StatusCode::BAD_REQUEST, "opus alone").into_response();
     }
+    Samples::SecondHeld if nth == 2 => {
+      api.opened().await;
+
+      vec![]
+    }
+    Samples::Other(part, form) if nth == part => return other(form, pieces),
     Samples::Silent => std::future::pending().await,
     Samples::Empty => return ().into_response(),
+    Samples::Said(text) => return Response::new(Body::from(text)),
     Samples::SecondEmpty if words == SECOND => return ().into_response(),
     Samples::BrokenOff(after) | Samples::Held(after) => pieces.split_off(after),
-    Samples::Spoken | Samples::Rising | Samples::SecondEmpty | Samples::SecondRefused => vec![],
+    Samples::Spoken
+    | Samples::Rising
+    | Samples::Opening(_)
+    | Samples::SecondEmpty
+    | Samples::SecondRefused
+    | Samples::SecondHeld
+    | Samples::Other(..) => vec![],
   };
   let then = async move {
-    match api.samples {
+    match samples {
       // The pieces before it are sent once the stream waits.
       Samples::BrokenOff(_) => {
         tokio::task::yield_now().await;
@@ -162,7 +223,7 @@ impl Engine {
 
   async fn on(scratch: &Scratch, samples: Samples, table: &str, encoder: &str, clocks: Clocks) -> Self {
     let api = Arc::new(Api {
-      samples,
+      samples: Mutex::new(samples),
       asked: Mutex::default(),
       gate: Semaphore::new(0),
     });
@@ -208,6 +269,12 @@ impl Engine {
       syntheses,
       root: scratch.root.clone(),
     }
+  }
+
+  /// The stand-in speech API answering this way from now on, with nothing asked of it yet.
+  fn answers(&self, samples: Samples) {
+    *self.api.samples.lock().unwrap() = samples;
+    self.api.asked.lock().unwrap().clear();
   }
 
   async fn ask(&self, alerts: Value) -> (StatusCode, Value) {
@@ -634,6 +701,72 @@ async fn a_line_that_cannot_be_joined_is_said_without_its_alerts() {
   }
 }
 
+const OTHER_FORMS: [Form; 11] = [
+  // An MPEG-1 Layer III frame's head: 128 kbit/s at 44.1 kHz.
+  form(&[b"\xff\xfb\x90\x64"]),
+  form(&[b"ID3\x04\x00\x00\x00\x00\x00\x00"]),
+  form(&[b"fLaC\x00\x00\x00\x22"]),
+  form(&[b"OggS\x00\x02"]),
+  form(&[b"Og", b"gS\x00\x02"]),
+  form(&[b"RI", b"FF\x24\x00\x00\x00WAVE"]),
+  form(&[br#"{"error":{"message":"no such voice"}}"#]),
+  form(&[b"{\n\t\"error\": ", b"\"no such voice\"\n}"]),
+  // The sixteenth byte cuts a letter in two.
+  form(&["그런 목소리가 없습니다.".as_bytes()]),
+  Form {
+    kind: Some("Audio/MPEG; rate=24000"),
+    opening: &[],
+  },
+  Form {
+    kind: Some("application/json"),
+    opening: &[],
+  },
+];
+
+const fn form(opening: &'static [&'static [u8]]) -> Form {
+  Form {
+    kind: None,
+    opening,
+  }
+}
+
+#[tokio::test]
+async fn an_answer_in_another_form_than_bare_samples_is_never_heard() {
+  let scratch = Scratch::new().await;
+  let engine = Engine::new(&scratch, Samples::Spoken, ALERTS, ENCODES).await;
+  let forms = OTHER_FORMS.into_iter().flat_map(|form| [1, 2].map(|part| Samples::Other(part, form)));
+  let mut heard = vec![];
+
+  for samples in forms.chain([Samples::Said("no voice")]) {
+    engine.answers(samples);
+
+    let over = engine.spoken(both()).await;
+
+    if over["state"] != "done" || engine.asked().last() != Some(&asked_whole()) {
+      heard.push(samples);
+    }
+  }
+
+  assert!(heard.is_empty(), "{heard:#?}");
+}
+
+#[tokio::test]
+async fn speech_that_opens_near_silence_is_joined_with_its_alerts() {
+  let scratch = Scratch::new().await;
+  let engine = Engine::new(&scratch, Samples::Spoken, ALERTS, ENCODES).await;
+
+  for first in [&[-1, 0][..], &[0; 16], &[1; 16]] {
+    engine.answers(Samples::Opening(first));
+
+    let over = engine.spoken(json!([{ "sound": "done", "at": 0 }])).await;
+    let speech = opening(first, WRITTEN);
+    let alert = Alert::read(&engine.folder.join("done.wav")).expect("the alert reads").beside(&speech);
+
+    assert_eq!(over["state"], "done", "{first:?}: {over}");
+    assert_joined(&engine.handed(&over), &[alert, speech]);
+  }
+}
+
 #[tokio::test]
 async fn a_speech_api_that_breaks_off_a_part_being_heard_fails_the_line() {
   let scratch = Scratch::new().await;
@@ -644,31 +777,69 @@ async fn a_speech_api_that_breaks_off_a_part_being_heard_fails_the_line() {
   assert_eq!(engine.asked().len(), 1);
 }
 
-const PART_ANSWER: Duration = Duration::from_millis(300);
-
-fn quick_parts(hand: &Arc<HandClock>) -> Clocks {
+/// The policy's own clocks, counted on `hand`.
+fn policy_on(hand: &Arc<HandClock>) -> Clocks {
   Clocks {
-    part_answer: PART_ANSWER,
-    ..long_on(hand)
+    clock: Arc::clone(hand) as Arc<dyn Clock>,
+    ..Clocks::default()
   }
 }
 
 #[tokio::test]
-async fn a_part_that_does_not_begin_within_its_clock_leaves_the_line_said_without_its_alerts() {
-  for samples in [Samples::Silent, Samples::Held(1)] {
+async fn a_part_that_comes_late_is_waited_for_and_keeps_its_alerts() {
+  for (samples, parts, gates) in [(Samples::SecondHeld, 2, 1), (Samples::Held(1), 1, 2)] {
     let scratch = Scratch::new().await;
     let hand = HandClock::new();
-    let engine = Engine::on(&scratch, samples, ALERTS, ENCODES, quick_parts(&hand)).await;
+    let engine = Engine::on(&scratch, samples, ALERTS, ENCODES, policy_on(&hand)).await;
     let (status, briefing) = engine.ask(both()).await;
 
     assert_eq!(status, StatusCode::CREATED, "{briefing}");
 
-    // Moved from the first call until the line ends, since when the engine begins each wait is not told. All of it
-    // together stays under the line's own clock.
+    let asked = async {
+      while engine.asked().len() < parts {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+      }
+    };
+
+    tokio::time::timeout(Duration::from_secs(10), asked)
+      .await
+      .expect("the part is asked for");
+
+    // Moved more than once, since when the engine begins to wait for a piece is not told.
+    for _ in 0..5 {
+      hand.advance(Duration::from_secs(31));
+      tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+
+    engine.api.gate.add_permits(gates);
+
+    let over = ended(&engine.routes, briefing["id"].as_i64().expect("an id")).await;
+
+    assert_eq!(over["state"], "done", "{samples:?}: {over}");
+    assert_eq!(
+      engine.asked(),
+      [(FIRST.to_owned(), "pcm".to_owned()), (SECOND.to_owned(), "pcm".to_owned())],
+      "{samples:?}"
+    );
+  }
+}
+
+#[tokio::test]
+async fn a_part_that_never_begins_leaves_the_line_said_without_its_alerts_once_the_clock_runs_out() {
+  for samples in [Samples::Silent, Samples::Held(1)] {
+    let scratch = Scratch::new().await;
+    let hand = HandClock::new();
+    let engine = Engine::on(&scratch, samples, ALERTS, ENCODES, policy_on(&hand)).await;
+    let (status, briefing) = engine.ask(both()).await;
+
+    assert_eq!(status, StatusCode::CREATED, "{briefing}");
+
+    // Moved only while bare samples are what was asked last, a tenth of the clock at a time, so the call of the whole
+    // line after them keeps its own.
     let moving = async {
       for _ in 0..1_000 {
-        if !engine.asked().is_empty() {
-          hand.advance(PART_ANSWER);
+        if engine.asked().last().is_some_and(|(_, format)| format == "pcm") {
+          hand.advance(Clocks::default().speech_answer / 10);
         }
 
         tokio::time::sleep(Duration::from_millis(10)).await;
@@ -682,42 +853,6 @@ async fn a_part_that_does_not_begin_within_its_clock_leaves_the_line_said_withou
     assert_eq!(over["state"], "done", "{samples:?}: {over}");
     assert_eq!(engine.asked(), [(FIRST.to_owned(), "pcm".to_owned()), asked_whole()], "{samples:?}");
   }
-}
-
-#[tokio::test]
-async fn a_part_being_heard_may_stand_still_past_the_clock_it_begins_in() {
-  let scratch = Scratch::new().await;
-  let hand = HandClock::new();
-  let samples = Samples::Held(PAST_A_SECOND);
-  let engine = Engine::on(&scratch, samples, ALERTS, ENCODES, quick_parts(&hand)).await;
-  let mut events = engine.events.listen();
-  let (status, briefing) = engine.ask(both()).await;
-
-  assert_eq!(status, StatusCode::CREATED, "{briefing}");
-  heard_event(&mut events, "briefing.sounding").await;
-
-  // The pieces sent before the hold are read up to the end the part may fade over, so the engine waits on the rest as the clock moves.
-  let alert = Alert::read(&engine.folder.join("done.wav")).expect("the alert reads").beside(&[]);
-  let fade = RATE as usize / 200;
-  let written = 44 + alert.len() * 2 + PIECE * PAST_A_SECOND / 2 * 2 - fade * 2;
-  let mut growing = engine.sound(&briefing).await.into_body().into_data_stream();
-  let mut read = 0;
-
-  while read < written {
-    read += growing.next().await.expect("the sound goes on").expect("bytes").len();
-  }
-
-  tokio::task::yield_now().await;
-  hand.advance(PART_ANSWER * 2);
-  engine.api.gate.add_permits(2);
-
-  let over = ended(&engine.routes, briefing["id"].as_i64().expect("an id")).await;
-
-  assert_eq!(over["state"], "done", "{over}");
-  assert_eq!(
-    engine.asked(),
-    [(FIRST.to_owned(), "pcm".to_owned()), (SECOND.to_owned(), "pcm".to_owned())]
-  );
 }
 
 #[tokio::test]

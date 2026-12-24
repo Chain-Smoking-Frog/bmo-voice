@@ -23,6 +23,25 @@ pub const ENGINE: &str = "openai-speech";
 // The most characters of a refusal's body its sentence carries.
 const MOST_SAID: usize = 300;
 
+// How many of an answer's first bytes tell whether they are bare samples.
+const TELLING: usize = 16;
+
+// What the content types of texts and of encoded sounds open with. Bare samples have no one type of their own, so a type
+// that is none of these tells nothing.
+const NO_SAMPLES: [&str; 11] = [
+  "text/",
+  "application/json",
+  "application/problem+json",
+  "audio/mpeg",
+  "audio/mp3",
+  "audio/aac",
+  "audio/mp4",
+  "audio/webm",
+  "audio/ogg",
+  "audio/opus",
+  "audio/flac",
+];
+
 /// The `[speech]` table of a voice folder's `voice.toml`.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -162,11 +181,10 @@ pub(crate) enum NotBegun {
 
 /// The answer a speech API began, held once its first bytes of sound are there.
 pub(crate) async fn begun(address: &str, answer: reqwest::Response) -> Result<Answering, NotBegun> {
-  let timing = answer
-    .headers()
-    .get("speech-timing")
-    .and_then(|said| said.to_str().ok())
-    .map(str::to_owned);
+  let header =
+    |name: &str| answer.headers().get(name).and_then(|said| said.to_str().ok()).map(str::to_owned);
+  let timing = header("speech-timing");
+  let content_type = header("content-type");
   let mut rest = answer.bytes_stream().fuse().boxed();
   let first = loop {
     match rest.next().await {
@@ -182,16 +200,18 @@ pub(crate) async fn begun(address: &str, answer: reqwest::Response) -> Result<An
     first,
     rest,
     address: address.to_owned(),
+    content_type,
   })
 }
 
 /// A speech API's answer whose first sound is there: the server's own timing header where it sent one, the first bytes,
-/// which are checked to be Ogg where Opus was asked, and the rest as it comes.
+/// which are checked to be Ogg where Opus was asked, the rest as it comes, and the content type it named.
 pub struct Answering {
   pub timing: Option<String>,
   pub first: Vec<u8>,
   rest: futures_util::stream::BoxStream<'static, Result<axum::body::Bytes, reqwest::Error>>,
   address: String,
+  content_type: Option<String>,
 }
 
 /// Why a sound stopped before its end.
@@ -201,6 +221,27 @@ pub(crate) enum Stopped {
 }
 
 impl Answering {
+  /// The first bytes of an answer asked as bare samples, taken from it once enough of them came to tell that they are
+  /// some: an answer whose type or first bytes are a sound file's, or a text's, is the failure, since its bytes taken
+  /// for samples would be heard as noise.
+  pub async fn opening_samples(&mut self, clocks: &Clocks) -> Result<Vec<u8>, Unspoken> {
+    let mut opening = std::mem::take(&mut self.first);
+
+    while opening.len() < TELLING {
+      let Some(bytes) = self.next(clocks).await? else { break };
+
+      opening.extend_from_slice(&bytes);
+    }
+
+    let told = &opening[..opening.len().min(TELLING)];
+
+    if self.content_type.as_deref().is_some_and(names_no_samples) || is_sound_file(told) || is_text(told) {
+      return Err(unanswered(format!("the speech API at {} answered no bare samples", self.address)));
+    }
+
+    Ok(opening)
+  }
+
   /// The next bytes of the sound, none once it ended; a sound the API does not go on with within the speech answer's
   /// clock, or breaks off, is the failure.
   pub async fn next(&mut self, clocks: &Clocks) -> Result<Option<axum::body::Bytes>, Unspoken> {
@@ -413,6 +454,46 @@ fn refusal(address: &str, status: StatusCode, said: &str) -> Unspoken {
 
 fn no_sound(address: &str) -> Unspoken {
   unanswered(format!("the speech API at {address} answered with no sound"))
+}
+
+fn names_no_samples(content_type: &str) -> bool {
+  NO_SAMPLES
+    .iter()
+    .any(|kind| content_type.get(..kind.len()).is_some_and(|opening| opening.eq_ignore_ascii_case(kind)))
+}
+
+// Whether bytes open a sound file: one of Ogg, WAV, FLAC or MP3, the last with its tags or with its first frame.
+fn is_sound_file(bytes: &[u8]) -> bool {
+  [&b"OggS"[..], b"RIFF", b"ID3", b"fLaC"].iter().any(|start| bytes.starts_with(start))
+    || opens_mp3_frame(bytes)
+}
+
+// Whether bytes open an MPEG Layer III frame: its sync, a version, the layer, a bit rate and a sample rate that stand in
+// the format's tables. The sync alone also opens samples just under silence.
+fn opens_mp3_frame(bytes: &[u8]) -> bool {
+  let &[sync, kind, rates, ..] = bytes else { return false };
+  let (version, layer) = (kind >> 3 & 0b11, kind >> 1 & 0b11);
+  let (bit_rate, sample_rate) = (rates >> 4, rates >> 2 & 0b11);
+
+  sync == 0xff
+    && kind >> 5 == 0b111
+    && version != 0b01
+    && layer == 0b01
+    && (1..15).contains(&bit_rate)
+    && sample_rate != 0b11
+}
+
+// Whether bytes are UTF-8 text, its last letter whole or cut. Samples near silence are UTF-8 too, of control characters.
+fn is_text(bytes: &[u8]) -> bool {
+  let whole = match std::str::from_utf8(bytes) {
+    Ok(_) => bytes.len(),
+    Err(why) if why.error_len().is_none() => why.valid_up_to(),
+    Err(_) => return false,
+  };
+  let text = String::from_utf8_lossy(&bytes[..whole]);
+
+  !text.is_empty()
+    && text.chars().all(|letter| !letter.is_control() || matches!(letter, '\t' | '\n' | '\r'))
 }
 
 // A sound asked as Opus opens on an Ogg page; `status` is named where the call saw it.

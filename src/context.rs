@@ -183,8 +183,6 @@ pub struct Clocks {
   pub node_answer: Duration,
   /// How long a speech API may take to answer a line.
   pub speech_answer: Duration,
-  /// How long a speech API may take to begin a part of a line with alerts.
-  pub part_answer: Duration,
   /// How long a registered speech service may take to answer a call.
   pub service_answer: Duration,
   /// How a line whose voice name table does not answer is asked again, and how many tries fail before the line does.
@@ -223,14 +221,6 @@ impl Clocks {
     }
   }
 
-  /// These clocks as a part of a line with alerts begins on them: the speech answer's span is the part's.
-  pub fn of_parts(&self) -> Self {
-    Self {
-      speech_answer: self.part_answer,
-      ..self.clone()
-    }
-  }
-
   /// This moment, as the spans are counted.
   pub fn now(&self) -> Instant {
     self.clock.now()
@@ -261,7 +251,6 @@ impl Default for Clocks {
       transcription: Duration::from_secs(spans.transcription_seconds),
       node_answer: Duration::from_secs(spans.node_answer_seconds),
       speech_answer: Duration::from_secs(spans.speech_answer_seconds),
-      part_answer: Duration::from_secs(spans.part_answer_seconds),
       service_answer: Duration::from_secs(spans.service_answer_seconds),
       names: Retries {
         first_wait: Duration::from_secs(spans.names_first_wait_seconds),

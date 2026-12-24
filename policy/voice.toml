@@ -26,8 +26,6 @@ node_answer_seconds = 60
 # A speech API asked for a line answers its first sound within this, and each piece after it, or the line fails: it did not
 # answer.
 speech_answer_seconds = 600
-# A speech API asked for a part of a line with alerts begins it within this, or the line is said without its alerts.
-part_answer_seconds = 30
 # A registered speech service answers the words heard or a line's first sound within this, and each piece after it,
 # or the call fails: a talk waits on it.
 service_answer_seconds = 10
