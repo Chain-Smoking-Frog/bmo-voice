@@ -13,6 +13,7 @@ pub mod node;
 pub mod parts;
 pub mod runtime;
 pub mod services;
+pub mod sounds;
 pub mod speaker;
 pub mod spoken;
 pub mod synth;

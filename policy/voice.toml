@@ -71,6 +71,19 @@ step_ms = 400
 memory_seconds = 20
 voice_memory_seconds = 4
 tail_ms = 1600
+# Every `sound_every_ms` the sound tagger hears what of the latest `sound_window_ms` nobody speaks in, where that runs
+# `sound_least_ms`. A class is heard from `sound_starts` on, and has ended once under `sound_ends` for
+# `sound_ends_after_ms`. It is told once it ends or has been heard `sound_told_after_ms`, at most `sounds_most` classes
+# at a time, and again only after it has been gone `sound_again_after_seconds`.
+sound_every_ms = 1000
+sound_window_ms = 3000
+sound_least_ms = 1000
+sound_starts = 0.30
+sound_ends = 0.15
+sound_ends_after_ms = 2000
+sound_told_after_ms = 3000
+sound_again_after_seconds = 30
+sounds_most = 3
 
 # How the service tells speakers apart (docs/boundary-api.md, 「The policy」), measured on Korean speech: a
 # score is the cosine of two speaker embeddings, and a speaker is taken for a registered person only at `threshold` or above

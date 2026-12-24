@@ -1348,10 +1348,10 @@
         "tags": [
           "speech"
         ],
-        "summary": "A socket a live talk is heard over: unbroken 16 kHz mono 16-bit sound in; whether someone speaks, the words so far and each finished part with who spoke it out.",
+        "summary": "A socket a live talk is heard over: unbroken 16 kHz mono 16-bit sound in; whether someone speaks, the words so far, each finished part with who spoke it and each sound that is no speech out.",
         "responses": {
           "101": {
-            "description": "A socket a live talk is heard over: unbroken 16 kHz mono 16-bit sound in; whether someone speaks, the words so far and each finished part with who spoke it out.",
+            "description": "A socket a live talk is heard over: unbroken 16 kHz mono 16-bit sound in; whether someone speaks, the words so far, each finished part with who spoke it and each sound that is no speech out.",
             "content": {}
           },
           "default": {
@@ -3737,6 +3737,45 @@
             "properties": {
               "type": {
                 "type": "string",
+                "const": "sound"
+              },
+              "id": {
+                "type": "integer",
+                "format": "int64",
+                "description": "A number no part and no other sound of this service holds."
+              },
+              "from": {
+                "type": "integer",
+                "format": "uint64",
+                "minimum": 0
+              },
+              "to": {
+                "type": "integer",
+                "format": "uint64",
+                "minimum": 0
+              },
+              "sounds": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/HeardSound"
+                },
+                "description": "What it sounds like, the likeliest first."
+              }
+            },
+            "required": [
+              "type",
+              "id",
+              "from",
+              "to",
+              "sounds"
+            ],
+            "description": "A sound that is no speech, between the samples `from` and `to` of the sound sent over this socket."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
                 "const": "quiet"
               },
               "to": {
@@ -3846,6 +3885,29 @@
           }
         ],
         "description": "What a hearing stream (`GET /hearing-streams`) tells."
+      },
+      "HeardSound": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "The class's AudioSet name, in English."
+          },
+          "code": {
+            "type": "string",
+            "description": "The code a screen words it by."
+          },
+          "score": {
+            "type": "number",
+            "format": "float"
+          }
+        },
+        "required": [
+          "name",
+          "code",
+          "score"
+        ],
+        "description": "One class a sound is heard as."
       },
       "NewLearning": {
         "type": "object",

@@ -334,6 +334,16 @@ pub struct VoicePrint {
   pub consented_at: i64,
 }
 
+/// One class a sound is heard as.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct HeardSound {
+  /// The class's AudioSet name, in English.
+  pub name: String,
+  /// The code a screen words it by.
+  pub code: String,
+  pub score: f32,
+}
+
 /// What a hearing stream (`GET /hearing-streams`) tells.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
@@ -347,6 +357,15 @@ pub enum HearingEvent {
     /// Who the voice now speaking seems to be, absent where it could not be told.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     speaker: Option<Speaker>,
+  },
+  /// A sound that is no speech, between the samples `from` and `to` of the sound sent over this socket.
+  Sound {
+    /// A number no part and no other sound of this service holds.
+    id: i64,
+    from: u64,
+    to: u64,
+    /// What it sounds like, the likeliest first.
+    sounds: Vec<HeardSound>,
   },
   /// No part holds any sound before the sample `to`; told while nobody speaks.
   Quiet { to: u64 },

@@ -10,7 +10,7 @@ use std::time::Duration;
 use axum::Router;
 use bmo_voice::context::Context;
 use bmo_voice::http::{Served, router};
-use bmo_voice::speech::live_models::{Ears, FRAME_SAMPLES, LiveEars, VOICES};
+use bmo_voice::speech::live_models::{CLASSES, Ears, FRAME_SAMPLES, LiveEars, VOICES};
 use bmo_voice::speech::turn::{Judge, Turns};
 use futures_util::future::BoxFuture;
 use futures_util::{SinkExt, StreamExt};
@@ -91,6 +91,7 @@ const NOBODY: i16 = 0;
 const FIRST: i16 = 1_000;
 const SECOND: i16 = -1_000;
 const BOTH: i16 = 3_000;
+const DOG: i16 = 2_000;
 
 /// Hears the first speaker in the first channel and the second in the second, by amplitude.
 #[derive(Debug)]
@@ -120,8 +121,16 @@ impl Ears for Amplitudes {
     })
   }
 
-  fn sounds(&self, _file: PathBuf, _samples: Vec<f32>) -> BoxFuture<'_, Result<Vec<f32>, String>> {
-    Box::pin(async { Err("no sound is told here".to_owned()) })
+  fn sounds(&self, _file: PathBuf, samples: Vec<f32>) -> BoxFuture<'_, Result<Vec<f32>, String>> {
+    Box::pin(async move {
+      let mut probabilities = vec![0.0; CLASSES];
+
+      if samples.iter().any(|&sample| (sample * 32_768.0) as i16 == DOG) {
+        probabilities[74] = 0.9;
+      }
+
+      Ok(probabilities)
+    })
   }
 }
 
@@ -132,11 +141,14 @@ fn place_models(context: &Context) {
   let speaker = context.settings.speaker_model_file();
   let diarizer = context.settings.diarizer_file();
 
-  for file in [&speaker, &diarizer] {
+  let sounds = context.settings.sounds_file();
+
+  for file in [&speaker, &diarizer, &sounds] {
     std::fs::create_dir_all(file.parent().expect("a folder")).expect("the folder is made");
   }
 
   std::fs::write(diarizer, "a stand-in").expect("the file is placed");
+  std::fs::write(sounds, "a stand-in").expect("the file is placed");
   std::fs::copy(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/speaker-first-samples.onnx"), speaker)
     .expect("the model is placed");
 }
@@ -339,10 +351,47 @@ async fn sound_nobody_speaks_in_is_heard_by_no_transcriber_and_is_told_quiet() {
   let stand = stand(&scratch, stub(0.95, true)).await;
   let mut socket = open(stand.engine, STREAM, TOKEN, None).await.expect("the socket opens");
 
-  sound(&mut socket, 6_400, NOBODY).await;
+  sound(&mut socket, 8_400, NOBODY).await;
 
-  // Five seconds of it, up to the second still kept.
-  assert_eq!(event(&mut socket).await, json!({ "type": "quiet", "to": 80_000 }));
+  // Five seconds of it at least, and short of the three a sound still to be told may begin in.
+  let quiet = event(&mut socket).await;
+
+  assert_eq!(quiet["type"], "quiet", "{quiet}");
+  assert!(quiet["to"].as_u64().is_some_and(|to| (80_000..=86_400).contains(&to)), "{quiet}");
+  assert!(heard(&stand.server).is_empty());
+}
+
+#[tokio::test]
+async fn a_sound_nobody_speaks_is_told_once_and_nothing_is_quiet_past_where_it_began() {
+  let scratch = Scratch::new().await;
+  let stand = stand(&scratch, stub(0.95, true)).await;
+  let mut socket = open(stand.engine, STREAM, TOKEN, None).await.expect("the socket opens");
+
+  sound(&mut socket, 8_000, NOBODY).await;
+  sound(&mut socket, 4_000, DOG).await;
+  sound(&mut socket, 12_000, NOBODY).await;
+
+  let mut events = Vec::new();
+
+  // The quiet that reaches past the barking comes after it was told.
+  while events
+    .last()
+    .is_none_or(|event: &Value| event["to"].as_u64() < Some(256_000) || event["type"] != "quiet")
+  {
+    events.push(event(&mut socket).await);
+  }
+
+  let told = of(&events, "sound");
+
+  assert_eq!(told.len(), 1, "{events:?}");
+  assert_eq!(told[0]["sounds"][0]["code"], "dog", "{events:?}");
+
+  let from = told[0]["from"].as_u64().expect("a place");
+  let at = events.iter().position(|event| event["type"] == "sound").expect("told");
+
+  // The barking begins at 128000, and what is asked about reaches three seconds back from it.
+  assert!((80_000..=128_000).contains(&from), "{events:?}");
+  assert!(events[..at].iter().all(|event| event["to"].as_u64() <= Some(from)), "{events:?}");
   assert!(heard(&stand.server).is_empty());
 }
 

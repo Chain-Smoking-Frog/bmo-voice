@@ -24,6 +24,7 @@ use crate::callers;
 use crate::policy::{POLICY, TalkPolicy};
 use crate::speech::api;
 use crate::speech::parts::{Cut, Parts};
+use crate::speech::sounds::Sounds;
 use crate::speech::speaker::{Named, Rules as Naming, Said as Spoken, Tracked};
 use crate::speech::tracker::{Heard as Voices, Rules};
 use crate::speech::turn;
@@ -81,11 +82,14 @@ pub(super) async fn hearing_streams(
     None => {}
   }
 
-  // A talk's parts are cut by who speaks, which takes both models.
+  // A talk's parts are cut by who speaks and its other sounds named, which takes all three models.
   let settings = &served.context.settings;
 
-  for (model, file) in [("diarizer", settings.diarizer_file()), ("speaker", settings.speaker_model_file())]
-  {
+  for (model, file) in [
+    ("diarizer", settings.diarizer_file()),
+    ("speaker", settings.speaker_model_file()),
+    ("sound", settings.sounds_file()),
+  ] {
     if !file.is_file() {
       return Err(Refused::failed(format!(
         "the {model} model is not installed: there is no {}",
@@ -185,6 +189,7 @@ struct Talk<'a> {
   tracker: u64,
   policy: TalkPolicy,
   parts: Parts,
+  sounds: Sounds,
   said: Said<'a>,
   card: Option<Card<'a>>,
   /// Whether a card was asked at the talk's first sound.
@@ -200,6 +205,11 @@ struct Talk<'a> {
   /// Whether `speaking` was last told on, and the sound up to which no part holds any was last told.
   told_speaking: bool,
   told_quiet: u64,
+  /// The latest number given a part or a sound.
+  numbered: i64,
+  /// Whether a sound was not named, which is logged once.
+  untagged: bool,
+  tagging: FuturesUnordered<BoxFuture<'a, Result<Vec<f32>, String>>>,
   diarizing: FuturesUnordered<Diarized<'a>>,
   hearings: FuturesUnordered<Heard<'a>>,
   judgings: FuturesUnordered<Judging<'a>>,
@@ -466,10 +476,41 @@ impl<'a> Talk<'a> {
       self.card();
     }
 
+    self.sounds.hear(sound, heard);
+    self.tag();
+
     let cuts = self.parts.hear(sound, heard);
 
     self.follow(cuts);
     self.diarize();
+  }
+
+  // What sounds where nobody speaks is asked of the tagger, one asking at a time.
+  fn tag(&mut self) {
+    if let Some(window) = self.sounds.window() {
+      let context = &self.served.context;
+
+      self.tagging.push(context.ears.0.sounds(context.settings.sounds_file(), window.samples));
+    }
+  }
+
+  // A sound the tagger could not name is let go; the talk goes on.
+  fn tagged(&mut self, heard: Result<Vec<f32>, String>) {
+    match heard {
+      Ok(probabilities) => self.sounds.answered(&probabilities),
+      Err(why) => {
+        self.sounds.unanswered();
+
+        if !std::mem::replace(&mut self.untagged, true) {
+          eprintln!("voice: what sounds in a talk was not heard: {why}");
+        }
+      }
+    }
+  }
+
+  fn number(&mut self) -> i64 {
+    self.numbered = crate::now_ms().max(self.numbered + 1);
+    self.numbered
   }
 
   // Settles the parts cut, and hears and judges what the part now open asks for.
@@ -562,9 +603,18 @@ impl<'a> Talk<'a> {
     self.received.saturating_sub(at) / PER_MS + self.arrived.elapsed().as_millis() as u64
   }
 
-  // What the talk's state has to tell that it has not: whether a part is being said, and while none is, how far the
-  // sound holds no part.
+  // What the talk's state has to tell that it has not: a sound heard, whether a part is being said, and while none is,
+  // how far the sound holds no part and no sound still to be told.
   fn news(&mut self) -> Option<HearingEvent> {
+    if let Some(told) = self.sounds.told() {
+      return Some(HearingEvent::Sound {
+        id: self.number(),
+        from: told.from,
+        to: told.to,
+        sounds: told.sounds,
+      });
+    }
+
     let on = self.parts.open() || !self.settling.is_empty() || (self.told_speaking && !self.parts.hushed());
 
     if on != self.told_speaking {
@@ -573,11 +623,13 @@ impl<'a> Talk<'a> {
       return Some(HearingEvent::Speaking { on });
     }
 
-    if on || !self.parts.hushed() || self.parts.from() < self.told_quiet + QUIET_EVERY {
+    let to = self.parts.from().min(self.sounds.needed_from());
+
+    if on || !self.parts.hushed() || to < self.told_quiet + QUIET_EVERY {
       return None;
     }
 
-    self.told_quiet = self.parts.from();
+    self.told_quiet = to;
 
     Some(HearingEvent::Quiet {
       to: self.told_quiet,
@@ -652,6 +704,7 @@ async fn talk(mut socket: WebSocket, served: Served, person: Option<i64>, asked:
     tracker: 0,
     policy,
     parts: Parts::new(policy, asked.silence_ms, asked.patience_ms),
+    sounds: Sounds::new(POLICY.live),
     said: Said::default(),
     card: None,
     warmed: false,
@@ -662,6 +715,9 @@ async fn talk(mut socket: WebSocket, served: Served, person: Option<i64>, asked:
     heard_pause: None,
     told_speaking: false,
     told_quiet: 0,
+    numbered: 0,
+    untagged: false,
+    tagging: FuturesUnordered::new(),
     diarizing: FuturesUnordered::new(),
     hearings: FuturesUnordered::new(),
     judgings: FuturesUnordered::new(),
@@ -669,7 +725,6 @@ async fn talk(mut socket: WebSocket, served: Served, person: Option<i64>, asked:
     settling: FuturesOrdered::new(),
   };
   let held = Duration::from_secs(policy.card_hold_seconds);
-  let mut numbered = 0_i64;
   let mut sent_ended: Option<u64> = None;
   let mut unjudged = false;
   // The first byte of a sample whose second is still to come.
@@ -753,6 +808,10 @@ async fn talk(mut socket: WebSocket, served: Served, person: Option<i64>, asked:
           }
         }
       }
+      Some(heard) = talk.tagging.next() => {
+        talk.tagged(heard);
+        None
+      }
       Some(_) = talk.cards.next() => None,
       Some(settled) = talk.settling.next() => {
         match settled.words.clone() {
@@ -778,10 +837,8 @@ async fn talk(mut socket: WebSocket, served: Served, person: Option<i64>, asked:
                 .replace(settled.ended)
                 .map(|ended| settled.began.saturating_sub(ended) / PER_MS);
 
-              numbered = crate::now_ms().max(numbered + 1);
-
               Some(HearingEvent::Part {
-                id: numbered,
+                id: talk.number(),
                 text,
                 from: settled.from,
                 to: settled.to,

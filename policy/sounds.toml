@@ -1,0 +1,2637 @@
+# The AudioSet classes the sound model answers for, in its order (`class_labels_indices.csv` of the revision
+# `install.toml` names), and the code a screen words each one by. A class with no code is never told.
+
+[[sounds]]
+index = 0
+name = "Speech"
+code = ""
+
+[[sounds]]
+index = 1
+name = "Male speech, man speaking"
+code = ""
+
+[[sounds]]
+index = 2
+name = "Female speech, woman speaking"
+code = ""
+
+[[sounds]]
+index = 3
+name = "Child speech, kid speaking"
+code = ""
+
+[[sounds]]
+index = 4
+name = "Conversation"
+code = ""
+
+[[sounds]]
+index = 5
+name = "Narration, monologue"
+code = ""
+
+[[sounds]]
+index = 6
+name = "Babbling"
+code = ""
+
+[[sounds]]
+index = 7
+name = "Speech synthesizer"
+code = ""
+
+[[sounds]]
+index = 8
+name = "Shout"
+code = "shout"
+
+[[sounds]]
+index = 9
+name = "Bellow"
+code = "shout"
+
+[[sounds]]
+index = 10
+name = "Whoop"
+code = "shout"
+
+[[sounds]]
+index = 11
+name = "Yell"
+code = "shout"
+
+[[sounds]]
+index = 12
+name = "Battle cry"
+code = "shout"
+
+[[sounds]]
+index = 13
+name = "Children shouting"
+code = "shout"
+
+[[sounds]]
+index = 14
+name = "Screaming"
+code = "shout"
+
+[[sounds]]
+index = 15
+name = "Whispering"
+code = "other"
+
+[[sounds]]
+index = 16
+name = "Laughter"
+code = "laugh"
+
+[[sounds]]
+index = 17
+name = "Baby laughter"
+code = "laugh"
+
+[[sounds]]
+index = 18
+name = "Giggle"
+code = "laugh"
+
+[[sounds]]
+index = 19
+name = "Snicker"
+code = "laugh"
+
+[[sounds]]
+index = 20
+name = "Belly laugh"
+code = "laugh"
+
+[[sounds]]
+index = 21
+name = "Chuckle, chortle"
+code = "laugh"
+
+[[sounds]]
+index = 22
+name = "Crying, sobbing"
+code = "cry"
+
+[[sounds]]
+index = 23
+name = "Baby cry, infant cry"
+code = "cry"
+
+[[sounds]]
+index = 24
+name = "Whimper"
+code = "cry"
+
+[[sounds]]
+index = 25
+name = "Wail, moan"
+code = "cry"
+
+[[sounds]]
+index = 26
+name = "Sigh"
+code = "sigh"
+
+[[sounds]]
+index = 27
+name = "Singing"
+code = "sing"
+
+[[sounds]]
+index = 28
+name = "Choir"
+code = "sing"
+
+[[sounds]]
+index = 29
+name = "Yodeling"
+code = "sing"
+
+[[sounds]]
+index = 30
+name = "Chant"
+code = "sing"
+
+[[sounds]]
+index = 31
+name = "Mantra"
+code = "sing"
+
+[[sounds]]
+index = 32
+name = "Male singing"
+code = "sing"
+
+[[sounds]]
+index = 33
+name = "Female singing"
+code = "sing"
+
+[[sounds]]
+index = 34
+name = "Child singing"
+code = "sing"
+
+[[sounds]]
+index = 35
+name = "Synthetic singing"
+code = "sing"
+
+[[sounds]]
+index = 36
+name = "Rapping"
+code = "sing"
+
+[[sounds]]
+index = 37
+name = "Humming"
+code = "hum"
+
+[[sounds]]
+index = 38
+name = "Groan"
+code = "other"
+
+[[sounds]]
+index = 39
+name = "Grunt"
+code = "other"
+
+[[sounds]]
+index = 40
+name = "Whistling"
+code = "whistle"
+
+[[sounds]]
+index = 41
+name = "Breathing"
+code = "breath"
+
+[[sounds]]
+index = 42
+name = "Wheeze"
+code = "breath"
+
+[[sounds]]
+index = 43
+name = "Snoring"
+code = "snore"
+
+[[sounds]]
+index = 44
+name = "Gasp"
+code = "breath"
+
+[[sounds]]
+index = 45
+name = "Pant"
+code = "breath"
+
+[[sounds]]
+index = 46
+name = "Snort"
+code = "breath"
+
+[[sounds]]
+index = 47
+name = "Cough"
+code = "cough"
+
+[[sounds]]
+index = 48
+name = "Throat clearing"
+code = "cough"
+
+[[sounds]]
+index = 49
+name = "Sneeze"
+code = "sneeze"
+
+[[sounds]]
+index = 50
+name = "Sniff"
+code = "breath"
+
+[[sounds]]
+index = 51
+name = "Run"
+code = "footsteps"
+
+[[sounds]]
+index = 52
+name = "Shuffle"
+code = "footsteps"
+
+[[sounds]]
+index = 53
+name = "Walk, footsteps"
+code = "footsteps"
+
+[[sounds]]
+index = 54
+name = "Chewing, mastication"
+code = "eat"
+
+[[sounds]]
+index = 55
+name = "Biting"
+code = "eat"
+
+[[sounds]]
+index = 56
+name = "Gargling"
+code = "other"
+
+[[sounds]]
+index = 57
+name = "Stomach rumble"
+code = "other"
+
+[[sounds]]
+index = 58
+name = "Burping, eructation"
+code = "other"
+
+[[sounds]]
+index = 59
+name = "Hiccup"
+code = "other"
+
+[[sounds]]
+index = 60
+name = "Fart"
+code = "other"
+
+[[sounds]]
+index = 61
+name = "Hands"
+code = "other"
+
+[[sounds]]
+index = 62
+name = "Finger snapping"
+code = "clap"
+
+[[sounds]]
+index = 63
+name = "Clapping"
+code = "clap"
+
+[[sounds]]
+index = 64
+name = "Heart sounds, heartbeat"
+code = "other"
+
+[[sounds]]
+index = 65
+name = "Heart murmur"
+code = "other"
+
+[[sounds]]
+index = 66
+name = "Cheering"
+code = "crowd"
+
+[[sounds]]
+index = 67
+name = "Applause"
+code = "clap"
+
+[[sounds]]
+index = 68
+name = "Chatter"
+code = "crowd"
+
+[[sounds]]
+index = 69
+name = "Crowd"
+code = "crowd"
+
+[[sounds]]
+index = 70
+name = "Hubbub, speech noise, speech babble"
+code = "crowd"
+
+[[sounds]]
+index = 71
+name = "Children playing"
+code = "crowd"
+
+[[sounds]]
+index = 72
+name = "Animal"
+code = "animal"
+
+[[sounds]]
+index = 73
+name = "Domestic animals, pets"
+code = "animal"
+
+[[sounds]]
+index = 74
+name = "Dog"
+code = "dog"
+
+[[sounds]]
+index = 75
+name = "Bark"
+code = "dog"
+
+[[sounds]]
+index = 76
+name = "Yip"
+code = "dog"
+
+[[sounds]]
+index = 77
+name = "Howl"
+code = "dog"
+
+[[sounds]]
+index = 78
+name = "Bow-wow"
+code = "dog"
+
+[[sounds]]
+index = 79
+name = "Growling"
+code = "dog"
+
+[[sounds]]
+index = 80
+name = "Whimper (dog)"
+code = "dog"
+
+[[sounds]]
+index = 81
+name = "Cat"
+code = "cat"
+
+[[sounds]]
+index = 82
+name = "Purr"
+code = "cat"
+
+[[sounds]]
+index = 83
+name = "Meow"
+code = "cat"
+
+[[sounds]]
+index = 84
+name = "Hiss"
+code = "cat"
+
+[[sounds]]
+index = 85
+name = "Caterwaul"
+code = "cat"
+
+[[sounds]]
+index = 86
+name = "Livestock, farm animals, working animals"
+code = "animal"
+
+[[sounds]]
+index = 87
+name = "Horse"
+code = "animal"
+
+[[sounds]]
+index = 88
+name = "Clip-clop"
+code = "animal"
+
+[[sounds]]
+index = 89
+name = "Neigh, whinny"
+code = "animal"
+
+[[sounds]]
+index = 90
+name = "Cattle, bovinae"
+code = "animal"
+
+[[sounds]]
+index = 91
+name = "Moo"
+code = "animal"
+
+[[sounds]]
+index = 92
+name = "Cowbell"
+code = "animal"
+
+[[sounds]]
+index = 93
+name = "Pig"
+code = "animal"
+
+[[sounds]]
+index = 94
+name = "Oink"
+code = "animal"
+
+[[sounds]]
+index = 95
+name = "Goat"
+code = "animal"
+
+[[sounds]]
+index = 96
+name = "Bleat"
+code = "animal"
+
+[[sounds]]
+index = 97
+name = "Sheep"
+code = "animal"
+
+[[sounds]]
+index = 98
+name = "Fowl"
+code = "bird"
+
+[[sounds]]
+index = 99
+name = "Chicken, rooster"
+code = "bird"
+
+[[sounds]]
+index = 100
+name = "Cluck"
+code = "bird"
+
+[[sounds]]
+index = 101
+name = "Crowing, cock-a-doodle-doo"
+code = "bird"
+
+[[sounds]]
+index = 102
+name = "Turkey"
+code = "bird"
+
+[[sounds]]
+index = 103
+name = "Gobble"
+code = "bird"
+
+[[sounds]]
+index = 104
+name = "Duck"
+code = "bird"
+
+[[sounds]]
+index = 105
+name = "Quack"
+code = "bird"
+
+[[sounds]]
+index = 106
+name = "Goose"
+code = "bird"
+
+[[sounds]]
+index = 107
+name = "Honk"
+code = "bird"
+
+[[sounds]]
+index = 108
+name = "Wild animals"
+code = "animal"
+
+[[sounds]]
+index = 109
+name = "Roaring cats (lions, tigers)"
+code = "animal"
+
+[[sounds]]
+index = 110
+name = "Roar"
+code = "animal"
+
+[[sounds]]
+index = 111
+name = "Bird"
+code = "bird"
+
+[[sounds]]
+index = 112
+name = "Bird vocalization, bird call, bird song"
+code = "bird"
+
+[[sounds]]
+index = 113
+name = "Chirp, tweet"
+code = "bird"
+
+[[sounds]]
+index = 114
+name = "Squawk"
+code = "bird"
+
+[[sounds]]
+index = 115
+name = "Pigeon, dove"
+code = "bird"
+
+[[sounds]]
+index = 116
+name = "Coo"
+code = "bird"
+
+[[sounds]]
+index = 117
+name = "Crow"
+code = "bird"
+
+[[sounds]]
+index = 118
+name = "Caw"
+code = "bird"
+
+[[sounds]]
+index = 119
+name = "Owl"
+code = "bird"
+
+[[sounds]]
+index = 120
+name = "Hoot"
+code = "bird"
+
+[[sounds]]
+index = 121
+name = "Bird flight, flapping wings"
+code = "bird"
+
+[[sounds]]
+index = 122
+name = "Canidae, dogs, wolves"
+code = "dog"
+
+[[sounds]]
+index = 123
+name = "Rodents, rats, mice"
+code = "animal"
+
+[[sounds]]
+index = 124
+name = "Mouse"
+code = "animal"
+
+[[sounds]]
+index = 125
+name = "Patter"
+code = "animal"
+
+[[sounds]]
+index = 126
+name = "Insect"
+code = "insect"
+
+[[sounds]]
+index = 127
+name = "Cricket"
+code = "insect"
+
+[[sounds]]
+index = 128
+name = "Mosquito"
+code = "insect"
+
+[[sounds]]
+index = 129
+name = "Fly, housefly"
+code = "insect"
+
+[[sounds]]
+index = 130
+name = "Buzz"
+code = "insect"
+
+[[sounds]]
+index = 131
+name = "Bee, wasp, etc."
+code = "insect"
+
+[[sounds]]
+index = 132
+name = "Frog"
+code = "animal"
+
+[[sounds]]
+index = 133
+name = "Croak"
+code = "animal"
+
+[[sounds]]
+index = 134
+name = "Snake"
+code = "animal"
+
+[[sounds]]
+index = 135
+name = "Rattle"
+code = "animal"
+
+[[sounds]]
+index = 136
+name = "Whale vocalization"
+code = "animal"
+
+[[sounds]]
+index = 137
+name = "Music"
+code = "music"
+
+[[sounds]]
+index = 138
+name = "Musical instrument"
+code = "music"
+
+[[sounds]]
+index = 139
+name = "Plucked string instrument"
+code = "music"
+
+[[sounds]]
+index = 140
+name = "Guitar"
+code = "music"
+
+[[sounds]]
+index = 141
+name = "Electric guitar"
+code = "music"
+
+[[sounds]]
+index = 142
+name = "Bass guitar"
+code = "music"
+
+[[sounds]]
+index = 143
+name = "Acoustic guitar"
+code = "music"
+
+[[sounds]]
+index = 144
+name = "Steel guitar, slide guitar"
+code = "music"
+
+[[sounds]]
+index = 145
+name = "Tapping (guitar technique)"
+code = "music"
+
+[[sounds]]
+index = 146
+name = "Strum"
+code = "music"
+
+[[sounds]]
+index = 147
+name = "Banjo"
+code = "music"
+
+[[sounds]]
+index = 148
+name = "Sitar"
+code = "music"
+
+[[sounds]]
+index = 149
+name = "Mandolin"
+code = "music"
+
+[[sounds]]
+index = 150
+name = "Zither"
+code = "music"
+
+[[sounds]]
+index = 151
+name = "Ukulele"
+code = "music"
+
+[[sounds]]
+index = 152
+name = "Keyboard (musical)"
+code = "music"
+
+[[sounds]]
+index = 153
+name = "Piano"
+code = "music"
+
+[[sounds]]
+index = 154
+name = "Electric piano"
+code = "music"
+
+[[sounds]]
+index = 155
+name = "Organ"
+code = "music"
+
+[[sounds]]
+index = 156
+name = "Electronic organ"
+code = "music"
+
+[[sounds]]
+index = 157
+name = "Hammond organ"
+code = "music"
+
+[[sounds]]
+index = 158
+name = "Synthesizer"
+code = "music"
+
+[[sounds]]
+index = 159
+name = "Sampler"
+code = "music"
+
+[[sounds]]
+index = 160
+name = "Harpsichord"
+code = "music"
+
+[[sounds]]
+index = 161
+name = "Percussion"
+code = "music"
+
+[[sounds]]
+index = 162
+name = "Drum kit"
+code = "music"
+
+[[sounds]]
+index = 163
+name = "Drum machine"
+code = "music"
+
+[[sounds]]
+index = 164
+name = "Drum"
+code = "music"
+
+[[sounds]]
+index = 165
+name = "Snare drum"
+code = "music"
+
+[[sounds]]
+index = 166
+name = "Rimshot"
+code = "music"
+
+[[sounds]]
+index = 167
+name = "Drum roll"
+code = "music"
+
+[[sounds]]
+index = 168
+name = "Bass drum"
+code = "music"
+
+[[sounds]]
+index = 169
+name = "Timpani"
+code = "music"
+
+[[sounds]]
+index = 170
+name = "Tabla"
+code = "music"
+
+[[sounds]]
+index = 171
+name = "Cymbal"
+code = "music"
+
+[[sounds]]
+index = 172
+name = "Hi-hat"
+code = "music"
+
+[[sounds]]
+index = 173
+name = "Wood block"
+code = "music"
+
+[[sounds]]
+index = 174
+name = "Tambourine"
+code = "music"
+
+[[sounds]]
+index = 175
+name = "Rattle (instrument)"
+code = "music"
+
+[[sounds]]
+index = 176
+name = "Maraca"
+code = "music"
+
+[[sounds]]
+index = 177
+name = "Gong"
+code = "music"
+
+[[sounds]]
+index = 178
+name = "Tubular bells"
+code = "music"
+
+[[sounds]]
+index = 179
+name = "Mallet percussion"
+code = "music"
+
+[[sounds]]
+index = 180
+name = "Marimba, xylophone"
+code = "music"
+
+[[sounds]]
+index = 181
+name = "Glockenspiel"
+code = "music"
+
+[[sounds]]
+index = 182
+name = "Vibraphone"
+code = "music"
+
+[[sounds]]
+index = 183
+name = "Steelpan"
+code = "music"
+
+[[sounds]]
+index = 184
+name = "Orchestra"
+code = "music"
+
+[[sounds]]
+index = 185
+name = "Brass instrument"
+code = "music"
+
+[[sounds]]
+index = 186
+name = "French horn"
+code = "music"
+
+[[sounds]]
+index = 187
+name = "Trumpet"
+code = "music"
+
+[[sounds]]
+index = 188
+name = "Trombone"
+code = "music"
+
+[[sounds]]
+index = 189
+name = "Bowed string instrument"
+code = "music"
+
+[[sounds]]
+index = 190
+name = "String section"
+code = "music"
+
+[[sounds]]
+index = 191
+name = "Violin, fiddle"
+code = "music"
+
+[[sounds]]
+index = 192
+name = "Pizzicato"
+code = "music"
+
+[[sounds]]
+index = 193
+name = "Cello"
+code = "music"
+
+[[sounds]]
+index = 194
+name = "Double bass"
+code = "music"
+
+[[sounds]]
+index = 195
+name = "Wind instrument, woodwind instrument"
+code = "music"
+
+[[sounds]]
+index = 196
+name = "Flute"
+code = "music"
+
+[[sounds]]
+index = 197
+name = "Saxophone"
+code = "music"
+
+[[sounds]]
+index = 198
+name = "Clarinet"
+code = "music"
+
+[[sounds]]
+index = 199
+name = "Harp"
+code = "music"
+
+[[sounds]]
+index = 200
+name = "Bell"
+code = "bell"
+
+[[sounds]]
+index = 201
+name = "Church bell"
+code = "bell"
+
+[[sounds]]
+index = 202
+name = "Jingle bell"
+code = "bell"
+
+[[sounds]]
+index = 203
+name = "Bicycle bell"
+code = "bell"
+
+[[sounds]]
+index = 204
+name = "Tuning fork"
+code = "bell"
+
+[[sounds]]
+index = 205
+name = "Chime"
+code = "bell"
+
+[[sounds]]
+index = 206
+name = "Wind chime"
+code = "bell"
+
+[[sounds]]
+index = 207
+name = "Change ringing (campanology)"
+code = "bell"
+
+[[sounds]]
+index = 208
+name = "Harmonica"
+code = "music"
+
+[[sounds]]
+index = 209
+name = "Accordion"
+code = "music"
+
+[[sounds]]
+index = 210
+name = "Bagpipes"
+code = "music"
+
+[[sounds]]
+index = 211
+name = "Didgeridoo"
+code = "music"
+
+[[sounds]]
+index = 212
+name = "Shofar"
+code = "music"
+
+[[sounds]]
+index = 213
+name = "Theremin"
+code = "music"
+
+[[sounds]]
+index = 214
+name = "Singing bowl"
+code = "music"
+
+[[sounds]]
+index = 215
+name = "Scratching (performance technique)"
+code = "music"
+
+[[sounds]]
+index = 216
+name = "Pop music"
+code = "music"
+
+[[sounds]]
+index = 217
+name = "Hip hop music"
+code = "music"
+
+[[sounds]]
+index = 218
+name = "Beatboxing"
+code = "music"
+
+[[sounds]]
+index = 219
+name = "Rock music"
+code = "music"
+
+[[sounds]]
+index = 220
+name = "Heavy metal"
+code = "music"
+
+[[sounds]]
+index = 221
+name = "Punk rock"
+code = "music"
+
+[[sounds]]
+index = 222
+name = "Grunge"
+code = "music"
+
+[[sounds]]
+index = 223
+name = "Progressive rock"
+code = "music"
+
+[[sounds]]
+index = 224
+name = "Rock and roll"
+code = "music"
+
+[[sounds]]
+index = 225
+name = "Psychedelic rock"
+code = "music"
+
+[[sounds]]
+index = 226
+name = "Rhythm and blues"
+code = "music"
+
+[[sounds]]
+index = 227
+name = "Soul music"
+code = "music"
+
+[[sounds]]
+index = 228
+name = "Reggae"
+code = "music"
+
+[[sounds]]
+index = 229
+name = "Country"
+code = "music"
+
+[[sounds]]
+index = 230
+name = "Swing music"
+code = "music"
+
+[[sounds]]
+index = 231
+name = "Bluegrass"
+code = "music"
+
+[[sounds]]
+index = 232
+name = "Funk"
+code = "music"
+
+[[sounds]]
+index = 233
+name = "Folk music"
+code = "music"
+
+[[sounds]]
+index = 234
+name = "Middle Eastern music"
+code = "music"
+
+[[sounds]]
+index = 235
+name = "Jazz"
+code = "music"
+
+[[sounds]]
+index = 236
+name = "Disco"
+code = "music"
+
+[[sounds]]
+index = 237
+name = "Classical music"
+code = "music"
+
+[[sounds]]
+index = 238
+name = "Opera"
+code = "music"
+
+[[sounds]]
+index = 239
+name = "Electronic music"
+code = "music"
+
+[[sounds]]
+index = 240
+name = "House music"
+code = "music"
+
+[[sounds]]
+index = 241
+name = "Techno"
+code = "music"
+
+[[sounds]]
+index = 242
+name = "Dubstep"
+code = "music"
+
+[[sounds]]
+index = 243
+name = "Drum and bass"
+code = "music"
+
+[[sounds]]
+index = 244
+name = "Electronica"
+code = "music"
+
+[[sounds]]
+index = 245
+name = "Electronic dance music"
+code = "music"
+
+[[sounds]]
+index = 246
+name = "Ambient music"
+code = "music"
+
+[[sounds]]
+index = 247
+name = "Trance music"
+code = "music"
+
+[[sounds]]
+index = 248
+name = "Music of Latin America"
+code = "music"
+
+[[sounds]]
+index = 249
+name = "Salsa music"
+code = "music"
+
+[[sounds]]
+index = 250
+name = "Flamenco"
+code = "music"
+
+[[sounds]]
+index = 251
+name = "Blues"
+code = "music"
+
+[[sounds]]
+index = 252
+name = "Music for children"
+code = "music"
+
+[[sounds]]
+index = 253
+name = "New-age music"
+code = "music"
+
+[[sounds]]
+index = 254
+name = "Vocal music"
+code = "music"
+
+[[sounds]]
+index = 255
+name = "A capella"
+code = "music"
+
+[[sounds]]
+index = 256
+name = "Music of Africa"
+code = "music"
+
+[[sounds]]
+index = 257
+name = "Afrobeat"
+code = "music"
+
+[[sounds]]
+index = 258
+name = "Christian music"
+code = "music"
+
+[[sounds]]
+index = 259
+name = "Gospel music"
+code = "music"
+
+[[sounds]]
+index = 260
+name = "Music of Asia"
+code = "music"
+
+[[sounds]]
+index = 261
+name = "Carnatic music"
+code = "music"
+
+[[sounds]]
+index = 262
+name = "Music of Bollywood"
+code = "music"
+
+[[sounds]]
+index = 263
+name = "Ska"
+code = "music"
+
+[[sounds]]
+index = 264
+name = "Traditional music"
+code = "music"
+
+[[sounds]]
+index = 265
+name = "Independent music"
+code = "music"
+
+[[sounds]]
+index = 266
+name = "Song"
+code = "music"
+
+[[sounds]]
+index = 267
+name = "Background music"
+code = "music"
+
+[[sounds]]
+index = 268
+name = "Theme music"
+code = "music"
+
+[[sounds]]
+index = 269
+name = "Jingle (music)"
+code = "music"
+
+[[sounds]]
+index = 270
+name = "Soundtrack music"
+code = "music"
+
+[[sounds]]
+index = 271
+name = "Lullaby"
+code = "music"
+
+[[sounds]]
+index = 272
+name = "Video game music"
+code = "music"
+
+[[sounds]]
+index = 273
+name = "Christmas music"
+code = "music"
+
+[[sounds]]
+index = 274
+name = "Dance music"
+code = "music"
+
+[[sounds]]
+index = 275
+name = "Wedding music"
+code = "music"
+
+[[sounds]]
+index = 276
+name = "Happy music"
+code = "music"
+
+[[sounds]]
+index = 277
+name = "Funny music"
+code = "music"
+
+[[sounds]]
+index = 278
+name = "Sad music"
+code = "music"
+
+[[sounds]]
+index = 279
+name = "Tender music"
+code = "music"
+
+[[sounds]]
+index = 280
+name = "Exciting music"
+code = "music"
+
+[[sounds]]
+index = 281
+name = "Angry music"
+code = "music"
+
+[[sounds]]
+index = 282
+name = "Scary music"
+code = "music"
+
+[[sounds]]
+index = 283
+name = "Wind"
+code = "wind"
+
+[[sounds]]
+index = 284
+name = "Rustling leaves"
+code = "wind"
+
+[[sounds]]
+index = 285
+name = "Wind noise (microphone)"
+code = "wind"
+
+[[sounds]]
+index = 286
+name = "Thunderstorm"
+code = "thunder"
+
+[[sounds]]
+index = 287
+name = "Thunder"
+code = "thunder"
+
+[[sounds]]
+index = 288
+name = "Water"
+code = "water"
+
+[[sounds]]
+index = 289
+name = "Rain"
+code = "rain"
+
+[[sounds]]
+index = 290
+name = "Raindrop"
+code = "rain"
+
+[[sounds]]
+index = 291
+name = "Rain on surface"
+code = "rain"
+
+[[sounds]]
+index = 292
+name = "Stream"
+code = "water"
+
+[[sounds]]
+index = 293
+name = "Waterfall"
+code = "water"
+
+[[sounds]]
+index = 294
+name = "Ocean"
+code = "water"
+
+[[sounds]]
+index = 295
+name = "Waves, surf"
+code = "water"
+
+[[sounds]]
+index = 296
+name = "Steam"
+code = "water"
+
+[[sounds]]
+index = 297
+name = "Gurgling"
+code = "water"
+
+[[sounds]]
+index = 298
+name = "Fire"
+code = "fire"
+
+[[sounds]]
+index = 299
+name = "Crackle"
+code = "fire"
+
+[[sounds]]
+index = 300
+name = "Vehicle"
+code = "vehicle"
+
+[[sounds]]
+index = 301
+name = "Boat, Water vehicle"
+code = "vehicle"
+
+[[sounds]]
+index = 302
+name = "Sailboat, sailing ship"
+code = "vehicle"
+
+[[sounds]]
+index = 303
+name = "Rowboat, canoe, kayak"
+code = "vehicle"
+
+[[sounds]]
+index = 304
+name = "Motorboat, speedboat"
+code = "vehicle"
+
+[[sounds]]
+index = 305
+name = "Ship"
+code = "vehicle"
+
+[[sounds]]
+index = 306
+name = "Motor vehicle (road)"
+code = "vehicle"
+
+[[sounds]]
+index = 307
+name = "Car"
+code = "vehicle"
+
+[[sounds]]
+index = 308
+name = "Vehicle horn, car horn, honking"
+code = "vehicle"
+
+[[sounds]]
+index = 309
+name = "Toot"
+code = "vehicle"
+
+[[sounds]]
+index = 310
+name = "Car alarm"
+code = "alarm"
+
+[[sounds]]
+index = 311
+name = "Power windows, electric windows"
+code = "vehicle"
+
+[[sounds]]
+index = 312
+name = "Skidding"
+code = "vehicle"
+
+[[sounds]]
+index = 313
+name = "Tire squeal"
+code = "vehicle"
+
+[[sounds]]
+index = 314
+name = "Car passing by"
+code = "vehicle"
+
+[[sounds]]
+index = 315
+name = "Race car, auto racing"
+code = "vehicle"
+
+[[sounds]]
+index = 316
+name = "Truck"
+code = "vehicle"
+
+[[sounds]]
+index = 317
+name = "Air brake"
+code = "vehicle"
+
+[[sounds]]
+index = 318
+name = "Air horn, truck horn"
+code = "vehicle"
+
+[[sounds]]
+index = 319
+name = "Reversing beeps"
+code = "vehicle"
+
+[[sounds]]
+index = 320
+name = "Ice cream truck, ice cream van"
+code = "vehicle"
+
+[[sounds]]
+index = 321
+name = "Bus"
+code = "vehicle"
+
+[[sounds]]
+index = 322
+name = "Emergency vehicle"
+code = "siren"
+
+[[sounds]]
+index = 323
+name = "Police car (siren)"
+code = "siren"
+
+[[sounds]]
+index = 324
+name = "Ambulance (siren)"
+code = "siren"
+
+[[sounds]]
+index = 325
+name = "Fire engine, fire truck (siren)"
+code = "siren"
+
+[[sounds]]
+index = 326
+name = "Motorcycle"
+code = "motorcycle"
+
+[[sounds]]
+index = 327
+name = "Traffic noise, roadway noise"
+code = "vehicle"
+
+[[sounds]]
+index = 328
+name = "Rail transport"
+code = "train"
+
+[[sounds]]
+index = 329
+name = "Train"
+code = "train"
+
+[[sounds]]
+index = 330
+name = "Train whistle"
+code = "train"
+
+[[sounds]]
+index = 331
+name = "Train horn"
+code = "train"
+
+[[sounds]]
+index = 332
+name = "Railroad car, train wagon"
+code = "train"
+
+[[sounds]]
+index = 333
+name = "Train wheels squealing"
+code = "train"
+
+[[sounds]]
+index = 334
+name = "Subway, metro, underground"
+code = "train"
+
+[[sounds]]
+index = 335
+name = "Aircraft"
+code = "aircraft"
+
+[[sounds]]
+index = 336
+name = "Aircraft engine"
+code = "aircraft"
+
+[[sounds]]
+index = 337
+name = "Jet engine"
+code = "aircraft"
+
+[[sounds]]
+index = 338
+name = "Propeller, airscrew"
+code = "aircraft"
+
+[[sounds]]
+index = 339
+name = "Helicopter"
+code = "aircraft"
+
+[[sounds]]
+index = 340
+name = "Fixed-wing aircraft, airplane"
+code = "aircraft"
+
+[[sounds]]
+index = 341
+name = "Bicycle"
+code = "vehicle"
+
+[[sounds]]
+index = 342
+name = "Skateboard"
+code = "vehicle"
+
+[[sounds]]
+index = 343
+name = "Engine"
+code = "engine"
+
+[[sounds]]
+index = 344
+name = "Light engine (high frequency)"
+code = "engine"
+
+[[sounds]]
+index = 345
+name = "Dental drill, dentist's drill"
+code = "tool"
+
+[[sounds]]
+index = 346
+name = "Lawn mower"
+code = "engine"
+
+[[sounds]]
+index = 347
+name = "Chainsaw"
+code = "tool"
+
+[[sounds]]
+index = 348
+name = "Medium engine (mid frequency)"
+code = "engine"
+
+[[sounds]]
+index = 349
+name = "Heavy engine (low frequency)"
+code = "engine"
+
+[[sounds]]
+index = 350
+name = "Engine knocking"
+code = "engine"
+
+[[sounds]]
+index = 351
+name = "Engine starting"
+code = "engine"
+
+[[sounds]]
+index = 352
+name = "Idling"
+code = "engine"
+
+[[sounds]]
+index = 353
+name = "Accelerating, revving, vroom"
+code = "engine"
+
+[[sounds]]
+index = 354
+name = "Door"
+code = "door"
+
+[[sounds]]
+index = 355
+name = "Doorbell"
+code = "ring"
+
+[[sounds]]
+index = 356
+name = "Ding-dong"
+code = "ring"
+
+[[sounds]]
+index = 357
+name = "Sliding door"
+code = "door"
+
+[[sounds]]
+index = 358
+name = "Slam"
+code = "door"
+
+[[sounds]]
+index = 359
+name = "Knock"
+code = "knock"
+
+[[sounds]]
+index = 360
+name = "Tap"
+code = "knock"
+
+[[sounds]]
+index = 361
+name = "Squeak"
+code = "other"
+
+[[sounds]]
+index = 362
+name = "Cupboard open or close"
+code = "other"
+
+[[sounds]]
+index = 363
+name = "Drawer open or close"
+code = "other"
+
+[[sounds]]
+index = 364
+name = "Dishes, pots, and pans"
+code = "dishes"
+
+[[sounds]]
+index = 365
+name = "Cutlery, silverware"
+code = "dishes"
+
+[[sounds]]
+index = 366
+name = "Chopping (food)"
+code = "dishes"
+
+[[sounds]]
+index = 367
+name = "Frying (food)"
+code = "dishes"
+
+[[sounds]]
+index = 368
+name = "Microwave oven"
+code = "appliance"
+
+[[sounds]]
+index = 369
+name = "Blender"
+code = "appliance"
+
+[[sounds]]
+index = 370
+name = "Water tap, faucet"
+code = "water"
+
+[[sounds]]
+index = 371
+name = "Sink (filling or washing)"
+code = "water"
+
+[[sounds]]
+index = 372
+name = "Bathtub (filling or washing)"
+code = "water"
+
+[[sounds]]
+index = 373
+name = "Hair dryer"
+code = "appliance"
+
+[[sounds]]
+index = 374
+name = "Toilet flush"
+code = "water"
+
+[[sounds]]
+index = 375
+name = "Toothbrush"
+code = "other"
+
+[[sounds]]
+index = 376
+name = "Electric toothbrush"
+code = "appliance"
+
+[[sounds]]
+index = 377
+name = "Vacuum cleaner"
+code = "appliance"
+
+[[sounds]]
+index = 378
+name = "Zipper (clothing)"
+code = "other"
+
+[[sounds]]
+index = 379
+name = "Keys jangling"
+code = "other"
+
+[[sounds]]
+index = 380
+name = "Coin (dropping)"
+code = "other"
+
+[[sounds]]
+index = 381
+name = "Scissors"
+code = "other"
+
+[[sounds]]
+index = 382
+name = "Electric shaver, electric razor"
+code = "appliance"
+
+[[sounds]]
+index = 383
+name = "Shuffling cards"
+code = "other"
+
+[[sounds]]
+index = 384
+name = "Typing"
+code = "typing"
+
+[[sounds]]
+index = 385
+name = "Typewriter"
+code = "typing"
+
+[[sounds]]
+index = 386
+name = "Computer keyboard"
+code = "typing"
+
+[[sounds]]
+index = 387
+name = "Writing"
+code = "writing"
+
+[[sounds]]
+index = 388
+name = "Alarm"
+code = "alarm"
+
+[[sounds]]
+index = 389
+name = "Telephone"
+code = "ring"
+
+[[sounds]]
+index = 390
+name = "Telephone bell ringing"
+code = "ring"
+
+[[sounds]]
+index = 391
+name = "Ringtone"
+code = "ring"
+
+[[sounds]]
+index = 392
+name = "Telephone dialing, DTMF"
+code = "ring"
+
+[[sounds]]
+index = 393
+name = "Dial tone"
+code = "ring"
+
+[[sounds]]
+index = 394
+name = "Busy signal"
+code = "ring"
+
+[[sounds]]
+index = 395
+name = "Alarm clock"
+code = "alarm"
+
+[[sounds]]
+index = 396
+name = "Siren"
+code = "siren"
+
+[[sounds]]
+index = 397
+name = "Civil defense siren"
+code = "siren"
+
+[[sounds]]
+index = 398
+name = "Buzzer"
+code = "alarm"
+
+[[sounds]]
+index = 399
+name = "Smoke detector, smoke alarm"
+code = "alarm"
+
+[[sounds]]
+index = 400
+name = "Fire alarm"
+code = "alarm"
+
+[[sounds]]
+index = 401
+name = "Foghorn"
+code = "alarm"
+
+[[sounds]]
+index = 402
+name = "Whistle"
+code = "whistle"
+
+[[sounds]]
+index = 403
+name = "Steam whistle"
+code = "whistle"
+
+[[sounds]]
+index = 404
+name = "Mechanisms"
+code = "other"
+
+[[sounds]]
+index = 405
+name = "Ratchet, pawl"
+code = "other"
+
+[[sounds]]
+index = 406
+name = "Clock"
+code = "clock"
+
+[[sounds]]
+index = 407
+name = "Tick"
+code = "clock"
+
+[[sounds]]
+index = 408
+name = "Tick-tock"
+code = "clock"
+
+[[sounds]]
+index = 409
+name = "Gears"
+code = "other"
+
+[[sounds]]
+index = 410
+name = "Pulleys"
+code = "other"
+
+[[sounds]]
+index = 411
+name = "Sewing machine"
+code = "appliance"
+
+[[sounds]]
+index = 412
+name = "Mechanical fan"
+code = "appliance"
+
+[[sounds]]
+index = 413
+name = "Air conditioning"
+code = "appliance"
+
+[[sounds]]
+index = 414
+name = "Cash register"
+code = "appliance"
+
+[[sounds]]
+index = 415
+name = "Printer"
+code = "appliance"
+
+[[sounds]]
+index = 416
+name = "Camera"
+code = "other"
+
+[[sounds]]
+index = 417
+name = "Single-lens reflex camera"
+code = "other"
+
+[[sounds]]
+index = 418
+name = "Tools"
+code = "tool"
+
+[[sounds]]
+index = 419
+name = "Hammer"
+code = "tool"
+
+[[sounds]]
+index = 420
+name = "Jackhammer"
+code = "tool"
+
+[[sounds]]
+index = 421
+name = "Sawing"
+code = "tool"
+
+[[sounds]]
+index = 422
+name = "Filing (rasp)"
+code = "tool"
+
+[[sounds]]
+index = 423
+name = "Sanding"
+code = "tool"
+
+[[sounds]]
+index = 424
+name = "Power tool"
+code = "tool"
+
+[[sounds]]
+index = 425
+name = "Drill"
+code = "tool"
+
+[[sounds]]
+index = 426
+name = "Explosion"
+code = "impact"
+
+[[sounds]]
+index = 427
+name = "Gunshot, gunfire"
+code = "gunshot"
+
+[[sounds]]
+index = 428
+name = "Machine gun"
+code = "gunshot"
+
+[[sounds]]
+index = 429
+name = "Fusillade"
+code = "gunshot"
+
+[[sounds]]
+index = 430
+name = "Artillery fire"
+code = "gunshot"
+
+[[sounds]]
+index = 431
+name = "Cap gun"
+code = "gunshot"
+
+[[sounds]]
+index = 432
+name = "Fireworks"
+code = "impact"
+
+[[sounds]]
+index = 433
+name = "Firecracker"
+code = "impact"
+
+[[sounds]]
+index = 434
+name = "Burst, pop"
+code = "impact"
+
+[[sounds]]
+index = 435
+name = "Eruption"
+code = "impact"
+
+[[sounds]]
+index = 436
+name = "Boom"
+code = "impact"
+
+[[sounds]]
+index = 437
+name = "Wood"
+code = "wood"
+
+[[sounds]]
+index = 438
+name = "Chop"
+code = "wood"
+
+[[sounds]]
+index = 439
+name = "Splinter"
+code = "wood"
+
+[[sounds]]
+index = 440
+name = "Crack"
+code = "wood"
+
+[[sounds]]
+index = 441
+name = "Glass"
+code = "glass"
+
+[[sounds]]
+index = 442
+name = "Chink, clink"
+code = "glass"
+
+[[sounds]]
+index = 443
+name = "Shatter"
+code = "glass"
+
+[[sounds]]
+index = 444
+name = "Liquid"
+code = "water"
+
+[[sounds]]
+index = 445
+name = "Splash, splatter"
+code = "water"
+
+[[sounds]]
+index = 446
+name = "Slosh"
+code = "water"
+
+[[sounds]]
+index = 447
+name = "Squish"
+code = "water"
+
+[[sounds]]
+index = 448
+name = "Drip"
+code = "water"
+
+[[sounds]]
+index = 449
+name = "Pour"
+code = "water"
+
+[[sounds]]
+index = 450
+name = "Trickle, dribble"
+code = "water"
+
+[[sounds]]
+index = 451
+name = "Gush"
+code = "water"
+
+[[sounds]]
+index = 452
+name = "Fill (with liquid)"
+code = "water"
+
+[[sounds]]
+index = 453
+name = "Spray"
+code = "water"
+
+[[sounds]]
+index = 454
+name = "Pump (liquid)"
+code = "water"
+
+[[sounds]]
+index = 455
+name = "Stir"
+code = "water"
+
+[[sounds]]
+index = 456
+name = "Boiling"
+code = "water"
+
+[[sounds]]
+index = 457
+name = "Sonar"
+code = "noise"
+
+[[sounds]]
+index = 458
+name = "Arrow"
+code = "other"
+
+[[sounds]]
+index = 459
+name = "Whoosh, swoosh, swish"
+code = "other"
+
+[[sounds]]
+index = 460
+name = "Thump, thud"
+code = "impact"
+
+[[sounds]]
+index = 461
+name = "Thunk"
+code = "impact"
+
+[[sounds]]
+index = 462
+name = "Electronic tuner"
+code = "other"
+
+[[sounds]]
+index = 463
+name = "Effects unit"
+code = "other"
+
+[[sounds]]
+index = 464
+name = "Chorus effect"
+code = "music"
+
+[[sounds]]
+index = 465
+name = "Basketball bounce"
+code = "impact"
+
+[[sounds]]
+index = 466
+name = "Bang"
+code = "impact"
+
+[[sounds]]
+index = 467
+name = "Slap, smack"
+code = "impact"
+
+[[sounds]]
+index = 468
+name = "Whack, thwack"
+code = "impact"
+
+[[sounds]]
+index = 469
+name = "Smash, crash"
+code = "impact"
+
+[[sounds]]
+index = 470
+name = "Breaking"
+code = "impact"
+
+[[sounds]]
+index = 471
+name = "Bouncing"
+code = "impact"
+
+[[sounds]]
+index = 472
+name = "Whip"
+code = "impact"
+
+[[sounds]]
+index = 473
+name = "Flap"
+code = "other"
+
+[[sounds]]
+index = 474
+name = "Scratch"
+code = "other"
+
+[[sounds]]
+index = 475
+name = "Scrape"
+code = "other"
+
+[[sounds]]
+index = 476
+name = "Rub"
+code = "other"
+
+[[sounds]]
+index = 477
+name = "Roll"
+code = "other"
+
+[[sounds]]
+index = 478
+name = "Crushing"
+code = "other"
+
+[[sounds]]
+index = 479
+name = "Crumpling, crinkling"
+code = "other"
+
+[[sounds]]
+index = 480
+name = "Tearing"
+code = "other"
+
+[[sounds]]
+index = 481
+name = "Beep, bleep"
+code = "alarm"
+
+[[sounds]]
+index = 482
+name = "Ping"
+code = "bell"
+
+[[sounds]]
+index = 483
+name = "Ding"
+code = "bell"
+
+[[sounds]]
+index = 484
+name = "Clang"
+code = "impact"
+
+[[sounds]]
+index = 485
+name = "Squeal"
+code = "other"
+
+[[sounds]]
+index = 486
+name = "Creak"
+code = "other"
+
+[[sounds]]
+index = 487
+name = "Rustle"
+code = "other"
+
+[[sounds]]
+index = 488
+name = "Whir"
+code = "noise"
+
+[[sounds]]
+index = 489
+name = "Clatter"
+code = "impact"
+
+[[sounds]]
+index = 490
+name = "Sizzle"
+code = "noise"
+
+[[sounds]]
+index = 491
+name = "Clicking"
+code = "other"
+
+[[sounds]]
+index = 492
+name = "Clickety-clack"
+code = "other"
+
+[[sounds]]
+index = 493
+name = "Rumble"
+code = "noise"
+
+[[sounds]]
+index = 494
+name = "Plop"
+code = "water"
+
+[[sounds]]
+index = 495
+name = "Jingle, tinkle"
+code = "bell"
+
+[[sounds]]
+index = 496
+name = "Hum"
+code = "noise"
+
+[[sounds]]
+index = 497
+name = "Zing"
+code = "other"
+
+[[sounds]]
+index = 498
+name = "Boing"
+code = "other"
+
+[[sounds]]
+index = 499
+name = "Crunch"
+code = "other"
+
+[[sounds]]
+index = 500
+name = "Silence"
+code = ""
+
+[[sounds]]
+index = 501
+name = "Sine wave"
+code = "noise"
+
+[[sounds]]
+index = 502
+name = "Harmonic"
+code = "noise"
+
+[[sounds]]
+index = 503
+name = "Chirp tone"
+code = "noise"
+
+[[sounds]]
+index = 504
+name = "Sound effect"
+code = ""
+
+[[sounds]]
+index = 505
+name = "Pulse"
+code = "noise"
+
+[[sounds]]
+index = 506
+name = "Inside, small room"
+code = ""
+
+[[sounds]]
+index = 507
+name = "Inside, large room or hall"
+code = ""
+
+[[sounds]]
+index = 508
+name = "Inside, public space"
+code = ""
+
+[[sounds]]
+index = 509
+name = "Outside, urban or manmade"
+code = ""
+
+[[sounds]]
+index = 510
+name = "Outside, rural or natural"
+code = ""
+
+[[sounds]]
+index = 511
+name = "Reverberation"
+code = ""
+
+[[sounds]]
+index = 512
+name = "Echo"
+code = ""
+
+[[sounds]]
+index = 513
+name = "Noise"
+code = "noise"
+
+[[sounds]]
+index = 514
+name = "Environmental noise"
+code = "noise"
+
+[[sounds]]
+index = 515
+name = "Static"
+code = "noise"
+
+[[sounds]]
+index = 516
+name = "Mains hum"
+code = "noise"
+
+[[sounds]]
+index = 517
+name = "Distortion"
+code = "noise"
+
+[[sounds]]
+index = 518
+name = "Sidetone"
+code = "noise"
+
+[[sounds]]
+index = 519
+name = "Cacophony"
+code = "noise"
+
+[[sounds]]
+index = 520
+name = "White noise"
+code = "noise"
+
+[[sounds]]
+index = 521
+name = "Pink noise"
+code = "noise"
+
+[[sounds]]
+index = 522
+name = "Throbbing"
+code = "noise"
+
+[[sounds]]
+index = 523
+name = "Vibration"
+code = "noise"
+
+[[sounds]]
+index = 524
+name = "Television"
+code = "media"
+
+[[sounds]]
+index = 525
+name = "Radio"
+code = "media"
+
+[[sounds]]
+index = 526
+name = "Field recording"
+code = "other"

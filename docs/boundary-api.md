@@ -514,8 +514,8 @@ a written line as it is made.
   part's voice at which its pause is judged, and `patienceMs`, the pause that ends a part whatever it sounds like, at
   least `silenceMs` and at most 60000, and optionally `expected`, the keys of the voices the caller expects, separated
   by commas. A call that could not be heard is refused before the upgrade, as a hearing is,
-  and so is one while the diarizer or the speaker model is not installed (`install.toml`, `live-models` and
-  `speaker-model`), `failed`.
+  and so is one while the diarizer, the speaker model or the sound model is not installed (`install.toml`,
+  `live-models` and `speaker-model`), `failed`.
 - **In,** binary messages are the talk's sound, 16 kHz mono 16-bit little-endian, all of it, silence included; one
   holds at most 1 MiB. A text message is passed over.
 - **Who speaks** is heard by the diarizer every `step_ms` (「The policy」), each voice keeping its number for the talk.
@@ -547,8 +547,17 @@ a written line as it is made.
   to be, which writes nothing down and has no `utterance`: the part is heard again once `partial_new_ms` of new
   sound stands and no hearing of it is out, after its first two hearings going on from the words last heard. A talk
   whose service cannot go on from words is told no partial, and hears each part whole once it ends.
+- **What sounds** is heard by the sound tagger every `sound_every_ms`, from the frames of the latest
+  `sound_window_ms` nobody speaks in, where they run `sound_least_ms`. A class of `policy/sounds.toml` is heard from
+  the probability `sound_starts`, and has ended once under `sound_ends` for `sound_ends_after_ms`. Once a class ends or
+  has been heard `sound_told_after_ms`, `{"type":"sound","id","from","to","sounds":[{"name","code","score"}]}` is told,
+  the `sounds_most` likeliest of the classes not yet told; a class is told again only after it has been gone
+  `sound_again_after_seconds`. `name` is the class's AudioSet name and `code` what a screen words it by; speech,
+  silence, sound effects and the feel of a place have no code and are never told. `from` and `to` are sample numbers
+  of the sound sent, and `from` may stand before the `to` of a part already told. A tagger that does not run is logged
+  and the talk goes on without sounds.
 - **While nobody speaks,** `{"type":"quiet","to"}` is told every five seconds of sound: no part holds any sound before
-  the sample `to`.
+  the sample `to`, and no sound still to be told begins before it.
 - **What could not be done** is told as `{"type":"failed","code","reason"}`: a part that could not be heard, which is
   dropped; `turn-unjudged`, told once, where the turn model is not installed or does not run, parts then ending at
   `patienceMs`; or who speaks not being heard, `failed`, after which the socket closes.
@@ -1076,6 +1085,9 @@ turn that ends a part, `early_probability` in a pause shorter than `early_pause_
 And `live`, what the diarizer of a live talk is fed: `step_ms`, the new sound between two hearings, `memory_seconds`,
 the latest speech heard again, `voice_memory_seconds`, each voice's latest speech heard again whatever its age, and
 `tail_ms`, the sound just before the new one.
+The same table holds how a talk's other sounds are told (「Spoken talk」): `sound_every_ms`, `sound_window_ms`,
+`sound_least_ms`, `sound_starts`, `sound_ends`, `sound_ends_after_ms`, `sound_told_after_ms`,
+`sound_again_after_seconds` and `sounds_most`.
 No route serves them; the voices list the emotions, and a synthesis
 outside them is refused.
 

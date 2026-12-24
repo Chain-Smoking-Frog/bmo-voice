@@ -57,6 +57,24 @@ pub struct LivePolicy {
   pub voice_memory_seconds: u64,
   /// The sound just before the new one, in milliseconds, the diarizer hears again as it came.
   pub tail_ms: u64,
+  /// The sound, in milliseconds, between two askings of the sound tagger.
+  pub sound_every_ms: u64,
+  /// The latest sound, in milliseconds, the tagger is asked about.
+  pub sound_window_ms: u64,
+  /// The least sound nobody speaks in, in milliseconds, the tagger is asked about.
+  pub sound_least_ms: u64,
+  /// The probability from which a class is heard.
+  pub sound_starts: f32,
+  /// The probability under which a heard class is no longer.
+  pub sound_ends: f32,
+  /// How long, in milliseconds, a class is gone before it has ended.
+  pub sound_ends_after_ms: u64,
+  /// How long, in milliseconds, a class is heard before it is told though it goes on.
+  pub sound_told_after_ms: u64,
+  /// How long, in seconds, a told class is gone before it is told again.
+  pub sound_again_after_seconds: u64,
+  /// The most classes one telling names.
+  pub sounds_most: usize,
 }
 
 /// The values speakers are told apart by (`docs/boundary-api.md`, 「The policy」).

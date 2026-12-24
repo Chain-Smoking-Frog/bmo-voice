@@ -712,7 +712,7 @@ pub fn openapi() -> Value {
   let mut stream = operation(
     "openHearingStream",
     "speech",
-    "A socket a live talk is heard over: unbroken 16 kHz mono 16-bit sound in; whether someone speaks, the words so far and each finished part with who spoke it out.",
+    "A socket a live talk is heard over: unbroken 16 kHz mono 16-bit sound in; whether someone speaks, the words so far, each finished part with who spoke it and each sound that is no speech out.",
     Asked {
       parameters: vec![
         asked("language", true, "string", "The spoken language's code."),
