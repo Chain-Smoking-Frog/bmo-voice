@@ -329,7 +329,7 @@ fn spoken_after(marked: &str) -> Option<String> {
 
 #[test]
 fn a_place_inside_a_word_a_number_or_an_abbreviation_is_none() {
-  for marked in [
+  let placed = [
     "배포|할까요?",
     "don|'t",
     "don'|t",
@@ -355,11 +355,33 @@ fn a_place_inside_a_word_a_number_or_an_abbreviation_is_none() {
     "me@|example.com",
     "example.|com",
     "main.|rs",
-  ] {
-    assert_eq!(spoken_after(marked), None, "{marked}");
-  }
+    "됐어요.|next",
+  ]
+  .into_iter()
+  .chain(WRITTEN_ON)
+  .filter_map(|marked| Some((marked, spoken_after(marked)?)))
+  .collect::<Vec<_>>();
 
+  assert!(placed.is_empty(), "{placed:#?}");
   assert_eq!(heard_before("Open 24/7 now", "7", Language::En, &[]), None);
+}
+
+// Files' names, an address and a span of days, whose place stands inside them in a line's written words too.
+const WRITTEN_ON: [&str; 6] =
+  ["보고서.|pdf", "file2.|txt", "h264.|mp4", "s3.|example.com", "README.|MD", "3~|5일"];
+
+#[test]
+fn a_place_inside_a_files_name_an_address_or_a_span_of_the_written_words_is_none() {
+  let placed = WRITTEN_ON
+    .into_iter()
+    .filter_map(|marked| {
+      let (_, after) = marked.split_once('|')?;
+
+      Some((marked, heard_before(&marked.replace('|', ""), after, Language::En, &[])?))
+    })
+    .collect::<Vec<_>>();
+
+  assert!(placed.is_empty(), "{placed:#?}");
 }
 
 #[test]
@@ -371,7 +393,10 @@ fn a_place_at_the_signs_closing_a_word_is_the_next_words() {
     ("(Done|.) Next", "Next"),
     ("Done.|Next", "Next"),
     ("Done. |next", "next"),
-    ("됐어요.|next", "next"),
+    ("네~|다음", "다음"),
+    ("됐습니다.|API", "API"),
+    ("README.|Next", "Next"),
+    ("OK.|I will", "I will"),
     ("24/7 |now", "now"),
     ("됐습니다.|다음", "다음"),
     ("됐습니다.|3개", "3개"),

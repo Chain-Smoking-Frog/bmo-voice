@@ -423,12 +423,17 @@ any other way.
     `@` between two letters or figures makes one word of them (`24/7`, `R&D`); where signs stand in a row, as in
     `C++/Rust` or `https://`, none of them does. One asked between a word and the signs closing it is heard after
     those signs.
-  - A full stop no space follows stands inside an abbreviation after a single Latin letter another Latin letter
-    follows (`U.S.`), after a Latin letter before a single one with a stop of its own (`Ph.D.`), after the last letter
-    of such a run where a letter or a figure is written onto it, after a Latin letter before a figure (`No.5`), and
-    after one before a small letter (`main.rs`, `example.com`). A sentence's end written the same way with no space
-    after it, as in `Done.3`, `done.next` or `Plan B.Next`, is read as one too, so an alert asked there is left out;
-    with a space after the stop it is heard. `Mr.Kim` is written as `Done.Next` is, so an alert is heard inside it.
+  - A full stop no space follows stands inside a name or an abbreviation before a small letter, whatever letter or
+    figure is before it (`main.rs`, `h264.mp4`, `s3.example.com`, a Korean word before `pdf`), between two capitals
+    where a third follows (`README.MD`), after a single Latin letter another Latin letter follows (`U.S.`), after a
+    Latin letter before a single one with a stop of its own (`Ph.D.`), after the last letter of such a run where a
+    letter or a figure is written onto it, and after a Latin letter before a figure (`No.5`). A `.`, `,`, `:` or `~`
+    between two figures stands inside a number or a span (`3.5`, `10:30`, `3~5`).
+  - A sentence's end written the same way with no space after it, as in `Done.3`, `done.next`, `Plan B.Next`,
+    `Total 3.next` or `API.CPU`, or a Korean sentence before a small Latin letter, is read as one too, so an alert asked
+    there is left out; with a space after the stop it is heard. A name written as any other sentence's end is taken for
+    one, so an alert is heard inside it: `Mr.Kim` and `Report.PDF`, written as `Done.Next` is, `file2.PDF`, and a Korean
+    word before `.PDF` or `.7z`. One is heard too inside a span whose first figure has a word after it (`3pm~5pm`).
   - A stretch of signs alone, such as an ellipsis or an opening bracket, is never asked of the speech API by itself:
     it is said with the words after it, and its alerts and theirs are heard in order before the signs. A line of signs
     alone is said without its alerts.
