@@ -24,6 +24,7 @@ use crate::events::{
   SYNTHESIS_ENDED,
 };
 use crate::script::reading::Language;
+use crate::speech::alerts::{Placed, place_in_spoken, place_in_text};
 use crate::store::{self, StoreError, voices};
 use crate::wire::{
   Briefing, BriefingLine, BriefingQuery, BriefingStop, BriefingsStopped, NewBriefing, Page, SpeechKind,
@@ -49,6 +50,53 @@ async fn held_briefing(served: &Served, held: &store::syntheses::Row) -> Result<
   ))
 }
 
+// The most alerts one line holds.
+const MOST_ALERTS: usize = 8;
+
+// Where in a line's spoken words the alerts asked with it are heard. One whose place the words do not settle is left
+// out and told in the journal; where the spoken words do not stand yet, only one opening the line has a place. A line
+// a registered service says holds none.
+async fn placed_alerts(context: &Context, asked: &NewBriefing, words: &Words) -> Vec<Placed> {
+  if asked.service.is_some() || asked.alerts.is_empty() {
+    return vec![];
+  }
+
+  let names = if asked.spoken.is_none() && asked.alerts.iter().any(|alert| alert.at > 0) {
+    voices::said_names(&context.db).await.unwrap_or_else(|why| {
+      eprintln!("voice: the voice name table was not read for a line's alerts: {why}");
+      vec![]
+    })
+  } else {
+    vec![]
+  };
+  let place = |at: usize| match (&words.spoken, &asked.spoken) {
+    _ if at == 0 => Some(0),
+    (Some(_), Some(given)) => place_in_spoken(given, at),
+    (Some(spoken), None) => place_in_text(&asked.text, at, spoken, words.language, &names),
+    (None, _) => None,
+  };
+
+  asked
+    .alerts
+    .iter()
+    .filter_map(|alert| {
+      let placed = place(alert.at as usize).map(|place| Placed {
+        sound: alert.sound.clone(),
+        place,
+      });
+
+      if placed.is_none() {
+        eprintln!(
+          "voice: the alert {:?} at {} is left out: the spoken words do not settle where it is heard",
+          alert.sound, alert.at
+        );
+      }
+
+      placed
+    })
+    .collect()
+}
+
 /// `POST /briefings`: a line spoken for a room, answered at once, its synthesis speaking apart and its end told
 /// as `briefing.ended`.
 pub(super) async fn create_briefing(
@@ -66,6 +114,10 @@ pub(super) async fn create_briefing(
 
   if asked.kind.names_its_line() && asked.message_id.is_none() {
     return Err(Refused::bad_request("a full reading names the line it reads"));
+  }
+
+  if asked.alerts.len() > MOST_ALERTS {
+    return Err(Refused::bad_request(format!("a briefing holds at most {MOST_ALERTS} alerts")));
   }
 
   // Settled before anything is taken in, so a service the person may not use takes no line.
@@ -97,6 +149,7 @@ pub(super) async fn create_briefing(
   let language = line_language(asked.language.as_deref(), &script, &voice)?;
   let words =
     words_of(&served.context, script, asked.spoken.as_deref(), language, asked.asked_by.clone()).await?;
+  let alerts = placed_alerts(&served.context, &asked, &words).await;
   let at = crate::now_ms();
   // Held from the rows' insert to their events, so no change told of them, a stop's above all, is numbered before
   // their creation.
@@ -158,7 +211,11 @@ pub(super) async fn create_briefing(
     synthesis_id,
     Some(id),
     voice,
-    Words { by, ..words },
+    Words {
+      by,
+      alerts,
+      ..words
+    },
   );
 
   Ok((StatusCode::CREATED, Json(briefing)).into_response())
@@ -216,6 +273,7 @@ pub async fn take_up(context: Arc<Context>, events: Events) -> Result<usize, Sto
       found: None,
       from: row.record.spoken_from,
       by: None,
+      alerts: vec![],
     };
 
     speak_apart(Arc::clone(&context), events.clone(), id, briefing, voice, words);

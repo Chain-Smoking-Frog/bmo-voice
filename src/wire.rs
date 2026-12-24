@@ -751,6 +751,16 @@ pub struct Briefing {
   pub finished_at: Option<i64>,
 }
 
+/// An alert sound heard in a line's own sound.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct BriefingAlert {
+  /// The sound's name in the `[alerts]` table of the voice's `voice.toml`.
+  pub sound: String,
+  /// How many characters of `spoken`, or of `text` where no `spoken` is given, stand before the words it is heard before.
+  pub at: u32,
+}
+
 /// A line to speak for a room.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -786,6 +796,9 @@ pub struct NewBriefing {
   /// The registered speech service that says the line, in its own voice, for the person `Owner-Key` names.
   #[serde(default)]
   pub service: Option<i64>,
+  /// The alert sounds heard in the line, at most 8; none where absent, and none in a line a registered service says.
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub alerts: Vec<BriefingAlert>,
 }
 
 /// A page of briefings, narrowed.

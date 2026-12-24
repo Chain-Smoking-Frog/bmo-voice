@@ -167,7 +167,7 @@ pub(crate) async fn begun(address: &str, answer: reqwest::Response) -> Result<An
     .get("speech-timing")
     .and_then(|said| said.to_str().ok())
     .map(str::to_owned);
-  let mut rest = answer.bytes_stream().boxed();
+  let mut rest = answer.bytes_stream().fuse().boxed();
   let first = loop {
     match rest.next().await {
       Some(Ok(bytes)) if bytes.is_empty() => {}

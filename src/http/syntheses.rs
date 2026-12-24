@@ -18,6 +18,7 @@ use crate::policy::POLICY;
 use crate::script::convert::Converted;
 use crate::script::reading::Language;
 use crate::script::unconverted;
+use crate::speech::alerts::Placed;
 use crate::store::syntheses::{Record, SpokenFrom};
 use crate::store::{self, voices};
 use crate::wire::{NewSynthesis, Synthesis, SynthesisState};
@@ -289,6 +290,7 @@ pub(super) async fn words_of(
     found,
     from,
     by: None,
+    alerts: vec![],
   })
 }
 
@@ -309,7 +311,7 @@ pub(super) fn unspeakable(why: crate::speech::spoken::Unspeakable) -> Refused {
 // A line's two texts, the written words and the spoken words where they already stand, the language the voice
 // says them in, who its caller said asks it, what the mechanical conversion gave for its written words where it ran,
 // what the check found in the spoken words the conversion gave, and the stage the spoken words came from where they
-// already stand; and the registered service that says it, where one was asked.
+// already stand; the registered service that says it, where one was asked; and the alerts heard in it.
 pub(super) struct Words {
   pub(super) text: String,
   pub(super) spoken: Option<String>,
@@ -319,6 +321,7 @@ pub(super) struct Words {
   pub(super) found: Option<String>,
   pub(super) from: Option<SpokenFrom>,
   pub(super) by: Option<ByService>,
+  pub(super) alerts: Vec<Placed>,
 }
 
 // What the conversion gave for a line, as its row keeps it (`docs/store.md`, `voice_syntheses`), and what the check

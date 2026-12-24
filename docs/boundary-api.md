@@ -365,11 +365,11 @@ any other way.
 
 | Route | Body or query | Answer |
 |---|---|---|
-| `POST /briefings` | `voiceName`, `text`, `spoken?`, `language?`, `chatId`, `messageId?`, `kind`, `title?`, `emotion?`, `plays?`, `key?`, `askedBy?`, `service?` | 201, the briefing; 200, the one its `key` already names |
+| `POST /briefings` | `voiceName`, `text`, `spoken?`, `language?`, `chatId`, `messageId?`, `kind`, `title?`, `emotion?`, `plays?`, `key?`, `askedBy?`, `service?`, `alerts?` | 201, the briefing; 200, the one its `key` already names |
 | `GET /briefings` | `chatId?`, `messageId?`, `kind?`, `awaitsLine?`, `after`, `limit` | a page of briefings, newest first |
 | `GET /briefings/{briefingId}` | | one briefing |
 | `POST /briefings/{briefingId}/line` | `messageId`, a number or null | the briefing |
-| `GET /briefings/{briefingId}/sound` | | the sound, OGG/Opus, with `Range` once the briefing is done; while it is being made, as its synthesis's, `audio/wav` where a registered service says it |
+| `GET /briefings/{briefingId}/sound` | | the sound, OGG/Opus, with `Range` once the briefing is done; while it is being made, as its synthesis's, `audio/wav` where a registered service says it or alerts are joined into it |
 | `POST /briefings/stop` | `chatId?`, `kind?` | the briefings it stopped, a page whose `more` is false |
 
 - **A briefing is a line spoken for a room in a voice,** kept with the room and the line it speaks: `id`,
@@ -402,6 +402,17 @@ any other way.
   kept as any briefing's, `voiceName` naming the voice they are written for. Its sound is a 24 kHz mono 16-bit WAV
   that grows as the service gives it, its header's two sizes the largest there are, and once the service ends it is
   kept as OGG/Opus where every synthesis's sound is. A restart does not say such a line again: it ends `failed`.
+- **A briefing may hold alerts,** short sounds joined into its own sound. `alerts` lists at most 8, more being 400
+  `bad-request`, each `{sound, at}`: `sound` is a name in the `[alerts]` table of the voice's folder
+  (`docs/voice-plan.md`, 「The voices」), and `at` how many characters (Unicode scalar values) stand before the words
+  it is heard before, counted in `spoken` where the caller gave it and in `text` as it was sent otherwise. The sounds
+  are part of the sound kept and served. While it is made that sound is a 24 kHz mono 16-bit WAV that grows, as a
+  registered service's is, and then OGG/Opus.
+  - An alert whose sound the folder does not give, or whose place the spoken words do not settle, is left out and
+    told in the journal: one after a web address in `text`, which the script takes out, or one inside a word said.
+  - A line no alert is left in is made and kept exactly as one that asked none. So is one whose speech API refuses
+    bare samples or whose encoder fails, which the journal tells.
+  - A line a registered service says, and one a restart takes up again, are said without alerts.
 - **A key makes a briefing once,** as it does a synthesis (「Syntheses」): the key is its synthesis's, and a `POST`
   naming a key the synthesis of a briefing holds, not yet `failed`, is answered 200 with that briefing. A key a
   synthesis holds that speaks no briefing is answered 409 `conflict`.
@@ -839,7 +850,7 @@ its `GET /v1/voices` through its node's shell with no card.
 
 | Call | Route | Used for |
 |---|---|---|
-| a line's sound | `POST <address>/v1/audio/speech` with `model`, `voice`, `input` and `response_format` `opus`, or `pcm` for a speech stream and of a speech server | the sound of a line, written as it comes, in an `openai-speech` voice, `input` being its spoken words, and of a speech the speech server is forwarded (「The speech API」) |
+| a line's sound | `POST <address>/v1/audio/speech` with `model`, `voice`, `input` and `response_format` `opus`, or `pcm` for a speech stream, for each part of a line alerts are joined into and of a speech server | the sound of a line, written as it comes, in an `openai-speech` voice, `input` being its spoken words, and of a speech the speech server is forwarded (「The speech API」) |
 | the models | `GET <address>/v1/models` | the speech server's models, listed as the speech API's |
 | the voices | `GET <address>/v1/voices` | the voices installed on a node's speech server, for `GET /voice-servers` |
 

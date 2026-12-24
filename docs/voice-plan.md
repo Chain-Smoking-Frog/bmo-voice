@@ -38,6 +38,10 @@ caller does with the sound is the caller's.
   keeps the OGG/Opus sound answered as it stands. The synthesis asks no card and reaches no node; the style, the
   seed and the emotion are not sent. An API that refuses, answers no OGG/Opus sound or does not answer within the speech
   answer's clock fails the synthesis, naming its address, and a stopped line's call is closed.
+- **A line with alerts is joined by the engine** (`docs/boundary-api.md`, 「Briefings」): its spoken words are cut only
+  where an alert is heard, each part is asked of the same API in turn as `pcm`, bare 24 kHz mono 16-bit samples, and
+  the alerts and the parts are written one after another into one sound, which the encoder writes as OGG/Opus. A part
+  is asked for on its own, so its intonation begins anew and the next part may come a moment late.
 - **The engine is a speech API itself** (`docs/boundary-api.md`, 「The speech API」): every model is forwarded to the
   speech server on the voice node of a card the master grants the line. That server resolves a voice in its own list
   alone, never in the engine's table, so no call comes back round.
@@ -275,9 +279,15 @@ A live hearing (`POST /hearings`) is corrected by the hearing corrections (`docs
 
 ## The voices
 
-- **A speech API's voice is a declaration.** Its folder under the voices folder holds `voice.toml` alone, with
+- **A speech API's voice is a declaration.** Its folder under the voices folder holds `voice.toml` and no weights, with
   `engine = "openai-speech"` and a `[speech]` table: `address`, the API's base address, `model` and `voice`, as the
   API knows them, and `key_file?`, the file under the data root's `env/` whose key is sent as the bearer.
+- **A speech API's voice may name alert sounds** in an `[alerts]` table of its `voice.toml`: each a name of the user's
+  choosing with a WAV file, a path from the folder, as `done = "alerts/done.wav"`. A file is read for every line that
+  asks it, at 8 to 192 kHz with any number of channels, and lasts 2 seconds at most. The engine ships none, and
+  `scripts/voice-install.ts` carries `voice.toml` alone, so the user puts the files into the voice's folder under the
+  voices folder. A file that is missing, does not read, is silent or runs longer is left out and told in the journal. A
+  voice with no such table gives no alert and tells nothing.
 - **The voices table says which one speaks** (`docs/store.md`): one row per voice, at most one current. The current
   voice is the chat agent's where its registration names none.
 - **No served voice takes a continuation prompt.** The prompt columns stand only on the retired VoxCPM2 rows.
@@ -291,7 +301,7 @@ A live hearing (`POST /hearings`) is corrected by the hearing corrections (`docs
 ## Where the weights live
 
 - **The voices stand under the data root's `voice/voices/`** (`weights/checkpoints.toml`), outside every checkout and
-  carried by the deployment's backup. A speech API's voice is its `voice.toml` alone; a retired voice keeps what it
+  carried by the deployment's backup. A speech API's voice is its `voice.toml` and its alert sounds; a retired voice keeps what it
   was installed with.
 - **The speech server's voices stand under `voice/speech-voices/`** there, the record every voice node's copy is
   pushed from (「The speech server」).
@@ -473,6 +483,9 @@ quantized to int4 and the fast one to int8. What it works out without torch is `
   since OGG/Opus is written at that rate, and a gain and a peak limiter set the level.
 - **The speech server speaks every piece at one level** (`synth/level.py`): -16 LUFS integrated loudness
   (ITU-R BS.1770), raised by 24 dB at most, its sample peaks held at -2 dBFS by a look-ahead limiter.
+- **An alert is as loud as the speech it is heard with** (`src/speech/alerts.rs`): the one opening a line as the first
+  second of speech, a later one as the last ten seconds before it, by the mean level of the 50 ms windows within 20 dB
+  of the loudest, its peak kept at 0.9 at most. Where that speech is silent it stands at -20 dBFS.
 - **The encoder only lowers a level:** a recording whose peak stands over 0.95 is scaled down whole rather than
   clipped, and one under it is written as it arrived.
 - **A read line has one gain for its whole length,** its `[reading]` `gain_db`, under the same limiter, on the stream

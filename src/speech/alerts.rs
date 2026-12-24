@@ -166,19 +166,21 @@ impl Alert {
 // How loud a sound is where it sounds: the root mean square of its windows within `PAUSE` of the loudest, none where
 // it is silent throughout.
 fn loudness(samples: &[f64]) -> Option<f64> {
-  let powers = samples
-    .chunks(WINDOW)
-    .map(|window| window.iter().map(|sample| sample * sample).sum::<f64>() / window.len() as f64)
-    .collect::<Vec<_>>();
-  let loudest = powers.iter().copied().fold(0.0, f64::max);
+  let power =
+    |window: &[f64]| window.iter().map(|sample| sample * sample).sum::<f64>() / window.len() as f64;
+  let loudest = samples.chunks(WINDOW).map(power).fold(0.0, f64::max);
 
   if loudest.sqrt() < SILENCE {
     return None;
   }
 
-  let sounding = powers.into_iter().filter(|power| *power >= loudest * PAUSE * PAUSE).collect::<Vec<_>>();
+  let sounding = samples
+    .chunks(WINDOW)
+    .filter(|window| power(window) >= loudest * PAUSE * PAUSE)
+    .collect::<Vec<_>>()
+    .concat();
 
-  Some((sounding.iter().sum::<f64>() / sounding.len() as f64).sqrt())
+  Some(power(&sounding).sqrt())
 }
 
 // Samples at one rate made samples at `RATE`, the same length and pitch, through their spectrum. The sound is followed
@@ -209,6 +211,42 @@ fn resampled(samples: Vec<f64>, rate: u32) -> Vec<f64> {
   planner.plan_fft_inverse(told).process(&mut made);
 
   made[..length].iter().map(|sample| sample.re / whole as f64).collect()
+}
+
+/// An alert asked in a line: the sound's name, and the byte of the line's spoken words it is heard before.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Placed {
+  pub sound: String,
+  pub place: usize,
+}
+
+/// A stretch of a line's spoken words with no alert inside it, and the alerts heard before it, in order.
+#[derive(Clone, Debug)]
+pub struct Part<'a> {
+  pub alerts: Vec<&'a Alert>,
+  pub words: &'a str,
+}
+
+/// A line's spoken words cut only where an alert whose sound is among `sounds` is heard.
+pub fn parts<'a>(text: &'a str, placed: &[Placed], sounds: &'a BTreeMap<String, Alert>) -> Vec<Part<'a>> {
+  let mut heard = BTreeMap::from([(0, vec![])]);
+
+  for one in placed {
+    if let Some(alert) = sounds.get(&one.sound) {
+      heard.entry(one.place).or_insert_with(Vec::new).push(alert);
+    }
+  }
+
+  let ends = heard.keys().copied().skip(1).chain([text.len()]).collect::<Vec<_>>();
+
+  heard
+    .into_iter()
+    .zip(ends)
+    .map(|((from, alerts), end)| Part {
+      alerts,
+      words: text[from..end].trim_end(),
+    })
+    .collect()
 }
 
 /// Where the words after the first `at` characters of a caller's own spoken words begin, as a byte of those words

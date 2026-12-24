@@ -183,6 +183,7 @@ async fn brief(
       key: None,
       asked_by: None,
       service: None,
+      alerts: vec![],
     })
     .await
     .map_err(|why| why.to_string())?;

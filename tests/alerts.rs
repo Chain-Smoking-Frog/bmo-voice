@@ -14,17 +14,17 @@ use crate::support::DataRoot;
 
 const TONE: f64 = 440.0;
 
-fn tone(rate: u32, seconds: f64, height: f64) -> Vec<f64> {
+pub(crate) fn tone(rate: u32, seconds: f64, height: f64) -> Vec<f64> {
   (0..(f64::from(rate) * seconds) as usize)
     .map(|at| height * (TAU * TONE * at as f64 / f64::from(rate)).sin())
     .collect()
 }
 
-fn pcm(samples: &[f64]) -> Vec<i16> {
+pub(crate) fn pcm(samples: &[f64]) -> Vec<i16> {
   samples.iter().map(|sample| (sample * 32_767.0) as i16).collect()
 }
 
-fn write(file: &Path, rate: u32, channels: &[&[f64]]) {
+pub(crate) fn write(file: &Path, rate: u32, channels: &[&[f64]]) {
   let spec = hound::WavSpec {
     channels: channels.len() as u16,
     sample_rate: rate,

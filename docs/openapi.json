@@ -2884,6 +2884,13 @@
             "format": "int64",
             "description": "The registered speech service that says the line, in its own voice, for the person `Owner-Key` names.",
             "default": null
+          },
+          "alerts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BriefingAlert"
+            },
+            "description": "The alert sounds heard in the line, at most 8; none where absent, and none in a line a registered service says."
           }
         },
         "required": [
@@ -2913,6 +2920,27 @@
           }
         ],
         "description": "What a briefing is: a line's gist heard live, a whole line read out on that line, or a line an agent says to a\nroom in its own voice as a voice message."
+      },
+      "BriefingAlert": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "sound": {
+            "type": "string",
+            "description": "The sound's name in the `[alerts]` table of the voice's `voice.toml`."
+          },
+          "at": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0,
+            "description": "How many characters of `spoken`, or of `text` where no `spoken` is given, stand before the words it is heard before."
+          }
+        },
+        "required": [
+          "sound",
+          "at"
+        ],
+        "description": "An alert sound heard in a line's own sound."
       },
       "Briefing": {
         "type": "object",

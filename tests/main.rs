@@ -3,6 +3,7 @@
 
 mod alerts;
 mod baseline;
+mod briefing_alerts;
 mod briefing_services;
 mod briefings;
 mod declared;
