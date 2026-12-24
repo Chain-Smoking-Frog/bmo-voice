@@ -523,18 +523,23 @@ a written line as it is made.
   open the latest second of sound is kept. `{"type":"speaking","on"}` is true as a part opens, and false, after the
   last part, once every opened part was told or dropped and nobody speaks.
 - **A part** is a stretch one voice spoke, told as `{"type":"part","id","text","from","to","more","afterMs",
-  "quietMs","timings","speaker"}`, in the order said. A pause is its voice's silence for `silenceMs`, whatever else
-  sounds. At a pause the words are heard and the turn model judges, again every `judge_again_ms` of the pause, whether
-  the speaker is done (「The policy」); the part ends once it is judged ended or the pause lasts `patienceMs`, and its
-  voice speaking again before that goes on with it. It is cut in the middle of the pause, and no later than another
-  voice's first word in it. Where its voice has paused and another voice has spoken 0.4 s since, it is cut there and
-  the other's part begins. `from` and `to` are sample numbers of the sound sent; a part's `to` is the next one's
+  "quietMs","timings","speaker"}`, in the order said.
+- **Speech goes on** from the part's voice's last word while no break in it runs over 150 ms, whoever it is heard as,
+  speech no number is given to included; a later hearing does not take that last word back. Where another number in it
+  spoke along with 80% of the part's voice's frames, or none of those is left, it is the same speaker and the part is
+  now that number's. Another voice that speaks 1.2 s of it ends the part where it began, and its own part begins.
+- **A pause** is `silenceMs` without that unbroken speech. At a pause the words are heard and the turn model judges,
+  again every `judge_again_ms` of the pause, whether the speaker is done (「The policy」); the part ends once it is
+  judged ended or the pause lasts `patienceMs`, and speech going on before that goes on with it. It is cut in the middle
+  of the pause, and no later than another voice's first word in it. Where another voice has spoken 0.4 s since the
+  part's voice stopped, the part is cut where that voice began and its part begins: at once where it speaks after a
+  break, else as the part's pause ends.
+- **A part's place** is told by `from` and `to`, sample numbers of the sound sent; a part's `to` is the next one's
   `from`, but for sound no part holds. A part said five minutes long is cut where it stands. `more` is true where the
-  pause reached `patienceMs` judged not ended, the part was cut at its length, or its voice speaks on already.
-  `afterMs` is the silence between the part told before and this one, absent from the first, and `quietMs` the time
-  since its voice stopped. `id` is never given twice. `text` is put right as a hearing's is; a part with no words is
-  not told. `timings` is a hearing's, with `speakerMs` or `speakerFailed` and `settledMs`, from
-  the cut to the telling.
+  pause reached `patienceMs` judged not ended, the part was cut at its length, or its voice speaks on already. `afterMs`
+  is the silence between the part told before and this one, absent from the first, and `quietMs` the time since its
+  voice stopped. `id` is never given twice. `text` is put right as a hearing's is; a part with no words is not told.
+  `timings` is a hearing's, with `speakerMs` or `speakerFailed` and `settledMs`, from the cut to the telling.
 - **A part's `speaker`** is who its voice is, judged from the frames that voice itself speaks in, where they run
   `part_min_seconds`; only a part that is told is written down. It has a hearing's fields and `number`, the voice's
   number in the talk, which stays once it is named. A voice is a registered person where this part clears the

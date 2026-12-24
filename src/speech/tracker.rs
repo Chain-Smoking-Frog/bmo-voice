@@ -63,6 +63,8 @@ pub struct Heard {
   pub before: usize,
   /// The numbers of the voices speaking in each frame, those judged again first and then the new ones.
   pub frames: Vec<Vec<u32>>,
+  /// Whether each of those frames holds speech no number is given to.
+  pub unnumbered: Vec<bool>,
 }
 
 // Ten milliseconds of a talk and who speaks in them.
@@ -228,11 +230,14 @@ impl Tracker {
       voices.sort_unstable();
     };
     let mut frames = Vec::with_capacity(again + fresh.len());
+    let mut unnumbered = Vec::with_capacity(again + fresh.len());
+    let unnamed = |voices: &[u32], active: &[bool; VOICES]| voices.is_empty() && active.contains(&true);
 
     let earlier = self.tail.len() - again;
 
     for (frame, active) in self.tail.iter_mut().skip(earlier).zip(&before[before.len() - again..]) {
       judge(&mut frame.voices, active);
+      unnumbered.push(unnamed(&frame.voices, active));
       frames.push(frame.voices.clone());
     }
 
@@ -240,6 +245,7 @@ impl Tracker {
       let mut voices = Vec::new();
 
       judge(&mut voices, active);
+      unnumbered.push(unnamed(&voices, active));
       frames.push(voices.clone());
       self.tail.push_back(Frame {
         at: self.heard,
@@ -259,6 +265,7 @@ impl Tracker {
       tracker: self.id,
       before: again,
       frames,
+      unnumbered,
     }
   }
 

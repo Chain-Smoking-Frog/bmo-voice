@@ -6,7 +6,7 @@ use std::cell::Cell;
 use std::time::{Duration, Instant};
 
 use bmo_voice::speech::live_models::{FRAME_SAMPLES, VOICES};
-use bmo_voice::speech::tracker::{Rules, Tracker, Trackers};
+use bmo_voice::speech::tracker::{Heard, Rules, Tracker, Trackers};
 
 const FRAMES_A_STEP: usize = 40;
 const QUIET: i16 = 0;
@@ -47,43 +47,63 @@ impl Talk {
     let mut last = Vec::new();
 
     for _ in 0..(seconds * 100.0 / FRAMES_A_STEP as f64).ceil() as usize {
-      let turn = self.hearings.replace(self.hearings.get() + 1);
-      let heard = tracker
-        .hear(
-          &step,
-          self.now,
-          |fed| async move {
-            self.longest_fed.set(self.longest_fed.get().max(fed.len() / FRAME_SAMPLES));
-            Ok(
-              fed
-                .chunks(FRAME_SAMPLES)
-                .map(|frame| {
-                  let speaker = (frame[0] * 32.768).round() as usize;
-                  let heard = speaker > 0 && self.unheard.get() != Some((frame[0] * 32_768.0) as i16);
-                  std::array::from_fn(|channel| heard && channel == (speaker + turn) % VOICES)
-                })
-                .collect(),
-            )
-          },
-          |sound| {
-            let call = self.prints.replace(self.prints.get() + 1);
-            let speaker = (sound[0] * 32_768.0) as i16;
-            let mut print = vec![0.0; 512];
-            match alike {
-              Some((a, b)) if speaker == a || speaker == b => print[0] = 1.0,
-              _ => print[1 + call % 511] = 1.0,
-            }
-            async move { Ok(print) }
-          },
-        )
-        .await
-        .expect("the hearing is taken in");
+      let heard = self.hear(tracker, &step, alike).await;
 
       last = heard.frames.last().cloned().expect("the new frames");
     }
 
     last
   }
+
+  async fn hear(&self, tracker: &mut Tracker, step: &[i16], alike: Option<(i16, i16)>) -> Heard {
+    let turn = self.hearings.replace(self.hearings.get() + 1);
+
+    tracker
+      .hear(
+        step,
+        self.now,
+        |fed| async move {
+          self.longest_fed.set(self.longest_fed.get().max(fed.len() / FRAME_SAMPLES));
+          Ok(
+            fed
+              .chunks(FRAME_SAMPLES)
+              .map(|frame| {
+                let speaker = (frame[0] * 32.768).round() as usize;
+                let heard = speaker > 0 && self.unheard.get() != Some((frame[0] * 32_768.0) as i16);
+                std::array::from_fn(|channel| heard && channel == (speaker + turn) % VOICES)
+              })
+              .collect(),
+          )
+        },
+        |sound| {
+          let call = self.prints.replace(self.prints.get() + 1);
+          let speaker = (sound[0] * 32_768.0) as i16;
+          let mut print = vec![0.0; 512];
+          match alike {
+            Some((a, b)) if speaker == a || speaker == b => print[0] = 1.0,
+            _ => print[1 + call % 511] = 1.0,
+          }
+          async move { Ok(print) }
+        },
+      )
+      .await
+      .expect("the hearing is taken in")
+  }
+}
+
+#[tokio::test]
+async fn speech_too_short_to_number_is_still_told_as_speech() {
+  let talk = Talk::new();
+  let mut tracker = Tracker::new(Rules::policy(), talk.now);
+  // Long enough to be heard as someone, too short to begin a voice.
+  let mut step = vec![FIRST; 25 * FRAME_SAMPLES];
+
+  step.resize(FRAMES_A_STEP * FRAME_SAMPLES, QUIET);
+
+  let heard = talk.hear(&mut tracker, &step, None).await;
+
+  assert!(heard.frames.iter().all(Vec::is_empty), "{:?}", heard.frames);
+  assert_eq!(heard.unnumbered, [vec![true; 25], vec![false; 15]].concat());
 }
 
 #[tokio::test]

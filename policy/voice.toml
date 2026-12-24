@@ -59,7 +59,7 @@ judge_again_ms = 150
 card_hold_seconds = 30
 # A pause shorter than this ends a part at `early_probability` alone, a longer one at `probability`.
 early_pause_ms = 500
-early_probability = 0.9
+early_probability = 0.95
 probability = 0.5
 
 # How a live talk's voices are listened for (docs/boundary-api.md, 「The policy」).

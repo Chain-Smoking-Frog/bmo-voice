@@ -346,6 +346,51 @@ async fn a_part_ends_where_its_voice_stops_while_another_goes_on_in_a_part_of_it
 }
 
 #[tokio::test]
+async fn unbroken_speech_heard_as_another_voice_for_a_moment_stays_one_part() {
+  let scratch = Scratch::new().await;
+  let stand = stand(&scratch, stub(0.1, true)).await;
+  let mut socket = open(stand.engine, STREAM, TOKEN, None).await.expect("the socket opens");
+
+  sound(&mut socket, 1_200, FIRST).await;
+  sound(&mut socket, 400, SECOND).await;
+  sound(&mut socket, 1_200, FIRST).await;
+  sound(&mut socket, 1_200, NOBODY).await;
+
+  let events = until_silent(&mut socket).await;
+  let parts = of(&events, "part");
+
+  assert_eq!(parts.len(), 1, "{events:?}");
+  assert!(parts[0]["to"].as_u64() >= Some(44_800), "{}", parts[0]);
+  assert_eq!(parts[0]["speaker"]["number"], 1);
+}
+
+#[tokio::test]
+async fn another_voice_going_on_without_a_break_gets_a_part_of_its_own() {
+  // Too short to cut speech that goes on, so parted at the pause; then long enough to cut while it is said.
+  for (said, quiet) in [(800, 1_200), (1_600, 0)] {
+    let scratch = Scratch::new().await;
+    let stand = stand(&scratch, stub(0.1, true)).await;
+    let mut socket = open(stand.engine, STREAM, TOKEN, None).await.expect("the socket opens");
+
+    sound(&mut socket, 1_200, FIRST).await;
+    sound(&mut socket, said, SECOND).await;
+    sound(&mut socket, quiet, NOBODY).await;
+
+    let first = next(&mut socket, "part").await;
+
+    assert_eq!((&first["from"], &first["to"]), (&json!(0), &json!(19_200)), "{said} {first}");
+    assert_eq!(first["speaker"]["number"], 1, "{said} {first}");
+
+    sound(&mut socket, 1_200, NOBODY).await;
+
+    let second = next(&mut socket, "part").await;
+
+    assert_eq!(second["from"], 19_200, "{said} {second}");
+    assert_eq!(second["speaker"]["number"], 2, "{said} {second}");
+  }
+}
+
+#[tokio::test]
 async fn sound_nobody_speaks_in_is_heard_by_no_transcriber_and_is_told_quiet() {
   let scratch = Scratch::new().await;
   let stand = stand(&scratch, stub(0.95, true)).await;

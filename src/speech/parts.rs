@@ -1,7 +1,9 @@
 //! The parts a live talk's sound falls into (`docs/boundary-api.md`, 「Spoken talk」): the sound of the part being
-//! said, whose it is, the pause it stands in, and where it is cut from the next. A voice opens a part and its pause
-//! ends it, whatever else sounds. Every place is a sample number of the sound heard, on a frame's edge.
+//! said, whose it is, the pause it stands in, and where it is cut from the next. A voice opens a part, speech that goes
+//! on from its words without a break is held in it, and a pause ends it. Every place is a sample number of the sound
+//! heard, on a frame's edge.
 
+use std::cmp::Reverse;
 use std::collections::HashMap;
 
 use crate::policy::TalkPolicy;
@@ -18,6 +20,12 @@ const MOST: u64 = 300 * SAMPLE_RATE as u64;
 const OPENS: usize = 30;
 /// The frames a voice speaks after the part's own fell silent before the part is its.
 const TAKES_OVER: usize = 40;
+/// The longest break speech goes on over.
+const BREAK: u64 = 150 * PER_MS;
+/// The frames another voice speaks in unbroken speech before the part is cut for it.
+const OUTLASTS: usize = 120;
+/// The share of the part's voice's frames, in percent, another voice speaks in too where both are one speaker.
+const SAME_SPEAKER: usize = 80;
 /// The sound a part has before its voice's first frame.
 const LEAD: u64 = 300 * PER_MS;
 /// The latest sound kept while no part is open.
@@ -35,7 +43,8 @@ struct Pause {
   unfinished: bool,
 }
 
-/// Whose the open part is, and where that voice began and last spoke in it.
+/// Whose the open part is, where that voice began in it and the latest place it was heard to speak, which a later
+/// hearing does not take back.
 #[derive(Clone, Copy, Debug)]
 struct Open {
   owner: u32,
@@ -77,6 +86,8 @@ pub struct Parts {
   samples: Vec<i16>,
   /// The voices of each frame of `samples`.
   voices: Vec<Vec<u32>>,
+  /// Whether each of those frames holds speech no number is given to.
+  unnumbered: Vec<bool>,
   open: Option<Open>,
   pause: Option<Pause>,
   pauses: u64,
@@ -95,6 +106,7 @@ impl Parts {
       from: 0,
       samples: Vec::new(),
       voices: Vec::new(),
+      unnumbered: Vec::new(),
       open: None,
       pause: None,
       pauses: 0,
@@ -169,11 +181,14 @@ impl Parts {
 
     self.samples.extend_from_slice(sound);
     self.voices.resize(self.samples.len() / FRAME_SAMPLES, Vec::new());
+    self.unnumbered.resize(self.voices.len(), false);
 
-    for (at, voices) in heard.frames.iter().enumerate() {
+    for (at, (voices, &unnumbered)) in heard.frames.iter().zip(&heard.unnumbered).enumerate() {
       // A frame judged again may lie before what is kept.
-      if let Some(frame) = (kept + at).checked_sub(heard.before).and_then(|at| self.voices.get_mut(at)) {
-        frame.clone_from(voices);
+      if let Some(frame) = (kept + at).checked_sub(heard.before).filter(|&frame| frame < self.voices.len())
+      {
+        self.voices[frame].clone_from(voices);
+        self.unnumbered[frame] = unnumbered;
       }
     }
 
@@ -217,7 +232,7 @@ impl Parts {
       return Vec::new();
     }
 
-    let mut cuts: Vec<Cut> = self.close(self.middle(pause), false).into_iter().collect();
+    let mut cuts: Vec<Cut> = self.end_at_pause(pause, false).into_iter().collect();
 
     cuts.extend(self.settled());
     cuts
@@ -243,19 +258,39 @@ impl Parts {
       };
 
       if let Some(at) = self.voices.iter().rposition(|voices| voices.contains(&open.owner)) {
-        open.ended = self.from + (at as u64 + 1) * FRAME;
+        open.ended = open.ended.max(self.from + (at as u64 + 1) * FRAME);
         self.open = Some(open);
       }
 
-      if self.pause.is_some_and(|pause| open.ended > pause.from) {
+      let held = self.unbroken_to(open.ended);
+
+      if let Some((other, spoke, first)) = self.most_heard(open.ended, held, open.owner) {
+        if self.same_speaker(open, other) {
+          self.open = Some(Open {
+            owner: other,
+            ended: held,
+            ..open
+          });
+          *self.openings.entry(other).or_default() += 1;
+          continue;
+        }
+
+        if spoke >= OUTLASTS {
+          cuts.extend(self.close(open.ended.max(first.saturating_sub(LEAD)), false));
+          self.begin(other, first);
+          continue;
+        }
+      }
+
+      if self.pause.is_some_and(|pause| held > pause.from) {
         self.pause = None;
       }
 
-      let silent = self.end().saturating_sub(open.ended);
+      let silent = self.end().saturating_sub(held);
       let paused = silent > 0 && silent >= self.silence;
 
-      if paused && let Some((next, first)) = self.first_to_speak(open.ended, TAKES_OVER, Some(open.owner)) {
-        let at = open.ended.max(first.saturating_sub(LEAD));
+      if paused && let Some((next, first)) = self.first_to_speak(held, TAKES_OVER, Some(open.owner)) {
+        let at = held.max(first.saturating_sub(LEAD));
 
         cuts.extend(self.close(at, false));
         self.begin(next, first);
@@ -273,14 +308,14 @@ impl Parts {
         self.pauses += 1;
         self.pause = Some(Pause {
           number: self.pauses,
-          from: open.ended,
+          from: held,
           judged_to: None,
           unfinished: false,
         });
       }
 
       match self.pause.filter(|pause| lasted(*pause, self.end()) >= self.patience_ms) {
-        Some(pause) => cuts.extend(self.close(self.middle(pause), pause.unfinished)),
+        Some(pause) => cuts.extend(self.end_at_pause(pause, pause.unfinished)),
         None => return cuts,
       }
     }
@@ -312,6 +347,75 @@ impl Parts {
       .filter(|(_, (_, count))| *count >= least)
       .min_by_key(|&(voice, (first, _))| (first, voice))
       .map(|(voice, (first, _))| (voice, self.from + first as u64 * FRAME))
+  }
+
+  fn frame(&self, at: u64) -> usize {
+    (at.saturating_sub(self.from) / FRAME) as usize
+  }
+
+  // Where the speech that goes on from `after`, whoever's it is, is first broken.
+  fn unbroken_to(&self, after: u64) -> u64 {
+    let mut end = after;
+
+    for (at, voices) in self.voices.iter().enumerate().skip(self.frame(after)) {
+      if voices.is_empty() && !self.unnumbered[at] {
+        continue;
+      }
+
+      let from = self.from + at as u64 * FRAME;
+
+      if from.saturating_sub(end) > BREAK {
+        break;
+      }
+
+      end = from + FRAME;
+    }
+
+    end
+  }
+
+  // The voice other than `not` that speaks most from `after` to `to`, the frames it speaks in there, and where it
+  // begins.
+  fn most_heard(&self, after: u64, to: u64, not: u32) -> Option<(u32, usize, u64)> {
+    let mut heard: HashMap<u32, (usize, usize)> = HashMap::new();
+
+    for (at, voices) in self.voices.iter().enumerate().take(self.frame(to)).skip(self.frame(after)) {
+      for &voice in voices.iter().filter(|&&voice| voice != not) {
+        heard.entry(voice).or_insert((0, at)).0 += 1;
+      }
+    }
+
+    heard
+      .into_iter()
+      .max_by_key(|&(voice, (count, _))| (count, Reverse(voice)))
+      .map(|(voice, (count, first))| (voice, count, self.from + first as u64 * FRAME))
+  }
+
+  // Whether `other` is the part's own speaker under another number: it spoke along with nearly all the part's voice
+  // said, or no frame of that voice is left.
+  fn same_speaker(&self, open: Open, other: u32) -> bool {
+    let own: Vec<_> = self
+      .voices
+      .iter()
+      .take(self.frame(open.ended))
+      .filter(|voices| voices.contains(&open.owner))
+      .collect();
+    let shared = own.iter().filter(|voices| voices.contains(&other)).count();
+
+    shared * 100 >= SAME_SPEAKER * own.len()
+  }
+
+  // Ends the open part at its pause: where another voice has its say after the part's own stopped, that voice's part
+  // begins there.
+  fn end_at_pause(&mut self, pause: Pause, unfinished: bool) -> Option<Cut> {
+    let open = self.open?;
+    let Some((next, first)) = self.first_to_speak(open.ended, TAKES_OVER, Some(open.owner)) else {
+      return self.close(self.middle(pause), unfinished);
+    };
+    let cut = self.close(open.ended.max(first.saturating_sub(LEAD)), false);
+
+    self.begin(next, first);
+    cut
   }
 
   // The middle of a pause, where no word is, and no later than another voice's first word in it.
@@ -364,6 +468,7 @@ impl Parts {
     let rest = self.samples.split_off(frames * FRAME_SAMPLES);
 
     self.voices.drain(..frames);
+    self.unnumbered.drain(..frames);
     self.from += (frames * FRAME_SAMPLES) as u64;
 
     std::mem::replace(&mut self.samples, rest)

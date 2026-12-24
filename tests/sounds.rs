@@ -23,6 +23,7 @@ fn hear(sounds: &mut Sounds, steps: usize, voiced: bool, scores: &[(usize, f32)]
         tracker: 1,
         before: 0,
         frames: vec![if voiced { vec![1] } else { Vec::new() }; STEP / FRAME_SAMPLES],
+        unnumbered: vec![false; STEP / FRAME_SAMPLES],
       };
 
       sounds.hear(&[0; STEP], &heard);
