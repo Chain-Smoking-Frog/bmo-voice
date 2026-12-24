@@ -494,7 +494,6 @@ impl<'a> Talk<'a> {
   // Who speaks is asked of the whole steps waiting, one asking at a time, up to a most that keeps pauses seen.
   fn diarize(&mut self) {
     let step = (POLICY.live.step_ms * PER_MS) as usize;
-
     let most = (POLICY.live.step_most_ms * PER_MS) as usize;
     let whole = self.pending.len().min(most) / step * step;
 
