@@ -16,7 +16,7 @@ use axum::{Json, Router};
 use bmo_voice::context::{Clocks, Context};
 use bmo_voice::events::Events;
 use bmo_voice::http::{Served, router};
-use bmo_voice::speech::alerts::{Alert, RATE};
+use bmo_voice::speech::alerts::{Alert, RATE, samples_of};
 use futures_util::StreamExt;
 use serde_json::{Value, json};
 use tokio::sync::Semaphore;
@@ -150,6 +150,7 @@ struct Engine {
   events: Events,
   routes: Router,
   folder: PathBuf,
+  syntheses: PathBuf,
   root: PathBuf,
 }
 
@@ -173,6 +174,7 @@ impl Engine {
 
     let served = served_with(scratch, None, None, clocks).await;
     let folder = served.context.settings.voice_folder().join("voices/voice-api");
+    let syntheses = served.context.settings.voice_folder().join("syntheses");
 
     voice(&served.context, "voice-api", &format!("{}{table}", declaration(at, NAMED))).await;
     write(&folder.join("done.wav"), RATE, &[&tone(RATE, 0.2, 0.5)]);
@@ -203,6 +205,7 @@ impl Engine {
         ..served
       }),
       folder,
+      syntheses,
       root: scratch.root.clone(),
     }
   }
@@ -249,6 +252,11 @@ impl Engine {
     self.routes.clone().oneshot(request).await.expect("an answer")
   }
 
+  /// The line the encoder was handed for a briefing, as samples.
+  fn handed(&self, briefing: &Value) -> Vec<i16> {
+    heard(&self.root.join(format!("handed-{}.ogg.wav", briefing["synthesisId"])))
+  }
+
   async fn kept(&self, briefing: &Value) -> Vec<u8> {
     let answer = self.sound(briefing).await;
 
@@ -271,7 +279,7 @@ impl Engine {
 }
 
 /// An encoder that keeps the WAV it was handed and answers an OGG of its own.
-const ENCODES: &str = "shutil.copy(asked['from_wav'], root + '/handed.wav')\n\
+const ENCODES: &str = "shutil.copy(asked['from_wav'], root + '/handed-' + asked['out'].split('/')[-1] + '.wav')\n\
                        shutil.copy(root + '/made.ogg', asked['out'])\nprint(json.dumps({}))";
 const ENCODES_NOTHING: &str =
   "print(json.dumps({'isError': True, 'content': [{'type': 'text', 'text': 'ERROR: no encoder'}]}))";
@@ -294,6 +302,35 @@ fn heard(file: &Path) -> Vec<i16> {
     .collect()
 }
 
+/// Holds a line to the sounds it is joined from, one after another: each as it stands but for the fades at the joins,
+/// where both sounds rest at nothing. An alert is matched to the speech there when it is written, which may not be all
+/// of it.
+fn assert_joined(line: &[i16], sounds: &[Vec<i16>]) {
+  let fade = RATE as usize / 200;
+  let mut from = 0;
+
+  for (at, sound) in sounds.iter().enumerate() {
+    let heard = &line[from..from + sound.len()];
+    let inner = fade..sound.len() - fade;
+
+    assert!(
+      heard[inner.clone()]
+        .iter()
+        .zip(&sound[inner])
+        .all(|(heard, meant)| heard.abs_diff(*meant) <= 40),
+      "sound {at} is not the one asked there"
+    );
+
+    if at > 0 {
+      assert_eq!((line[from - 1], line[from]), (0, 0), "sound {at} is joined to the one before it");
+    }
+
+    from += sound.len();
+  }
+
+  assert_eq!(line.len(), from);
+}
+
 #[tokio::test]
 async fn each_alert_is_heard_before_the_words_it_was_asked_at() {
   let scratch = Scratch::new().await;
@@ -313,36 +350,9 @@ async fn each_alert_is_heard_before_the_words_it_was_asked_at() {
     first.clone(),
     alert("question.wav").beside(&first),
     second,
-  ]
-  .concat();
+  ];
 
-  let handed = heard(&engine.root.join("handed.wav"));
-
-  assert_eq!(handed.len(), line.len());
-
-  let fade = RATE as usize / 200;
-  let joins = [
-    alert("done.wav").beside(&[]).len(),
-    first.len(),
-    alert("question.wav").beside(&[]).len(),
-  ]
-  .iter()
-  .scan(0, |at, length| {
-    *at += length;
-
-    Some(*at)
-  })
-  .collect::<Vec<usize>>();
-
-  // An alert is matched to the speech there when it is written, which is not all of it.
-  assert!(handed.iter().zip(&line).enumerate().all(|(at, (heard, meant))| {
-    joins.iter().any(|&join| (join - fade..join + fade).contains(&at)) || heard.abs_diff(*meant) <= 40
-  }));
-
-  for join in joins {
-    assert_eq!((handed[join - 1], handed[join]), (0, 0), "the sounds joined at {join} fall and rise");
-  }
-
+  assert_joined(&engine.handed(&over), &line);
   assert_eq!(engine.kept(&over).await, sound());
 }
 
@@ -373,11 +383,128 @@ async fn an_alert_opening_a_line_that_begins_quietly_is_as_loud_as_its_loud_spee
   assert_eq!(over["state"], "done", "{over}");
 
   let alert = Alert::read(&engine.folder.join("done.wav")).expect("the alert reads").beside(&[]).len();
-  let handed = heard(&engine.root.join("handed.wav"));
+  let handed = engine.handed(&over);
   let peak = handed[..alert].iter().map(|sample| sample.unsigned_abs()).max().expect("an alert");
   let apart = 20.0 * (f64::from(peak) / (LOUD * 32_767.0)).log10();
 
   assert!(apart.abs() <= 3.0, "{apart} dB apart");
+}
+
+#[tokio::test]
+async fn a_line_with_alerts_is_read_as_it_grows_up_to_the_whole_that_is_encoded() {
+  let scratch = Scratch::new().await;
+  let engine = Engine::new(&scratch, Samples::Held(ENOUGH), ALERTS, ENCODES).await;
+  let mut events = engine.events.listen();
+  let (status, briefing) = engine.ask(both()).await;
+
+  assert_eq!(status, StatusCode::CREATED, "{briefing}");
+  heard_event(&mut events, "briefing.sounding").await;
+
+  let growing = engine.sound(&briefing).await;
+
+  assert_eq!(growing.headers()["content-type"], "audio/wav");
+
+  let mut growing = growing.into_body().into_data_stream();
+  let mut read = growing.next().await.expect("the first sound").expect("bytes").to_vec();
+
+  assert_eq!(&read[..4], b"RIFF");
+  // Each part's rest, sent only once the line is being read.
+  engine.api.gate.add_permits(2);
+
+  while let Some(bytes) = growing.next().await {
+    read.extend_from_slice(&bytes.expect("the sound goes on"));
+  }
+
+  let over = ended(&engine.routes, briefing["id"].as_i64().expect("an id")).await;
+
+  assert_eq!(over["state"], "done", "{over}");
+  assert_eq!(samples_of(&read[44..]), engine.handed(&over));
+  assert_eq!(engine.kept(&over).await, sound());
+}
+
+#[tokio::test]
+async fn a_line_stopped_in_its_second_part_is_cut_and_leaves_no_file() {
+  let scratch = Scratch::new().await;
+  let engine = Engine::new(&scratch, Samples::Held(ENOUGH), ALERTS, ENCODES).await;
+  let mut events = engine.events.listen();
+  let (status, briefing) = engine.ask(both()).await;
+
+  assert_eq!(status, StatusCode::CREATED, "{briefing}");
+  heard_event(&mut events, "briefing.sounding").await;
+
+  let mut growing = engine.sound(&briefing).await.into_body().into_data_stream();
+  let alert =
+    |name: &str| Alert::read(&engine.folder.join(name)).expect("the alert reads").beside(&[]).len();
+  // Past the first part and the alert after it, so the second part itself is being heard.
+  let second = 44 + (alert("done.wav") + said(FIRST).len() + alert("question.wav")) * 2;
+  let mut read = 0;
+
+  engine.api.gate.add_permits(1);
+
+  while read <= second {
+    read += growing.next().await.expect("the sound goes on").expect("bytes").len();
+  }
+
+  let made = engine.syntheses.join(format!("{}.wav", briefing["synthesisId"]));
+
+  assert!(made.is_file(), "the line grows in {}", made.display());
+
+  let (status, stopped) =
+    call(&engine.routes, "POST", "/briefings/stop", Some(json!({ "chatId": -500 }))).await;
+
+  assert_eq!(status, StatusCode::OK, "{stopped}");
+
+  while growing.next().await.expect("the sound is cut before it ends").is_ok() {}
+
+  let over = ended(&engine.routes, briefing["id"].as_i64().expect("an id")).await;
+
+  assert_eq!(over["state"], "stopped", "{over}");
+  assert_eq!(std::fs::read_dir(&engine.syntheses).expect("the folder").count(), 0);
+}
+
+#[tokio::test]
+async fn two_lines_made_at_once_each_hold_their_own_alert() {
+  let scratch = Scratch::new().await;
+  let engine = Engine::new(&scratch, Samples::Held(ENOUGH), ALERTS, ENCODES).await;
+  let mut events = engine.events.listen();
+  let mut lines = vec![];
+
+  for name in ["done", "question"] {
+    let (status, briefing) = engine.ask(json!([{ "sound": name, "at": 0 }])).await;
+
+    assert_eq!(status, StatusCode::CREATED, "{briefing}");
+    lines.push((name, briefing));
+  }
+
+  // Both are being heard before either is given its rest.
+  for _ in &lines {
+    heard_event(&mut events, "briefing.sounding").await;
+  }
+
+  let mut growing = vec![];
+
+  for (_, briefing) in &lines {
+    let mut stream = engine.sound(briefing).await.into_body().into_data_stream();
+    let first = stream.next().await.expect("the first sound").expect("bytes").to_vec();
+
+    growing.push((first, stream));
+  }
+
+  engine.api.gate.add_permits(lines.len());
+
+  for ((name, briefing), (mut read, mut stream)) in lines.into_iter().zip(growing) {
+    while let Some(bytes) = stream.next().await {
+      read.extend_from_slice(&bytes.expect("the sound goes on"));
+    }
+
+    let over = ended(&engine.routes, briefing["id"].as_i64().expect("an id")).await;
+    let speech = said(WRITTEN);
+    let alert = Alert::read(&engine.folder.join(format!("{name}.wav"))).expect("the alert reads");
+
+    assert_eq!(over["state"], "done", "{name}: {over}");
+    assert_joined(&engine.handed(&over), &[alert.beside(&speech), speech]);
+    assert_eq!(samples_of(&read[44..]), engine.handed(&over), "{name}");
+  }
 }
 
 #[tokio::test]

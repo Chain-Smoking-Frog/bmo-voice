@@ -41,7 +41,9 @@ caller does with the sound is the caller's.
 - **A line with alerts is joined by the engine** (`docs/boundary-api.md`, 「Briefings」): its spoken words are cut only
   where an alert is heard, each part is asked of the same API in turn as `pcm`, bare 24 kHz mono 16-bit samples, and
   the alerts and the parts are written one after another into one sound, which the encoder writes as OGG/Opus. A part
-  is asked for on its own, so its intonation begins anew and the next part may come a moment late.
+  is asked for on its own, so its intonation begins anew and the next part may come a moment late. In a voice with a
+  `[reading]` table the speech server does not wait for the reader on `pcm` and settles for each request whether the
+  reader stands ready (「A reading voice」), so the parts of one line may be spoken with it and without it.
 - **The engine is a speech API itself** (`docs/boundary-api.md`, 「The speech API」): every model is forwarded to the
   speech server on the voice node of a card the master grants the line. That server resolves a voice in its own list
   alone, never in the engine's table, so no call comes back round.
