@@ -427,16 +427,18 @@ any other way.
     it is said with the words after it, and its alerts and theirs are heard in order before the signs. A line of signs
     alone is said without its alerts.
   - A line no alert is left in is made and kept exactly as one that asked none.
-  - A part is had once it begins to be heard, and an alert after the first part is written only then. One is not had
-    whatever the cause: its speech API refusing it, answering it in another form than bare samples (「A speech API」),
-    breaking off before then or passing the speech answer's clock (「The clocks」).
+  - A part is had once 50 ms of its speech, 2,400 bytes, came, and nothing of it is heard before: an alert after the
+    first part is written only then. One is not had whatever the cause: its speech API refusing it, answering it in
+    another form than bare samples (「A speech API」), ending its answer or breaking off before then, or passing the
+    speech answer's clock (「The clocks」). No word can be heard in 50 ms, so asking its words again repeats none.
   - Where a part after the first is not had, the line goes on in the same sound: its words from that part to its end
     are asked once more as one part and joined with no further alert, which the journal tells. The reader is not cut
     and hears no word twice.
   - A line is made again whole without its alerts, which the journal tells, where its first part or that rest of it is
     not had, or its encoder fails. Where something of it was already being heard, its reader is cut and reads the
-    sound again (「Hearing a line while it is made」). A speech API that breaks off a sound being heard fails the line,
-    as it does any line, since which words were heard is not known.
+    sound again (「Hearing a line while it is made」). A speech API that breaks off a part past its first 50 ms
+    fails the line, as it does any line whose sound is being heard, since which words were heard is not known; a first
+    part whose opening alert still waits for its loudness has not been heard, and the line is made again whole.
   - In a voice with a `[reading]` table (`docs/voice-plan.md`, 「A reading voice」), the voice may sound different from
     one part of the line to the next.
   - Each part is waited for as long as a whole line is, on the speech answer's clock, and so is each piece of the
@@ -892,9 +894,10 @@ any API of this shape serves. The key, where one is named, goes as the bearer. A
 the address, the status and the start of the body; the synthesis asks no card for such a line.
 
 A part of a line with alerts is asked as bare samples, which name themselves by no header of their own, so its answer
-is held to them before any of it is heard: by its `Content-Type`, and by its first 16 bytes, or all of a shorter
-answer, waited for however they are cut. It is refused where the type is a text's, JSON's or an encoded sound's
-(`audio/` `mpeg`, `mp3`, `aac`, `mp4`, `webm`, `ogg`, `opus`, `flac`), and, whatever the type, where the bytes open an
+is held to them before any of it is heard: by its `Content-Type`, by its first 16 bytes, or all of a shorter answer,
+and by its length, its first 2,400 bytes (50 ms) being waited for however they are cut. One that ends before them is
+refused, how many bytes came being told, since the words asked are not in it. It is refused too where the type is a
+text's, JSON's or an encoded sound's (`audio/` `mpeg`, `mp3`, `aac`, `mp4`, `webm`, `ogg`, `opus`, `flac`), and, whatever the type, where the bytes open an
 Ogg, WAV or FLAC file, an MP3's tags or an MPEG Layer III frame, or are all UTF-8 text holding no control character
 but tabs and line ends, which samples near silence hold. A type that is missing or none of these decides nothing.
 A speech stream's `pcm` is handed on unchecked.

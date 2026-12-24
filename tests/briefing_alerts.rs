@@ -75,6 +75,12 @@ enum Samples {
   Other(usize, Form),
   /// This text answered for every part, and nothing after it.
   Said(&'static str),
+  /// The part of this number answered with these bytes alone, and every other spoken.
+  Only(usize, &'static [u8]),
+  /// The part of this number broken off after so many bytes, and every other spoken.
+  Cut(usize, usize),
+  /// Spoken, each part opening a byte at a time, and all but its first bytes sent once the test opens the gate.
+  Trickled,
   /// Spoken, each part's speech opening on these samples.
   Opening(&'static [i16]),
 }
@@ -186,6 +192,19 @@ async fn speech(State(api): State<Arc<Api>>, Json(body): Json<Value>) -> Respons
     Samples::SecondSilent if nth == 2 => std::future::pending().await,
     Samples::Empty => return ().into_response(),
     Samples::Said(text) => return Response::new(Body::from(text)),
+    Samples::Only(part, alone) if nth == part => return Response::new(Body::from(alone)),
+    Samples::Cut(part, after) if nth == part => {
+      pieces = vec![bytes(&spoken)[..after].to_vec()];
+
+      vec![]
+    }
+    Samples::Trickled => {
+      let whole = pieces.concat();
+      let (slow, rest) = whole.split_at(3_000);
+
+      pieces = slow.chunks(1).chain([rest]).map(<[u8]>::to_vec).collect();
+      pieces.split_off(20)
+    }
     Samples::SecondEmpty if nth == 2 => {
       api.opened().await;
 
@@ -200,6 +219,8 @@ async fn speech(State(api): State<Arc<Api>>, Json(body): Json<Value>) -> Respons
     | Samples::SecondSilent
     | Samples::SecondHeld
     | Samples::LaterRefused
+    | Samples::Only(..)
+    | Samples::Cut(..)
     | Samples::Other(..) => vec![],
   };
   let then = async move {
@@ -210,7 +231,13 @@ async fn speech(State(api): State<Arc<Api>>, Json(body): Json<Value>) -> Respons
 
         vec![Err(std::io::Error::other("gone"))]
       }
-      Samples::Held(_) => {
+      // A connection broken at once would take the bytes before it along.
+      Samples::Cut(part, _) if nth == part => {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+
+        vec![Err(std::io::Error::other("gone"))]
+      }
+      Samples::Held(_) | Samples::Trickled => {
         api.opened().await;
 
         rest.into_iter().map(Ok).collect()
@@ -820,6 +847,66 @@ async fn speech_that_opens_near_silence_is_joined_with_its_alerts() {
 }
 
 #[tokio::test]
+async fn a_first_part_that_ends_or_breaks_off_before_a_word_could_be_heard_leaves_the_line_said_whole() {
+  let scratch = Scratch::new().await;
+  let engine = Engine::new(&scratch, Samples::Spoken, ALERTS, ENCODES).await;
+  let at = WRITTEN.chars().count() - SECOND.chars().count();
+  let mut wrong = vec![];
+
+  for samples in [
+    Samples::Only(1, &[0x80]),
+    Samples::Only(1, &[0x01; 15]),
+    Samples::Cut(1, 20),
+    Samples::Cut(1, 2_000),
+  ] {
+    engine.answers(samples);
+
+    // No alert opens the line, so its sound begins with the first part's own.
+    let over = engine.spoken(json!([{ "sound": "question", "at": at }])).await;
+
+    if over["state"] != "done" || engine.asked() != [asked_part(FIRST), asked_whole()] {
+      wrong.push((samples, over["state"].clone(), engine.asked()));
+    }
+  }
+
+  assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+#[tokio::test]
+async fn a_second_part_that_ends_or_breaks_off_before_a_word_could_be_heard_is_asked_again_in_the_same_sound()
+ {
+  let scratch = Scratch::new().await;
+  let engine = Engine::new(&scratch, Samples::Spoken, ALERTS, ENCODES).await;
+  let mut wrong = vec![];
+
+  for samples in [
+    Samples::Only(2, &[0x80]),
+    Samples::Only(2, &[0x01; 15]),
+    Samples::Cut(2, 20),
+    Samples::Cut(2, 2_000),
+  ] {
+    engine.answers(samples);
+
+    let over = engine.spoken(both()).await;
+
+    if over["state"] != "done"
+      || engine.asked() != [asked_part(FIRST), asked_part(SECOND), asked_part(SECOND)]
+    {
+      wrong.push((samples, over["state"].clone(), engine.asked()));
+
+      continue;
+    }
+
+    let (first, second) = (said(FIRST), said(SECOND));
+    let alert = Alert::read(&engine.folder.join("done.wav")).expect("the alert reads").beside(&first);
+
+    assert_joined(&engine.handed(&over), &[alert, first, second]);
+  }
+
+  assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+#[tokio::test]
 async fn a_speech_api_that_breaks_off_a_part_being_heard_fails_the_line() {
   let scratch = Scratch::new().await;
   let engine = Engine::new(&scratch, Samples::BrokenOff(PAST_A_SECOND), ALERTS, ENCODES).await;
@@ -839,7 +926,9 @@ fn policy_on(hand: &Arc<HandClock>) -> Clocks {
 
 #[tokio::test]
 async fn a_part_that_comes_late_is_waited_for_and_keeps_its_alerts() {
-  for (samples, parts, gates) in [(Samples::SecondHeld, 2, 1), (Samples::Held(1), 1, 2)] {
+  for (samples, parts, gates) in
+    [(Samples::SecondHeld, 2, 1), (Samples::Held(1), 1, 2), (Samples::Trickled, 1, 2)]
+  {
     let scratch = Scratch::new().await;
     let hand = HandClock::new();
     let engine = Engine::on(&scratch, samples, ALERTS, ENCODES, policy_on(&hand)).await;

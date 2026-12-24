@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 
 use crate::context::Clocks;
 use crate::settings::{Settings, Unread};
+use crate::speech::alerts;
 use crate::speech::node::{self, NodeShell, Piece, Pieces};
 use crate::store::voices::VoiceRow;
 use crate::units::road_client;
@@ -25,6 +26,10 @@ const MOST_SAID: usize = 300;
 
 // How many of an answer's first bytes tell whether they are bare samples.
 const TELLING: usize = 16;
+
+// The bytes of bare samples a part of a line is had with: 50 ms, in which no word can be heard, so a part that ends or
+// breaks off before them may be asked again.
+const HAD: usize = alerts::RATE as usize / 20 * 2;
 
 // What the content types of texts and of encoded sounds open with. Bare samples have no one type of their own, so a type
 // that is none of these tells nothing.
@@ -221,13 +226,13 @@ pub(crate) enum Stopped {
 }
 
 impl Answering {
-  /// The first bytes of an answer asked as bare samples, taken from it once enough of them came to tell that they are
-  /// some: an answer whose type or first bytes are a sound file's, or a text's, is the failure, since its bytes taken
-  /// for samples would be heard as noise.
+  /// The first 50 ms or more of an answer asked as bare samples, taken from it once they came: an answer whose type or
+  /// first bytes are a sound file's, or a text's, is the failure, since its bytes taken for samples would be heard as
+  /// noise, and so is one that ends or breaks off sooner, since the words asked are not in it.
   pub async fn opening_samples(&mut self, clocks: &Clocks) -> Result<Vec<u8>, Unspoken> {
     let mut opening = std::mem::take(&mut self.first);
 
-    while opening.len() < TELLING {
+    while opening.len() < HAD {
       let Some(bytes) = self.next(clocks).await? else { break };
 
       opening.extend_from_slice(&bytes);
@@ -237,6 +242,14 @@ impl Answering {
 
     if self.content_type.as_deref().is_some_and(names_no_samples) || is_sound_file(told) || is_text(told) {
       return Err(unanswered(format!("the speech API at {} answered no bare samples", self.address)));
+    }
+
+    if opening.len() < HAD {
+      return Err(unanswered(format!(
+        "the speech API at {} ended its sound after {} bytes, too few to hold a word",
+        self.address,
+        opening.len()
+      )));
     }
 
     Ok(opening)

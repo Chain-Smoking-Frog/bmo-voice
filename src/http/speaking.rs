@@ -401,8 +401,8 @@ async fn heard_on(
   Ok(())
 }
 
-// Words of a line asked of its voice's speech API as bare samples: the answer once its sound began, and its first
-// bytes. An answer in another form is none.
+// Words of a line asked of its voice's speech API as bare samples: the answer once 50 ms of its sound came, and those
+// first bytes. An answer in another form, or one that ends or breaks off sooner, is none.
 async fn samples_begun(
   context: &Context,
   speech: &api::Speech,
@@ -424,12 +424,13 @@ async fn samples_begun(
 }
 
 // The line asked of its voice's speech API a part at a time as bare samples, each part's alerts written before it once
-// its own sound began: a WAV grows that readers follow, and the line's OGG is made at its place from the whole of it.
-// An alert opening the line waits until the speech after it tells how loud it is, a second of it at most, and takes
+// the first 50 ms of its own sound came: a WAV grows that readers follow, and the line's OGG is made at its place from
+// the whole of it. An alert opening the line waits until the speech after it tells how loud it is, a second of it at most, and takes
 // that loudness; a later one takes that of the speech before it. What is joined rises and falls at the joins.
-// Where a part after the first never begins to sound, the rest of the line is asked as one and goes on in the same
-// sound with no further alert. A first part or a rest that never begins leaves the line to be said whole without its
-// alerts, and a sound that breaks off as it is heard fails the line.
+// Where a part after the first never comes to those 50 ms, the rest of the line is asked as one and goes on in the same
+// sound with no further alert. A first part or a rest that never comes to them leaves the line to be said whole
+// without its alerts, and a sound that breaks off past them fails the line, but for a first part whose opening alert
+// still waits for its loudness, which leaves it to be said whole too.
 async fn speak_with_alerts(
   context: &Context,
   events: &Events,
