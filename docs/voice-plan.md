@@ -284,10 +284,11 @@ A live hearing (`POST /hearings`) is corrected by the hearing corrections (`docs
   API knows them, and `key_file?`, the file under the data root's `env/` whose key is sent as the bearer.
 - **A speech API's voice may name alert sounds** in an `[alerts]` table of its `voice.toml`: each a name of the user's
   choosing with a WAV file, a path from the folder, as `done = "alerts/done.wav"`. A file is read for every line that
-  asks it, at 8 to 192 kHz with any number of channels, and lasts 2 seconds at most. The engine ships none, and
+  asks it, at 8 to 192 kHz, and lasts 2 seconds and holds 4 MiB at most. It is a regular file inside the folder: a
+  path that is absolute or holds `..`, and a link that leads out of the folder, give none. The engine ships none, and
   `scripts/voice-install.ts` carries `voice.toml` alone, so the user puts the files into the voice's folder under the
-  voices folder. A file that is missing, does not read, is silent or runs longer is left out and told in the journal. A
-  voice with no such table gives no alert and tells nothing.
+  voices folder. A file that is missing, does not read, is silent or breaks these bounds is left out and told in the
+  journal. A voice with no such table gives no alert and tells nothing.
 - **The voices table says which one speaks** (`docs/store.md`): one row per voice, at most one current. The current
   voice is the chat agent's where its registration names none.
 - **No served voice takes a continuation prompt.** The prompt columns stand only on the retired VoxCPM2 rows.

@@ -3,7 +3,7 @@
 //! it is heard.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
+use std::path::{Component, Path, PathBuf};
 
 use rustfft::FftPlanner;
 use rustfft::num_complex::Complex;
@@ -19,6 +19,9 @@ pub const RATE: u32 = 24_000;
 
 /// The longest an alert's file plays, in seconds.
 pub const MOST_SECONDS: u32 = 2;
+
+// The largest an alert's file is, which bounds what a sound of many channels takes to read.
+const MOST_BYTES: u64 = 4 * 1024 * 1024;
 
 // The sample rates a file is read at.
 const RATES: std::ops::RangeInclusive<u32> = 8_000..=192_000;
@@ -77,7 +80,7 @@ pub fn named<'a>(folder: &Path, names: impl IntoIterator<Item = &'a str>) -> BTr
 
   for name in names.into_iter().collect::<BTreeSet<_>>() {
     let read = match files.get(name) {
-      Some(file) => Alert::read(&folder.join(file)),
+      Some(file) => inside(folder, file).and_then(|file| Alert::read(&file)),
       None => Err(format!("{} names no such alert", folder.join("voice.toml").display())),
     };
 
@@ -90,6 +93,38 @@ pub fn named<'a>(folder: &Path, names: impl IntoIterator<Item = &'a str>) -> BTr
   }
 
   alerts
+}
+
+// The file a voice's folder names for an alert, looked at without opening it: a path of plain names that ends inside
+// the folder once its links are followed, at a regular file of `MOST_BYTES` at most.
+fn inside(folder: &Path, file: &str) -> Result<PathBuf, String> {
+  let named = folder.join(file);
+
+  if !Path::new(file)
+    .components()
+    .all(|part| matches!(part, Component::Normal(_) | Component::CurDir))
+  {
+    return Err(format!("{file:?} is no path inside {}", folder.display()));
+  }
+
+  let unfound = |why: std::io::Error| format!("{} cannot be read: {why}", named.display());
+  let found = named.canonicalize().map_err(unfound)?;
+
+  if !found.starts_with(folder.canonicalize().map_err(unfound)?) {
+    return Err(format!("{} leads out of the voice's folder", named.display()));
+  }
+
+  let about = found.metadata().map_err(unfound)?;
+
+  if !about.is_file() {
+    return Err(format!("{} is no regular file", named.display()));
+  }
+
+  if about.len() > MOST_BYTES {
+    return Err(format!("{} is larger than {MOST_BYTES} bytes", named.display()));
+  }
+
+  Ok(found)
 }
 
 /// An alert's sound: mono samples at [`RATE`], 1.0 the full scale.
@@ -250,7 +285,7 @@ pub fn parts<'a>(text: &'a str, placed: &[Placed], sounds: &'a BTreeMap<String, 
 }
 
 /// Where the words after the first `at` characters of a caller's own spoken words begin, as a byte of those words
-/// trimmed, which is how the voice is handed them; none where no words follow.
+/// trimmed, which is how the voice is handed them; none where no words follow or the place is inside a word.
 pub fn place_in_spoken(given: &str, at: usize) -> Option<usize> {
   let (cut, _) = given.char_indices().nth(at)?;
   let words = given.trim();
@@ -274,16 +309,43 @@ pub fn place_in_text(
   let script = finished_script(&spoken_script(&text[..cut]));
   let conversion = convert::convert(&script, language, names).ok()?;
   let before = mechanical(&conversion, language).ok()?.words;
-  let after = spoken.strip_prefix(before.as_str())?;
-  let inside_a_word = before.chars().next_back().is_some_and(char::is_alphanumeric)
-    && after.chars().next().is_some_and(char::is_alphanumeric);
 
-  if inside_a_word { None } else { opening(spoken, before.len()) }
+  if spoken.starts_with(&before) { opening(spoken, before.len()) } else { None }
 }
 
-// The first byte at or after `from` that is no white space, none where only white space is left.
+// Where the words from the byte `from` on begin: past the signs closing the word before, then past white space. None
+// inside a word or a number, and where no letter or digit follows.
 fn opening(words: &str, from: usize) -> Option<usize> {
-  let rest = words.get(from..)?;
+  let (before, after) = words.split_at_checked(from)?;
+  let mut left = before.chars().rev();
+  let (last, earlier) = (left.next(), left.next());
+  let rest = if last.is_some_and(char::is_alphanumeric) {
+    let past = after.trim_start_matches(|sign: char| !sign.is_whitespace() && !sign.is_alphanumeric());
 
-  rest.find(|character: char| !character.is_whitespace()).map(|skipped| from + skipped)
+    if past.starts_with(char::is_alphanumeric) {
+      return None;
+    }
+
+    past
+  } else {
+    if let (Some(earlier), Some(sign), Some(next)) = (earlier, last, after.chars().next())
+      && binds(earlier, sign, next)
+    {
+      return None;
+    }
+
+    after
+  }
+  .trim_start();
+
+  rest.contains(char::is_alphanumeric).then(|| words.len() - rest.len())
+}
+
+// Whether a sign makes one word or one number of the characters on its two sides.
+fn binds(before: char, sign: char, after: char) -> bool {
+  match sign {
+    '\'' | '\u{2019}' | '-' | '_' => before.is_alphanumeric() && after.is_alphanumeric(),
+    '.' | ',' | ':' => before.is_numeric() && after.is_numeric(),
+    _ => false,
+  }
 }

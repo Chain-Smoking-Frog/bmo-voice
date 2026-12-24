@@ -132,8 +132,18 @@ impl Engine {
   }
 
   async fn ask(&self, alerts: Value) -> (StatusCode, Value) {
+    self.ask_said(Value::Null, alerts).await
+  }
+
+  /// A briefing asked with the caller's own spoken words, written as they are said, none where `spoken` is null.
+  async fn ask_said(&self, spoken: Value, alerts: Value) -> (StatusCode, Value) {
     let mut line = json!({ "voiceName": "voice-api", "text": WRITTEN, "language": "ko", "chatId": -500,
                            "kind": "speech" });
+
+    if !spoken.is_null() {
+      line["text"] = spoken.clone();
+      line["spoken"] = spoken;
+    }
 
     if !alerts.is_null() {
       line["alerts"] = alerts;
@@ -144,8 +154,11 @@ impl Engine {
 
   /// A briefing spoken to its end.
   async fn spoken(&self, alerts: Value) -> Value {
-    let (status, briefing) = self.ask(alerts).await;
+    self.over(self.ask(alerts).await).await
+  }
 
+  /// A briefing taken in, at its end.
+  async fn over(&self, (status, briefing): (StatusCode, Value)) -> Value {
     assert_eq!(status, StatusCode::CREATED, "{briefing}");
 
     ended(&self.routes, briefing["id"].as_i64().expect("an id")).await
@@ -243,6 +256,41 @@ async fn a_line_with_no_alert_to_be_heard_is_kept_as_its_speech_api_answered_it(
     assert_eq!(engine.asked(), [asked_whole()]);
     assert_eq!(engine.kept(&over).await, sound());
   }
+}
+
+#[tokio::test]
+async fn an_alert_in_a_callers_spoken_words_is_heard_between_them_and_never_inside_one() {
+  let whole = |words: &str| (words.to_owned(), "opus".to_owned());
+  let part = |words: &str| (words.to_owned(), "pcm".to_owned());
+  let both = format!("{FIRST} {SECOND}");
+  let second = FIRST.chars().count() + 1;
+
+  for (spoken, at, asked) in [
+    (SECOND, 2, vec![whole(SECOND)]),
+    (both.as_str(), second, vec![part(FIRST), part(SECOND)]),
+  ] {
+    let scratch = Scratch::new().await;
+    let engine = Engine::new(&scratch, Samples::Spoken, ALERTS, ENCODES).await;
+    let alerts = json!([{ "sound": "done", "at": at }]);
+    let over = engine.over(engine.ask_said(json!(spoken), alerts).await).await;
+
+    assert_eq!(over["state"], "done", "{over}");
+    assert_eq!(engine.asked(), asked);
+  }
+}
+
+#[tokio::test]
+async fn a_line_whose_alert_file_stands_outside_the_voices_folder_is_said_without_it() {
+  let scratch = Scratch::new().await;
+  let table = "\n[alerts]\ndone = \"../outside.wav\"\n";
+  let engine = Engine::new(&scratch, Samples::Spoken, table, ENCODES).await;
+
+  write(&engine.folder.with_file_name("outside.wav"), RATE, &[&tone(RATE, 0.2, 0.5)]);
+
+  let over = engine.spoken(json!([{ "sound": "done", "at": 0 }])).await;
+
+  assert_eq!(over["state"], "done", "{over}");
+  assert_eq!(engine.asked(), [asked_whole()]);
 }
 
 #[tokio::test]

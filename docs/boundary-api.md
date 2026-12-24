@@ -409,7 +409,9 @@ any other way.
   are part of the sound kept and served. While it is made that sound is a 24 kHz mono 16-bit WAV that grows, as a
   registered service's is, and then OGG/Opus.
   - An alert whose sound the folder does not give, or whose place the spoken words do not settle, is left out and
-    told in the journal: one after a web address in `text`, which the script takes out, or one inside a word said.
+    told in the journal: one after a web address in `text`, which the script takes out, one inside a word or a
+    number said, `spoken` the caller gave included, or one no word follows. One asked between a word and the signs
+    closing it is heard after those signs.
   - A line no alert is left in is made and kept exactly as one that asked none. So is one whose speech API refuses
     bare samples or whose encoder fails, which the journal tells.
   - A line a registered service says, and one a restart takes up again, are said without alerts.

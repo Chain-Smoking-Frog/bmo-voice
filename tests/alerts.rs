@@ -3,7 +3,12 @@
 //! tone the test makes.
 
 use std::f64::consts::{SQRT_2, TAU};
+use std::ffi::CString;
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::symlink;
 use std::path::Path;
+use std::sync::mpsc;
+use std::time::Duration;
 
 use bmo_voice::script::convert::convert;
 use bmo_voice::script::reading::{Language, VoiceName};
@@ -131,6 +136,69 @@ missing = "alerts/missing.wav"
 }
 
 #[test]
+fn an_alert_file_is_read_from_inside_the_voices_folder_alone() {
+  let root = DataRoot::new("alert_outside");
+  let folder = root.0.join("voice");
+  let outside = root.0.join("outside.wav");
+
+  std::fs::create_dir(&folder).expect("the folder is made");
+  write(&outside, RATE, &[&tone(RATE, 0.2, 0.3)]);
+  write(&folder.join("inside.wav"), RATE, &[&tone(RATE, 0.2, 0.3)]);
+  symlink(&outside, folder.join("leaving.wav")).expect("a link out of the folder");
+  symlink("inside.wav", folder.join("staying.wav")).expect("a link inside the folder");
+  std::fs::write(
+    folder.join("voice.toml"),
+    format!(
+      r#"[alerts]
+inside = "./inside.wav"
+staying = "staying.wav"
+leaving = "leaving.wav"
+above = "../outside.wav"
+back = "../voice/inside.wav"
+absolute = {:?}
+"#,
+      folder.join("inside.wav")
+    ),
+  )
+  .expect("the voice is declared");
+
+  let alerts = named(&folder, ["inside", "staying", "leaving", "above", "back", "absolute"]);
+
+  assert_eq!(alerts.keys().collect::<Vec<_>>(), ["inside", "staying"]);
+}
+
+#[test]
+fn a_short_sound_in_a_file_past_the_size_kept_is_left_out() {
+  let root = DataRoot::new("alert_size");
+  let channel = tone(48_000, 1.9, 0.3);
+
+  std::fs::write(root.0.join("voice.toml"), "[alerts]\nwide = \"wide.wav\"\n")
+    .expect("the voice is declared");
+  write(&root.0.join("wide.wav"), 48_000, &[channel.as_slice(); 24]);
+
+  assert!(named(&root.0, ["wide"]).is_empty());
+}
+
+#[test]
+fn a_named_pipe_is_left_out_unopened() {
+  let root = DataRoot::new("alert_pipe");
+  let folder = root.0.clone();
+  let pipe = CString::new(folder.join("pipe.wav").as_os_str().as_bytes()).expect("a path");
+
+  std::fs::write(folder.join("voice.toml"), "[alerts]\npipe = \"pipe.wav\"\n")
+    .expect("the voice is declared");
+  // SAFETY: the path is a C string that outlives the call.
+  assert_eq!(unsafe { libc::mkfifo(pipe.as_ptr(), 0o600) }, 0, "the pipe is made");
+
+  // Opening a pipe nobody writes to never returns, so it is read on a thread of its own.
+  let (tell, told) = mpsc::channel();
+
+  std::thread::spawn(move || tell.send(named(&folder, ["pipe"]).is_empty()));
+
+  assert_eq!(told.recv_timeout(Duration::from_secs(10)), Ok(true));
+}
+
+#[test]
 fn a_voice_that_names_no_alerts_gives_none() {
   let root = DataRoot::new("alert_none");
 
@@ -163,6 +231,7 @@ fn a_place_in_written_words_is_found_in_the_words_said_for_them() {
   );
   assert_eq!(after("다 됐습니다.\n\n- **배포할까요?**", "배포").as_deref(), Some("배포할까요?"));
   assert_eq!(after("## 다 됐습니다.", "다").as_deref(), Some("다 됐습니다."));
+  assert_eq!(after("다 됐습니다. 배포할까요?", ". 배포").as_deref(), Some("배포할까요?"));
 }
 
 #[test]
@@ -185,4 +254,49 @@ fn a_place_in_a_callers_spoken_words_counts_from_the_words_trimmed() {
   assert_eq!(place_in_spoken("  됐어요. 할까요?", 7), Some("됐어요. ".len()));
   assert_eq!(place_in_spoken("Done. ", 5), None);
   assert_eq!(place_in_spoken("Done.", 9), None);
+}
+
+// What follows the place `|` marks in a caller's own spoken words, none where it has no place.
+fn spoken_after(marked: &str) -> Option<String> {
+  let at = marked.find('|').expect("the place is marked");
+  let given = marked.replace('|', "");
+
+  place_in_spoken(&given, marked[..at].chars().count()).map(|place| given.trim()[place..].to_owned())
+}
+
+#[test]
+fn a_place_inside_a_word_or_a_number_is_none() {
+  for marked in [
+    "배포|할까요?",
+    "don|'t",
+    "don'|t",
+    "don\u{2019}|t",
+    "well|-known",
+    "well-|known",
+    "snake_|case",
+    "3|.5",
+    "3.|5",
+    "1,|000",
+    "10:|30",
+  ] {
+    assert_eq!(spoken_after(marked), None, "{marked}");
+  }
+}
+
+#[test]
+fn a_place_at_the_signs_closing_a_word_is_the_next_words() {
+  for (marked, words) in [
+    ("배포할까요|? 네", "네"),
+    ("배포할까요?| 네", "네"),
+    ("배포할까요? |네", "네"),
+    ("(Done|.) Next", "Next"),
+    ("Done.|Next", "Next"),
+    ("Done: |\"next\"", "\"next\""),
+  ] {
+    assert_eq!(spoken_after(marked).as_deref(), Some(words), "{marked}");
+  }
+
+  for marked in ["배포할까요|?", "Done.| ...", "Done|"] {
+    assert_eq!(spoken_after(marked), None, "{marked}");
+  }
 }
