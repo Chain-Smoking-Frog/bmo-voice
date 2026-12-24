@@ -2048,6 +2048,19 @@ class HearingTest(ServerCase):
             self.assertEqual(heard("So.", "Bimo, Ahas.", -3.0, -15.0), "So.")
             self.assertEqual(heard("Imo.", "Bimo.", -3.0, -10.0), "Bimo.")
             self.assertEqual(self.hear(self.spoken(), "?names=Bimo")[0], 400)
+
+            def prompts(seconds: float, asked: str) -> list[str]:
+                says.write_text(json.dumps({"plain": "on", "named": "on", "likelihood": {}}))
+                self.assertEqual(self.hear(self.spoken(seconds=seconds), asked)[0], 200)
+
+                return [one for one in self.asked() if "hearing" in one][-1]["prompts"]
+
+            # The answer with the names goes on from no prefix.
+            self.assertEqual(prompts(1.5, f"{query}&prefix=go+on+over+there"), [
+                "<turn>language Korean<asr_text>go on over ",
+                "<turn Vocabulary: Bimo, Ahas.>language Korean<asr_text>"])
+            # A sound over the longest names are listened for in is heard without them.
+            self.assertEqual(prompts(3.5, query), ["<turn>language Korean<asr_text>"])
         finally:
             says.unlink(missing_ok=True)
 

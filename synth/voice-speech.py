@@ -12,7 +12,7 @@ Every request carries the server's bearer token:
 - `POST /v1/audio/transcriptions?language=<code>&prefix=<text>&names=<name,...>`: a WAV body answered as
   `{text, seconds, timings}`, the text empty where the sound holds nothing to hear; a `prefix`, taken with a
   `language` alone, is what was heard of the sound's start, which the text goes on from; `names`, taken with a
-  `language` alone, are names to listen for, written only where the sound bears them;
+  `language` alone, are names to listen for in a sound of up to 3 s, written only where the sound bears them;
 - `GET /v1/models`: the model;
 - `GET /v1/voices`: the installed voices' names;
 - `GET` and `POST /v1/card` `{use}`: whether the card may be used, read and set; a ban is answered once the card
@@ -94,6 +94,8 @@ PREFIX_HEARD_AGAIN = 5
 # without them; less for an answer of names alone, which a sound that holds no words is apt to draw.
 NAMED_SHORT = 15.0
 NAMES_ALONE_SHORT = 9.0
+# The longest sound names are listened for in: the answer made with them costs a longer one too much time.
+NAMED_SECONDS = 3
 # A spoken utterance's WAV is bounded before it is read: five minutes at `HEAR_RATE`, 16 bit, mono.
 MOST_SOUND = 10 * 1024 * 1024
 # Where a line is cut into sentences, which are then joined into the pieces it is made in.
@@ -481,7 +483,8 @@ class Hearer:
         """The sound's words and the device they were heard on. A held card is asked to carry on first, as before a
         piece, so a resting turn is not taken for an idle one. A language given starts the answer in it, and the model
         names one itself otherwise. A prefix is what was heard of the sound's start: the answer goes on from it, and
-        the words handed back are both. Names to listen for are given to a second answer made beside the first."""
+        the words handed back are both. Names to listen for in a short sound are given to a second answer made beside
+        the first."""
         said = ""
         start = ""
         kept = []
@@ -491,12 +494,16 @@ class Hearer:
 
             said = f"language {resolve_language(language)}<asr_text>"
 
+        if len(sound) > NAMED_SECONDS * HEAR_RATE:
+            names = None
+
         if prefix:
             kept = self._kept(prefix)
             start = self.cutter.decode(kept)
 
         turns = [self.turn] + ([self._turn(f"Vocabulary: {', '.join(names)}.")] if names else [])
-        prompts = [turn + said + start for turn in turns]
+        # The answer with the names is made from the sound's start, so a name an earlier answer missed is not held to.
+        prompts = [turns[0] + said + start] + [turn + said for turn in turns[1:]]
 
         def heard(model) -> str:
             answers = self._take_down(model, sound, prompts, kept)
@@ -571,7 +578,8 @@ class Hearer:
 
         # Decoded in one, so no space or character is lost where the answer goes on from the prefix.
         if kept:
-            new = [kept + answer for answer in new.tolist()]
+            plain, *others = new.tolist()
+            new = [kept + plain, *others]
 
         return [text.strip() for text in self.reader.decode(new, return_format="transcription_only")]
 

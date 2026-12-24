@@ -518,8 +518,8 @@ a written line as it is made.
   `live-models` and `speaker-model`), `failed`.
 - **Names to listen for** are `names`, optional and separated by commas, the most wanted first. Each is put as the
   talk's language says it (`docs/voice-plan.md`, 「How names are said」), repeats are dropped and the first four listened for, in the words so
-  far as in a part's. The speech server answers each sound with and without them, and takes a name only where the sound
-  bears it. A server that refuses `names` hears the sound again without them. A talk heard by a `service` sends it no
+  far as in a part's. The speech server answers each sound of up to 3 s with and without them, the answer with them
+  made from the sound's start, and takes a name only where the sound bears it; a longer sound is heard without them. A server that refuses `names` hears the sound again without them. A talk heard by a `service` sends it no
   name.
 - **In,** binary messages are the talk's sound, 16 kHz mono 16-bit little-endian, all of it, silence included; one
   holds at most 1 MiB. A text message is passed over.
