@@ -97,6 +97,7 @@ async fn engine(scratch: &Scratch) -> (Router, Arc<Stand>) {
     sounds: Default::default(),
     turns: Default::default(),
     ears: Default::default(),
+    trackers: Default::default(),
     speakers: Default::default(),
     services: Default::default(),
   };

@@ -38,6 +38,7 @@ pub struct Context {
   pub sounds: crate::speech::growing::Growing,
   pub turns: crate::speech::turn::Turns,
   pub ears: crate::speech::live_models::LiveEars,
+  pub trackers: crate::speech::tracker::Trackers,
   pub speakers: crate::speech::speaker::Speakers,
   pub services: crate::speech::services::Services,
 }
@@ -317,6 +318,7 @@ impl Context {
       sounds: Default::default(),
       turns: Default::default(),
       ears: Default::default(),
+      trackers: Default::default(),
       speakers: Default::default(),
       services: Default::default(),
     })

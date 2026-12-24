@@ -40,6 +40,7 @@ mod support;
 mod synth_entry;
 mod synthesis_clocks;
 mod synthesis_record;
+mod tracker;
 mod transcriber_card;
 mod transcriptions;
 mod turn_model;
