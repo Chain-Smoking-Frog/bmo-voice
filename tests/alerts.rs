@@ -1,0 +1,188 @@
+//! The alert sounds joined into a spoken line (`src/speech/alerts.rs`): a voice folder's files read, made to stand
+//! beside speech and matched to its loudness, and the place in the spoken words one is heard at. Every sound here is a
+//! tone the test makes.
+
+use std::f64::consts::{SQRT_2, TAU};
+use std::path::Path;
+
+use bmo_voice::script::convert::convert;
+use bmo_voice::script::reading::{Language, VoiceName};
+use bmo_voice::script::spoken::{finished_script, spoken_script};
+use bmo_voice::speech::alerts::{Alert, RATE, named, place_in_spoken, place_in_text};
+
+use crate::support::DataRoot;
+
+const TONE: f64 = 440.0;
+
+fn tone(rate: u32, seconds: f64, height: f64) -> Vec<f64> {
+  (0..(f64::from(rate) * seconds) as usize)
+    .map(|at| height * (TAU * TONE * at as f64 / f64::from(rate)).sin())
+    .collect()
+}
+
+fn pcm(samples: &[f64]) -> Vec<i16> {
+  samples.iter().map(|sample| (sample * 32_767.0) as i16).collect()
+}
+
+fn write(file: &Path, rate: u32, channels: &[&[f64]]) {
+  let spec = hound::WavSpec {
+    channels: channels.len() as u16,
+    sample_rate: rate,
+    bits_per_sample: 16,
+    sample_format: hound::SampleFormat::Int,
+  };
+  let mut writer = hound::WavWriter::create(file, spec).expect("a WAV");
+
+  for at in 0..channels[0].len() {
+    for channel in channels {
+      writer.write_sample((channel[at] * 32_767.0) as i16).expect("a sample is written");
+    }
+  }
+
+  writer.finalize().expect("the WAV is whole");
+}
+
+fn height(samples: &[i16]) -> f64 {
+  samples.iter().map(|sample| f64::from(sample.unsigned_abs())).fold(0.0, f64::max) / 32_768.0
+}
+
+fn rises(samples: &[i16]) -> usize {
+  samples.windows(2).filter(|pair| pair[0] < 0 && pair[1] >= 0).count()
+}
+
+fn near(found: f64, meant: f64) {
+  assert!((found - meant).abs() < meant * 0.02, "{found} is not near {meant}");
+}
+
+#[test]
+fn a_file_of_another_rate_and_two_channels_keeps_its_length_and_pitch() {
+  let root = DataRoot::new("alert_rates");
+
+  for rate in [48_000, 44_100, 16_000] {
+    let file = root.0.join(format!("{rate}.wav"));
+    let sound = tone(rate, 0.5, 0.4);
+
+    write(&file, rate, &[&sound, &vec![0.0; sound.len()]]);
+
+    let heard = Alert::read(&file).expect("the file reads").beside(&[]);
+
+    assert_eq!(heard.len(), RATE as usize / 2, "{rate} Hz");
+    assert!(rises(&heard).abs_diff(TONE as usize / 2) <= 1, "{rate} Hz: {}", rises(&heard));
+  }
+}
+
+#[test]
+fn an_alert_is_as_loud_as_the_speech_it_is_heard_with() {
+  let root = DataRoot::new("alert_loudness");
+  let file = root.0.join("done.wav");
+
+  write(&file, RATE, &[&tone(RATE, 0.5, 0.05)]);
+
+  let alert = Alert::read(&file).expect("the file reads");
+  let mut speech = tone(RATE, 0.5, 0.3);
+
+  // A pause as long as the words is no part of how loud they are.
+  speech.extend(vec![0.0; speech.len()]);
+
+  near(height(&alert.beside(&pcm(&speech))), 0.3);
+  near(height(&alert.beside(&vec![0; 4_800])), 0.1 * SQRT_2);
+}
+
+#[test]
+fn an_alert_beside_loud_speech_stays_under_the_peak() {
+  let root = DataRoot::new("alert_peak");
+  let file = root.0.join("click.wav");
+  let mut click = tone(RATE, 0.5, 0.05);
+
+  click[100] = 0.8;
+  write(&file, RATE, &[&click]);
+
+  let alert = Alert::read(&file).expect("the file reads");
+
+  near(height(&alert.beside(&pcm(&tone(RATE, 0.5, 0.9)))), 0.9);
+}
+
+#[test]
+fn a_sound_that_cannot_be_heard_is_left_out_alone() {
+  let root = DataRoot::new("alert_files");
+  let folder = root.0.as_path();
+
+  std::fs::write(
+    folder.join("voice.toml"),
+    r#"engine = "openai-speech"
+
+[alerts]
+done = "alerts/done.wav"
+long = "alerts/long.wav"
+silent = "alerts/silent.wav"
+text = "voice.toml"
+missing = "alerts/missing.wav"
+"#,
+  )
+  .expect("the voice is declared");
+  std::fs::create_dir(folder.join("alerts")).expect("the folder is made");
+  write(&folder.join("alerts/done.wav"), RATE, &[&tone(RATE, 2.0, 0.3)]);
+  write(&folder.join("alerts/long.wav"), RATE, &[&tone(RATE, 2.1, 0.3)]);
+  write(&folder.join("alerts/silent.wav"), RATE, &[&[0.0; 4_800]]);
+
+  let alerts = named(folder, ["done", "long", "silent", "text", "missing", "unnamed"]);
+
+  assert_eq!(alerts.keys().collect::<Vec<_>>(), ["done"]);
+}
+
+#[test]
+fn a_voice_that_names_no_alerts_gives_none() {
+  let root = DataRoot::new("alert_none");
+
+  std::fs::write(root.0.join("voice.toml"), "engine = \"openai-speech\"\n").expect("the voice is declared");
+
+  assert!(named(&root.0, ["done"]).is_empty());
+}
+
+// What follows the place of `marked` in the words the engine says for a line, none where it has no place.
+fn heard_before(text: &str, marked: &str, language: Language, names: &[VoiceName]) -> Option<String> {
+  let at = text[..text.find(marked).expect("the words stand in the line")].chars().count();
+  let script = finished_script(&spoken_script(text));
+  let spoken = convert(&script, language, names).expect("the line converts").line.trim().to_owned();
+
+  place_in_text(text, at, &spoken, language, names).map(|place| spoken[place..].to_owned())
+}
+
+#[test]
+fn a_place_in_written_words_is_found_in_the_words_said_for_them() {
+  let names = [VoiceName {
+    written: "Orbit".to_owned(),
+    ko: "오르빗".to_owned(),
+    en: String::new(),
+  }];
+  let after = |text, marked| heard_before(text, marked, Language::Ko, &names);
+
+  assert_eq!(
+    after("Orbit 오류 12개를 고쳤습니다. 지금 배포할까요?", "지금").as_deref(),
+    Some("지금 배포할까요?")
+  );
+  assert_eq!(after("다 됐습니다.\n\n- **배포할까요?**", "배포").as_deref(), Some("배포할까요?"));
+  assert_eq!(after("## 다 됐습니다.", "다").as_deref(), Some("다 됐습니다."));
+}
+
+#[test]
+fn a_place_the_words_before_do_not_settle_is_none() {
+  let after = |text, marked, language| heard_before(text, marked, language, &[]);
+
+  // The part before closes on the sentence saying its address is attached, which the whole line closes on instead.
+  assert_eq!(
+    after("문서는 https://example.com/a 입니다. 지금 배포할까요?", "지금", Language::Ko),
+    None
+  );
+  // A title takes its particle from what follows it, so the part before ends inside the word said.
+  assert_eq!(after("**결과:** 다 됐습니다.", "다", Language::Ko), None);
+  assert_eq!(place_in_text("Done.", 5, "Done.", Language::En, &[]), None);
+}
+
+#[test]
+fn a_place_in_a_callers_spoken_words_counts_from_the_words_trimmed() {
+  assert_eq!(place_in_spoken("  됐어요. 할까요?", 0), Some(0));
+  assert_eq!(place_in_spoken("  됐어요. 할까요?", 7), Some("됐어요. ".len()));
+  assert_eq!(place_in_spoken("Done. ", 5), None);
+  assert_eq!(place_in_spoken("Done.", 9), None);
+}
