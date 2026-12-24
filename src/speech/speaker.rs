@@ -34,6 +34,13 @@ pub struct Rules {
   pub forget: Duration,
   /// The most utterances a talk keeps the embeddings of, the oldest let go first.
   pub utterances_most: usize,
+  /// The score an expected person must reach against all a live voice has said, and how far ahead of anyone else.
+  pub expected_threshold: f32,
+  pub expected_margin: f32,
+  /// The seconds a live voice has spoken from which it may be named as expected, and no more is told of it.
+  pub settle_seconds: f64,
+  /// The score one part must reach against its person to be sure to be theirs.
+  pub sure_threshold: f32,
 }
 
 impl Rules {
@@ -47,6 +54,10 @@ impl Rules {
       margin: speakers.margin,
       forget: Duration::from_secs(speakers.talk_forget_minutes * 60),
       utterances_most: speakers.talk_utterances_most,
+      expected_threshold: speakers.expected_threshold,
+      expected_margin: speakers.expected_margin,
+      settle_seconds: speakers.settle_seconds,
+      sure_threshold: speakers.sure_threshold,
     }
   }
 }
@@ -77,6 +88,44 @@ pub struct Judged {
   pub voices: usize,
   /// The number the utterance is kept under, never given twice, across restarts of the process too.
   pub utterance: u64,
+  /// Whether it is sure to be the person it is judged to be.
+  pub sure: bool,
+}
+
+/// A voice of a live talk as a tracker numbers it; a number holds for that tracker alone.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Tracked {
+  pub tracker: u64,
+  pub number: u32,
+}
+
+/// What a voice said in one part of a live talk, and whom it may be.
+#[derive(Clone, Copy, Debug)]
+pub struct Said<'a> {
+  pub enrolled: &'a [Enrolled],
+  /// The keys of the people the talk's caller expects to hear.
+  pub expected: &'a [String],
+  /// The embedding of what the voice itself said, none where that was too short to make one.
+  pub print: Option<&'a [f32]>,
+  pub seconds: f64,
+}
+
+/// Who a voice of a live talk is, as far as it has been told.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Named {
+  /// The key of the registered person it is.
+  pub key: Option<String>,
+  /// Its number among the talk's unknown voices, given when a part of it is kept while it is nobody's.
+  pub unknown: Option<u32>,
+  /// The best score of this part against the registered people.
+  pub score: Option<f32>,
+  pub voices: usize,
+  /// The number the part's words are learned by, where they were embedded and kept.
+  pub utterance: Option<u64>,
+  /// Whether no more is to be told of who it is.
+  pub settled: bool,
+  /// Whether this part is sure enough to be its person's to be added to their print.
+  pub sure: bool,
 }
 
 /// Why utterances cannot be learned.
@@ -108,14 +157,41 @@ fn dot(a: &[f32], b: &[f32]) -> f32 {
   a.iter().zip(b).map(|(a, b)| a * b).sum()
 }
 
+// Every registered person's score against the embedding, the best first.
+fn ranked<'a>(enrolled: &'a [Enrolled], embedding: &[f32]) -> Vec<(f32, &'a str)> {
+  let mut scores: Vec<(f32, &str)> =
+    enrolled.iter().map(|one| (dot(&one.print, embedding), one.key.as_str())).collect();
+
+  scores.sort_by(|a, b| b.0.total_cmp(&a.0));
+  scores
+}
+
+// The best person, where they reach `threshold` and stand `margin` ahead of the next.
+fn clear<'a>(scores: &[(f32, &'a str)], threshold: f32, margin: f32) -> Option<&'a str> {
+  scores.first().and_then(|&(score, key)| {
+    let ahead = scores.get(1).map_or(f32::INFINITY, |(next, _)| score - next);
+
+    (score >= threshold && ahead >= margin).then_some(key)
+  })
+}
+
+// The embedding added to a voice's running sum, weighted.
+fn add(sum: &mut Vec<f32>, embedding: &[f32], weight: f32) {
+  sum.resize(sum.len().max(embedding.len()), 0.0);
+  sum.iter_mut().zip(embedding).for_each(|(sum, value)| *sum += weight * value);
+}
+
 // One voice a talk has heard: the running sum of its embeddings, the key it is bound to once an utterance of it was
-// judged or learned as a person's, and its number while it was nobody's.
+// judged or learned as a person's, its number while it was nobody's, and for a voice a tracker tells apart the
+// tracker's number and the seconds it has spoken.
 #[derive(Debug)]
 struct Voice {
   id: u32,
   sum: Vec<f32>,
   key: Option<String>,
   unknown: Option<u32>,
+  tracked: Option<u32>,
+  seconds: f64,
 }
 
 #[derive(Debug)]
@@ -135,6 +211,16 @@ struct Talk {
   utterances: VecDeque<Utterance>,
   voices_made: u32,
   unknowns_made: u32,
+  /// The tracker whose numbers the tracked voices hold.
+  tracker: u64,
+}
+
+// Who a voice is judged to be by one part, before anything is written down.
+struct Naming {
+  key: Option<String>,
+  score: Option<f32>,
+  settled: bool,
+  sure: bool,
 }
 
 impl Talk {
@@ -149,17 +235,9 @@ impl Talk {
   ) -> Judged {
     self.used = Some(now);
 
-    let mut scores: Vec<(f32, &str)> =
-      enrolled.iter().map(|one| (dot(&one.print, embedding), one.key.as_str())).collect();
-
-    scores.sort_by(|a, b| b.0.total_cmp(&a.0));
-
+    let scores = ranked(enrolled, embedding);
     let best = scores.first().map(|(score, _)| *score);
-    let printed = scores.first().and_then(|&(score, key)| {
-      let ahead = scores.get(1).map_or(f32::INFINITY, |(next, _)| score - next);
-
-      (score >= rules.threshold && ahead >= rules.margin).then_some(key)
-    });
+    let printed = clear(&scores, rules.threshold, rules.margin);
     let heard = match printed {
       Some(key) => self
         .nearest(embedding, rules.talk_threshold, |voice| {
@@ -168,19 +246,10 @@ impl Talk {
         .or_else(|| self.voices.iter().position(|voice| voice.key.as_deref() == Some(key))),
       None => self.nearest(embedding, rules.talk_threshold, |_| true),
     };
-    let at = heard.unwrap_or_else(|| {
-      self.voices_made += 1;
-      self.voices.push(Voice {
-        id: self.voices_made,
-        sum: vec![0.0; embedding.len()],
-        key: None,
-        unknown: None,
-      });
-      self.voices.len() - 1
-    });
+    let at = heard.unwrap_or_else(|| self.begin());
     let voice = &mut self.voices[at];
 
-    voice.sum.iter_mut().zip(embedding).for_each(|(sum, value)| *sum += value);
+    add(&mut voice.sum, embedding, 1.0);
 
     if let Some(key) = printed {
       voice.key = Some(key.to_owned());
@@ -193,10 +262,43 @@ impl Talk {
         self.unknowns_made
       })),
     };
+    let sure = match &who {
+      Who::Known(key) => {
+        printed == Some(key)
+          || scores.iter().any(|&(score, one)| one == key && score >= rules.sure_threshold)
+      }
+      Who::Unknown(_) => false,
+    };
+    let id = voice.id;
 
+    self.keep(number, id, embedding, seconds, rules);
+
+    Judged {
+      who,
+      score: best,
+      voices: self.count(),
+      utterance: number,
+      sure,
+    }
+  }
+
+  fn begin(&mut self) -> usize {
+    self.voices_made += 1;
+    self.voices.push(Voice {
+      id: self.voices_made,
+      sum: Vec::new(),
+      key: None,
+      unknown: None,
+      tracked: None,
+      seconds: 0.0,
+    });
+    self.voices.len() - 1
+  }
+
+  fn keep(&mut self, number: u64, voice: u32, embedding: &[f32], seconds: f64, rules: Rules) {
     self.utterances.push_back(Utterance {
       number,
-      voice: voice.id,
+      voice,
       embedding: embedding.to_vec(),
       seconds,
       learned: false,
@@ -205,12 +307,104 @@ impl Talk {
     while self.utterances.len() > rules.utterances_most {
       self.utterances.pop_front();
     }
+  }
 
-    Judged {
-      who,
-      score: best,
+  fn tracked(&self, voice: Tracked) -> Option<usize> {
+    (self.tracker == voice.tracker)
+      .then(|| self.voices.iter().position(|one| one.tracked == Some(voice.number)))
+      .flatten()
+  }
+
+  // A person it was told to be stays, unless this part is clearly another's. An expected one is judged by all the
+  // voice has said, this part included, against everyone registered.
+  fn naming(&self, held: Option<&Voice>, said: Said<'_>, rules: Rules) -> Naming {
+    let scores = said.print.map(|print| ranked(said.enrolled, print)).unwrap_or_default();
+    let printed = clear(&scores, rules.threshold, rules.margin);
+    let mut sum = held.map_or_else(Vec::new, |voice| voice.sum.clone());
+    let mut seconds = held.map_or(0.0, |voice| voice.seconds);
+
+    if let Some(print) = said.print {
+      add(&mut sum, print, said.seconds as f32);
+      seconds += said.seconds;
+    }
+
+    let enough = seconds >= rules.settle_seconds;
+    let gathered = if enough { ranked(said.enrolled, &unit(sum)) } else { Vec::new() };
+    let expected = clear(&gathered, rules.expected_threshold, rules.expected_margin)
+      .filter(|&key| said.expected.iter().any(|one| one == key));
+    let key = printed.or_else(|| held.and_then(|voice| voice.key.as_deref())).or(expected);
+    let sure = key.is_some_and(|key| {
+      printed == Some(key) || scores.iter().any(|&(score, one)| one == key && score >= rules.sure_threshold)
+    });
+
+    Naming {
+      key: key.map(str::to_owned),
+      score: scores.first().map(|(score, _)| *score),
+      settled: key.is_some() || enough,
+      sure,
+    }
+  }
+
+  // A part of a tracked voice written down, its embedding under `number`.
+  fn name(&mut self, voice: Tracked, said: Said<'_>, number: u64, rules: Rules, now: Instant) -> Named {
+    self.used = Some(now);
+
+    if self.tracker != voice.tracker {
+      self.tracker = voice.tracker;
+      self.voices.iter_mut().for_each(|one| one.tracked = None);
+    }
+
+    let held = self.tracked(voice);
+    let naming = self.naming(held.map(|at| &self.voices[at]), said, rules);
+    let at = held.unwrap_or_else(|| self.begin());
+    let one = &mut self.voices[at];
+
+    one.tracked = Some(voice.number);
+
+    if let Some(print) = said.print {
+      add(&mut one.sum, print, said.seconds as f32);
+      one.seconds += said.seconds;
+    }
+
+    if naming.key.is_some() {
+      one.key.clone_from(&naming.key);
+    } else {
+      one.unknown.get_or_insert_with(|| {
+        self.unknowns_made += 1;
+        self.unknowns_made
+      });
+    }
+
+    let (id, unknown) = (one.id, one.key.is_none().then_some(one.unknown).flatten());
+    let utterance = said.print.map(|print| {
+      self.keep(number, id, print, said.seconds, rules);
+      number
+    });
+
+    Named {
+      key: naming.key,
+      unknown,
+      score: naming.score,
       voices: self.count(),
-      utterance: number,
+      utterance,
+      settled: naming.settled,
+      sure: naming.sure,
+    }
+  }
+
+  // Who a tracked voice seems to be while it speaks, nothing written down.
+  fn guess(&self, voice: Tracked, said: Said<'_>, rules: Rules) -> Named {
+    let held = self.tracked(voice).map(|at| &self.voices[at]);
+    let naming = self.naming(held, said, rules);
+
+    Named {
+      unknown: held.and_then(|one| one.unknown).filter(|_| naming.key.is_none()),
+      key: naming.key,
+      score: naming.score,
+      voices: self.count(),
+      utterance: None,
+      settled: naming.settled,
+      sure: naming.sure,
     }
   }
 
@@ -428,6 +622,22 @@ impl Speakers {
       .entry(talk.to_owned())
       .or_default()
       .judge(enrolled, embedding, seconds, number, rules, now)
+  }
+
+  /// Who the tracked voice of a part that is kept is, the part written down in the talk.
+  pub fn name(&self, talk: &str, voice: Tracked, said: Said<'_>, rules: Rules, now: Instant) -> Named {
+    let mut talks = self.talks(rules, now);
+    let number = self.utterances_made.0.fetch_add(1, Ordering::Relaxed);
+
+    talks.entry(talk.to_owned()).or_default().name(voice, said, number, rules, now)
+  }
+
+  /// Who the tracked voice seems to be while it speaks; the talk stays as it was.
+  pub fn guess(&self, talk: &str, voice: Tracked, said: Said<'_>, rules: Rules, now: Instant) -> Named {
+    match self.talks(rules, now).get(talk) {
+      Some(held) => held.guess(voice, said, rules),
+      None => Talk::default().guess(voice, said, rules),
+    }
   }
 
   /// What the utterances of these numbers would add to the print of `key`, those already learned adding nothing.

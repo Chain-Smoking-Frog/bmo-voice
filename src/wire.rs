@@ -298,6 +298,12 @@ pub struct Speaker {
   pub voices: u32,
   /// The number the utterance is learned by (`POST /voiceprints/{key}/learnings`), null where the sound was not judged.
   pub utterance: Option<u64>,
+  /// The number of this voice within a live talk, which stays once it is named; null for a sound heard alone.
+  pub number: Option<u32>,
+  /// Whether no more is to be told of who the voice is.
+  pub settled: bool,
+  /// Whether the sound is sure enough to be its person's to be added to their print.
+  pub sure: bool,
 }
 
 /// What a person said in a talk, to be taken into their voice print.
@@ -336,7 +342,12 @@ pub enum HearingEvent {
   /// speaks.
   Speaking { on: bool },
   /// The words so far of the part being said.
-  Partial { text: String },
+  Partial {
+    text: String,
+    /// Who the voice now speaking seems to be, absent where it could not be told.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    speaker: Option<Speaker>,
+  },
   /// No part holds any sound before the sample `to`; told while nobody speaks.
   Quiet { to: u64 },
   /// A part the speaker finished.

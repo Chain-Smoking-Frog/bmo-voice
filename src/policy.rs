@@ -73,6 +73,16 @@ pub struct SpeakerPolicy {
   pub margin: f32,
   /// The shortest sound, in seconds, that is judged.
   pub min_seconds: f64,
+  /// The least, in seconds, a voice itself says in a part of a live talk for the part to be embedded.
+  pub part_min_seconds: f64,
+  /// The score an expected person must reach against all a live voice has said.
+  pub expected_threshold: f32,
+  /// How far that score must stand over anyone else's.
+  pub expected_margin: f32,
+  /// The seconds a live voice has spoken from which it may be named as expected.
+  pub settle_seconds: f64,
+  /// The score one part must reach against its person to be added to their print.
+  pub sure_threshold: f32,
   /// How many minutes a talk nobody spoke in is kept.
   pub talk_forget_minutes: u64,
   /// The most utterances a talk keeps to learn a print from.

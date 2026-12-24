@@ -16,7 +16,7 @@ use futures_util::stream::{FuturesOrdered, FuturesUnordered, StreamExt};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::live_speech::{MOST_TALK, language_code, put_right, speaker_of};
+use super::live_speech::{MOST_TALK, enrolled_people, language_code, print_of, put_right};
 use super::speech_api::{self, Granted};
 use super::speech_services::{self, Reached};
 use super::{Refused, Served, query_of};
@@ -24,6 +24,7 @@ use crate::callers;
 use crate::policy::{POLICY, TalkPolicy};
 use crate::speech::api;
 use crate::speech::parts::{Cut, Parts};
+use crate::speech::speaker::{Named, Rules as Naming, Said as Spoken, Tracked};
 use crate::speech::tracker::{Heard as Voices, Rules};
 use crate::speech::turn;
 use crate::wire::{HearingEvent, Speaker, SpeechKind};
@@ -44,6 +45,9 @@ pub(super) struct StreamQuery {
   silence_ms: u64,
   patience_ms: u64,
   service: Option<i64>,
+  /// The keys of the voices the caller expects to hear, separated by commas.
+  #[serde(default)]
+  expected: String,
 }
 
 /// `GET /hearing-streams`: refused before the upgrade where the talk could not be heard.
@@ -124,8 +128,8 @@ struct Words {
 type Hearing<'a> = Shared<BoxFuture<'a, Result<Words, Unheard>>>;
 type Card<'a> = Shared<BoxFuture<'a, Result<Arc<Granted>, Unheard>>>;
 
-// A hearing answered: where its sound began and ended, and what was heard.
-type Heard<'a> = BoxFuture<'a, (u64, u64, Result<Words, Unheard>)>;
+// A hearing answered: where its sound began and ended, what was heard, and who was then judged to say it.
+type Heard<'a> = BoxFuture<'a, (u64, u64, Result<Words, Unheard>, Option<Speaker>)>;
 // A step of the talk answered: its sound, and who spoke in it.
 type Diarized<'a> = BoxFuture<'a, (Vec<i16>, Result<Voices, String>)>;
 // A judging answered: its pause, where its sound ended, and the probability.
@@ -143,7 +147,11 @@ struct Settled {
   to: u64,
   unfinished: bool,
   words: Result<Words, Unheard>,
-  speaker: (Result<Option<Speaker>, String>, u64),
+  /// The embedding of what its voice said, how long that ran, and how long embedding it took in milliseconds.
+  print: Result<Option<Vec<f32>>, String>,
+  seconds: f64,
+  print_ms: u64,
+  voice: Tracked,
   /// Where its voice began and ended speaking.
   began: u64,
   ended: u64,
@@ -164,12 +172,17 @@ struct Said<'a> {
   running: u32,
   /// The hearing of the pause standing.
   last: Option<Hearing<'a>>,
+  /// Who the part's voice was last judged to be.
+  speaker: Option<Speaker>,
 }
 
 struct Talk<'a> {
   served: &'a Served,
   ear: Ear<'a>,
   asked: &'a StreamQuery,
+  expected: Arc<Vec<String>>,
+  /// The tracker that numbers the voices heard.
+  tracker: u64,
   policy: TalkPolicy,
   parts: Parts,
   said: Said<'a>,
@@ -229,13 +242,61 @@ impl<'a> Talk<'a> {
     let hearing = self.hearing(turn::wav(self.parts.samples()), prefix);
     let (from, to) = (self.parts.from(), self.parts.end());
     let answered = hearing.clone();
+    let guessing = self.guessing();
 
     self.said.started += 1;
     self.said.running += 1;
     self.said.heard_to = to;
-    self.hearings.push(async move { (from, to, answered.await) }.boxed());
+    self.hearings.push(
+      async move {
+        let (words, speaker) = tokio::join!(answered, guessing);
+
+        (from, to, words, speaker)
+      }
+      .boxed(),
+    );
 
     hearing
+  }
+
+  // Who the open part's voice seems to be by what it has said so far, asked until no more is to be told of it, and
+  // by no one where the ear tells no words before a part ends.
+  fn guessing(&self) -> BoxFuture<'a, Option<Speaker>> {
+    let owner = self
+      .parts
+      .owner()
+      .filter(|_| !matches!(&self.ear, Ear::Service(_, reached) if !reached.provider.hears_partials()));
+    let Some(number) = owner else {
+      return std::future::ready(None).boxed();
+    };
+
+    if self.said.speaker.as_ref().is_some_and(|speaker| speaker.settled) {
+      return std::future::ready(self.said.speaker.clone()).boxed();
+    }
+
+    let spoken = self.parts.spoken(number, self.parts.end());
+    let voice = Tracked {
+      tracker: self.tracker,
+      number,
+    };
+    let context = &self.served.context;
+    let talk = self.asked.talk.clone();
+    let expected = Arc::clone(&self.expected);
+
+    async move {
+      let enrolled = enrolled_people(context).await.ok()?;
+      let print = print_of(context, &spoken).await.ok()?;
+      let said = Spoken {
+        enrolled: &enrolled,
+        expected: &expected,
+        print: print.as_deref(),
+        seconds: seconds_of(&spoken),
+      };
+      let named = context.speakers.guess(&talk, voice, said, Naming::policy(), Instant::now());
+
+      Some(speaker(named, number, None))
+    }
+    .boxed()
   }
 
   // The words of a WAV as the talk's ear hears them.
@@ -397,6 +458,8 @@ impl<'a> Talk<'a> {
   }
 
   fn hear(&mut self, sound: &[i16], heard: &Voices) {
+    self.tracker = heard.tracker;
+
     if heard.frames.iter().skip(heard.before).any(|voices| !voices.is_empty()) {
       self.voiced = tokio::time::Instant::now();
       // A card let go, or refused, is asked again as a voice is heard.
@@ -445,33 +508,44 @@ impl<'a> Talk<'a> {
     };
     let cut_at = Instant::now();
     let context = &self.served.context;
-    let talk = self.asked.talk.clone();
     let Cut {
       from,
       to,
-      samples,
       unfinished,
+      spoken,
       owner,
       opening,
       began,
       ended,
       ..
     } = cut;
+    let voice = Tracked {
+      tracker: self.tracker,
+      number: owner,
+    };
 
     self.said = Said::default();
     self.heard_pause = None;
     self.told_quiet = to;
     self.settling.push_back(
       async move {
-        let wav = turn::wav(&samples);
-        let (words, speaker) = tokio::join!(hearing, speaker_of(context, &talk, &wav));
+        let printing = async {
+          let called = Instant::now();
+          let print = print_of(context, &spoken).await;
+
+          (print, called.elapsed().as_millis() as u64)
+        };
+        let (words, (print, print_ms)) = tokio::join!(hearing, printing);
 
         Settled {
           from,
           to,
           unfinished,
           words,
-          speaker,
+          print,
+          seconds: seconds_of(&spoken),
+          print_ms,
+          voice,
           began,
           ended,
           cut_at,
@@ -511,6 +585,46 @@ impl<'a> Talk<'a> {
   }
 }
 
+fn seconds_of(sound: &[i16]) -> f64 {
+  sound.len() as f64 / f64::from(turn::SAMPLE_RATE)
+}
+
+// What an event says of the voice `number`.
+fn speaker(named: Named, number: u32, utterance: Option<u64>) -> Speaker {
+  Speaker {
+    key: named.key,
+    unknown: named.unknown,
+    score: named.score,
+    voices: named.voices as u32,
+    utterance,
+    number: Some(number),
+    settled: named.settled,
+    sure: named.sure,
+  }
+}
+
+// Who spoke a part that is kept, written down in the talk.
+async fn named(
+  served: &Served,
+  talk: &str,
+  expected: &[String],
+  settled: &Settled,
+) -> Result<Speaker, String> {
+  let context = &served.context;
+  let print = settled.print.as_ref().map_err(Clone::clone)?;
+  let enrolled = enrolled_people(context).await?;
+  let said = Spoken {
+    enrolled: &enrolled,
+    expected,
+    print: print.as_deref(),
+    seconds: settled.seconds,
+  };
+  let named = context.speakers.name(talk, settled.voice, said, Naming::policy(), Instant::now());
+  let utterance = named.utterance;
+
+  Ok(speaker(named, settled.voice.number, utterance))
+}
+
 // The talk held over `socket` until it closes.
 async fn talk(mut socket: WebSocket, served: Served, person: Option<i64>, asked: StreamQuery) {
   let ear = match asked.service {
@@ -532,6 +646,10 @@ async fn talk(mut socket: WebSocket, served: Served, person: Option<i64>, asked:
     served: &served,
     ear,
     asked: &asked,
+    expected: Arc::new(
+      asked.expected.split(',').filter(|key| !key.is_empty()).map(str::to_owned).collect(),
+    ),
+    tracker: 0,
     policy,
     parts: Parts::new(policy, asked.silence_ms, asked.patience_ms),
     said: Said::default(),
@@ -594,18 +712,19 @@ async fn talk(mut socket: WebSocket, served: Served, person: Option<i64>, asked:
           }
         }
       }
-      Some((from, to, heard)) = talk.hearings.next() => {
+      Some((from, to, heard, speaker)) = talk.hearings.next() => {
         if from != talk.parts.from() {
           None
         } else {
           talk.said.running = talk.said.running.saturating_sub(1);
+          talk.said.speaker = speaker.or_else(|| talk.said.speaker.take());
 
           let event = match heard {
             Ok(words) if to >= talk.said.heard_to => {
               talk.said.text = words.text.clone();
               (!words.text.is_empty()
                 && !matches!(&talk.ear, Ear::Service(_, reached) if !reached.provider.hears_partials()))
-              .then_some(HearingEvent::Partial { text: words.text })
+              .then(|| HearingEvent::Partial { text: words.text, speaker: talk.said.speaker.clone() })
             }
             Ok(_) => None,
             Err(why) => {
@@ -636,13 +755,14 @@ async fn talk(mut socket: WebSocket, served: Served, person: Option<i64>, asked:
       }
       Some(_) = talk.cards.next() => None,
       Some(settled) = talk.settling.next() => {
-        match settled.words {
+        match settled.words.clone() {
           Err(why) => Some(HearingEvent::failed(why.code, why.reason)),
           Ok(mut words) => match put_right(&served.context, &words.text).await {
             Err(why) => Some(HearingEvent::failed(why.code, why.error)),
             Ok(text) if text.trim().is_empty() => None,
             Ok(text) => {
-              let (spoke, ms) = settled.speaker;
+              let spoke = named(&served, &asked.talk, &talk.expected, &settled).await;
+              let ms = settled.print_ms;
 
               if let Value::Object(timings) = &mut words.timings {
                 match &spoke {
@@ -652,7 +772,7 @@ async fn talk(mut socket: WebSocket, served: Served, person: Option<i64>, asked:
                 timings.insert("settledMs".to_owned(), json!(settled.cut_at.elapsed().as_millis() as u64));
               }
 
-              let speaker = spoke.ok().flatten();
+              let speaker = spoke.ok();
 
               let after_ms = sent_ended
                 .replace(settled.ended)

@@ -6,7 +6,9 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use bmo_voice::policy::POLICY;
-use bmo_voice::speech::speaker::{Enrolled, Judged, Rules, Speakers, Unlearnable, Who, long_enough, unit};
+use bmo_voice::speech::speaker::{
+  Enrolled, Judged, Named, Rules, Said, Speakers, Tracked, Unlearnable, Who, long_enough, unit,
+};
 
 const RULES: Rules = Rules {
   threshold: 0.8,
@@ -14,6 +16,10 @@ const RULES: Rules = Rules {
   margin: 0.05,
   forget: Duration::from_secs(30 * 60),
   utterances_most: 3,
+  expected_threshold: 0.5,
+  expected_margin: 0.1,
+  settle_seconds: 3.0,
+  sure_threshold: 0.6,
 };
 
 /// A unit vector in the plane of the first two axes at `degrees` from the first, so that two of them score the
@@ -80,7 +86,8 @@ fn nobody_registered_leaves_every_voice_unknown_with_no_score() {
       who: Who::Unknown(1),
       score: None,
       voices: 1,
-      utterance: judged.utterance
+      utterance: judged.utterance,
+      sure: false
     }
   );
 }
@@ -284,4 +291,108 @@ fn a_model_that_is_not_installed_is_said_so() {
   );
 
   assert!(said.expect_err("no model").contains("not installed"));
+}
+
+const VOICE: Tracked = Tracked {
+  tracker: 1,
+  number: 1,
+};
+
+fn said<'a>(enrolled: &'a [Enrolled], expected: &'a [String], print: &'a [f32], seconds: f64) -> Said<'a> {
+  Said {
+    enrolled,
+    expected,
+    print: Some(print),
+    seconds,
+  }
+}
+
+#[test]
+fn an_expected_voice_is_named_once_enough_of_it_is_gathered() {
+  let speakers = Speakers::default();
+  let now = Instant::now();
+  // 55 degrees scores 0.57: under the registration threshold, over the expected one.
+  let enrolled = [person("7", at(0.0))];
+  let expected = ["7".to_owned()];
+  let name =
+    |seconds| speakers.name("talk", VOICE, said(&enrolled, &expected, &at(55.0), seconds), RULES, now);
+  let first = name(2.0);
+
+  assert_eq!(
+    (first.key.as_deref(), first.unknown, first.settled, first.sure),
+    (None, Some(1), false, false)
+  );
+
+  // Named, though one part's 0.57 is not sure enough to be learned.
+  let second = name(1.0);
+
+  assert_eq!(
+    (second.key.as_deref(), second.unknown, second.settled, second.sure),
+    (Some("7"), None, true, false)
+  );
+  assert_eq!(second.voices, 1);
+  assert!(second.utterance > first.utterance);
+}
+
+#[test]
+fn nobody_outside_the_expected_is_named_under_the_registration_threshold() {
+  let speakers = Speakers::default();
+  let now = Instant::now();
+  let enrolled = [person("7", at(0.0))];
+  let other = ["9".to_owned()];
+  let named = speakers.name("talk", VOICE, said(&enrolled, &other, &at(55.0), 4.0), RULES, now);
+
+  assert_eq!((named.key, named.unknown, named.settled, named.sure), (None, Some(1), true, false));
+
+  // Nor the expected one where someone else scores nearly as well.
+  let enrolled = [person("7", at(0.0)), person("9", at(105.0))];
+  let expected = ["7".to_owned()];
+  let named = speakers.name("near", VOICE, said(&enrolled, &expected, &at(52.0), 4.0), RULES, now);
+
+  assert_eq!(named.key, None);
+}
+
+#[test]
+fn a_part_is_sure_from_its_own_score_against_the_person_it_is_named() {
+  let speakers = Speakers::default();
+  let now = Instant::now();
+  let enrolled = [person("7", at(0.0))];
+  let printed = speakers.name("talk", VOICE, said(&enrolled, &[], &at(20.0), 1.0), RULES, now);
+  let near = speakers.name("talk", VOICE, said(&enrolled, &[], &at(50.0), 1.0), RULES, now);
+  let far = speakers.name("talk", VOICE, said(&enrolled, &[], &at(70.0), 1.0), RULES, now);
+
+  assert_eq!([&printed.key, &near.key, &far.key], [&Some("7".to_owned()); 3]);
+  assert_eq!([printed.sure, near.sure, far.sure], [true, true, false]);
+}
+
+#[test]
+fn a_guess_writes_nothing_down_and_an_unheard_number_takes_no_unknown_one() {
+  let speakers = Speakers::default();
+  let now = Instant::now();
+  let guess: Named = speakers.guess("talk", VOICE, said(&[], &[], &at(0.0), 5.0), RULES, now);
+
+  assert_eq!((guess.unknown, guess.utterance, guess.voices), (None, None, 0));
+
+  // The first part that is kept takes the first number, whatever its tracker's number.
+  let third = Tracked { number: 3, ..VOICE };
+  let named = speakers.name("talk", third, said(&[], &[], &elsewhere(), 1.0), RULES, now);
+
+  assert_eq!((named.unknown, named.voices), (Some(1), 1));
+}
+
+#[test]
+fn a_new_trackers_numbers_are_not_the_voices_of_the_one_before() {
+  let speakers = Speakers::default();
+  let now = Instant::now();
+  let enrolled = [person("7", at(0.0))];
+
+  speakers.name("talk", VOICE, said(&enrolled, &[], &at(0.0), 4.0), RULES, now);
+
+  let again = Tracked {
+    tracker: 2,
+    ..VOICE
+  };
+  let stranger = speakers.name("talk", again, said(&enrolled, &[], &elsewhere(), 4.0), RULES, now);
+
+  assert_eq!((stranger.key, stranger.unknown), (None, Some(1)));
 }

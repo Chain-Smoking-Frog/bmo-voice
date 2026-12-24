@@ -88,6 +88,15 @@ talk_threshold = 0.60
 margin = 0.05
 # A sound shorter than this, in seconds, is judged by no one.
 min_seconds = 1.0
+# The least a voice itself says in a part of a live talk for the part to be embedded.
+part_min_seconds = 0.3
+# A voice of a live talk is named a person the talk's caller expects once it has spoken `settle_seconds` and all of it
+# scores `expected_threshold` against them, `expected_margin` ahead of anyone else registered.
+expected_threshold = 0.50
+expected_margin = 0.10
+settle_seconds = 3.0
+# The score one part must reach against its person to be added to their print.
+sure_threshold = 0.60
 # A talk nobody spoke in for this many minutes is forgotten with its unknown voices.
 talk_forget_minutes = 30
 # The most utterances a talk keeps the embeddings of, to learn a person's print from; the oldest is let go first.

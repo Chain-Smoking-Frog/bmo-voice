@@ -5,6 +5,7 @@
 
 use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::future::Future;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -56,6 +57,8 @@ impl Rules {
 /// Who spoke in the frames a hearing judged.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Heard {
+  /// The tracker that numbered the voices; another one numbers them afresh.
+  pub tracker: u64,
   /// How many of the frames come before the new sound, judged again.
   pub before: usize,
   /// The numbers of the voices speaking in each frame, those judged again first and then the new ones.
@@ -73,6 +76,7 @@ struct Frame {
 /// One talk's memory and the voices numbered in it, from 1, a number never given to another.
 #[derive(Debug)]
 pub struct Tracker {
+  id: u64,
   rules: Rules,
   /// The kept frames before the tail, in the talk's order.
   memory: Vec<Frame>,
@@ -84,7 +88,10 @@ pub struct Tracker {
 
 impl Tracker {
   pub fn new(rules: Rules, now: Instant) -> Self {
+    static MADE: AtomicU64 = AtomicU64::new(1);
+
     Self {
+      id: MADE.fetch_add(1, Ordering::Relaxed),
       rules,
       memory: Vec::new(),
       tail: VecDeque::new(),
@@ -249,6 +256,7 @@ impl Tracker {
     self.settle();
 
     Heard {
+      tracker: self.id,
       before: again,
       frames,
     }

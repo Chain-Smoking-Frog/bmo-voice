@@ -24,7 +24,7 @@ use crate::script::reading::Language;
 use crate::script::spoken;
 use crate::speech::api::{self, SoundFormat};
 use crate::speech::correction;
-use crate::speech::speaker::{Rules, Who, long_enough};
+use crate::speech::speaker::{Enrolled, Rules, Who, long_enough};
 use crate::speech::turn::{self, SAMPLE_RATE};
 use crate::store::{hearing_corrections, voices};
 use crate::wire::{Hearing, NewSpeechStream, Speaker, SpeechKind};
@@ -244,6 +244,9 @@ pub(super) async fn speaker_of(
       score: judged.score,
       voices: judged.voices as u32,
       utterance: Some(judged.utterance),
+      number: None,
+      settled: true,
+      sure: judged.sure,
     }))
   };
 
@@ -257,7 +260,28 @@ fn not_judged(context: &Context, talk: &str) -> Option<Speaker> {
     score: None,
     voices: context.speakers.voices(talk) as u32,
     utterance: None,
+    number: None,
+    settled: true,
+    sure: false,
   })
+}
+
+// The registered people a talk's voices are named against.
+pub(super) async fn enrolled_people(context: &Context) -> Result<Vec<Enrolled>, String> {
+  let seal = seal_of(context)?;
+
+  context.speakers.enrolled(&context.db, &seal, &POLICY.speakers.model).await
+}
+
+// The embedding of what a voice itself said in a part, none where that is too short to judge.
+pub(super) async fn print_of(context: &Context, spoken: &[i16]) -> Result<Option<Vec<f32>>, String> {
+  if !long_enough(spoken.len(), POLICY.speakers.part_min_seconds) {
+    return Ok(None);
+  }
+
+  let samples = spoken.iter().map(|&sample| f32::from(sample) / 32_768.0).collect();
+
+  context.speakers.embed(context.settings.speaker_model_file(), samples).await.map(Some)
 }
 
 /// `POST /speech-streams`: a written line said as 24 kHz mono 16-bit samples by a voice's speech API, or by the

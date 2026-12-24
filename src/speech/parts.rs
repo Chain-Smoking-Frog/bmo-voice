@@ -58,6 +58,8 @@ pub struct Cut {
   pub mixed: bool,
   /// The number of the voice it is.
   pub owner: u32,
+  /// The frames of its sound in which that voice speaks.
+  pub spoken: Vec<i16>,
   /// How many parts that voice had opened.
   pub opening: u64,
   /// Where that voice began and ended speaking in it.
@@ -117,6 +119,27 @@ impl Parts {
   /// Whether a part is open.
   pub fn open(&self) -> bool {
     self.open.is_some()
+  }
+
+  /// The number of the voice the open part is.
+  pub fn owner(&self) -> Option<u32> {
+    self.open.map(|open| open.owner)
+  }
+
+  /// The frames of the kept sound before `at` in which `voice` speaks.
+  pub fn spoken(&self, voice: u32, at: u64) -> Vec<i16> {
+    let frames = (at.saturating_sub(self.from) / FRAME) as usize;
+
+    self
+      .samples
+      .as_chunks::<FRAME_SAMPLES>()
+      .0
+      .iter()
+      .zip(&self.voices)
+      .take(frames)
+      .filter(|(_, voices)| voices.contains(&voice))
+      .flat_map(|(sound, _)| *sound)
+      .collect()
   }
 
   /// Whether words are being said: a part is open and no pause stands.
@@ -317,6 +340,7 @@ impl Parts {
       .skip(spoken)
       .any(|voices| voices.iter().any(|&voice| voice != open.owner));
     let from = self.from;
+    let own = self.spoken(open.owner, at);
     let samples = self.drop_to(at);
 
     Some(Cut {
@@ -327,6 +351,7 @@ impl Parts {
       pause,
       mixed,
       owner: open.owner,
+      spoken: own,
       opening: self.openings(open.owner),
       began: open.began,
       ended: open.ended,

@@ -508,10 +508,12 @@ a written line as it is made.
   `utterance` are null and
   it counts for no voice. Where the speaker cannot be told apart at all, the print key is missing or the model is not
   installed, the hearing is answered without `speaker` and `timings.speakerFailed` says why; otherwise `timings.speakerMs`
-  is what judging took. Telling a voice apart grants nothing, and the engine answers a key and never a name.
+  is what judging took. `number` is null and `settled` true here, and `sure` true where the sound cleared the
+  registration threshold or scores `sure_threshold` against its person. Telling a voice apart grants nothing, and the engine answers a key and never a name.
 - **A hearing stream** takes `language` and `talk` as a hearing does, both required, `silenceMs`, the silence of a
   part's voice at which its pause is judged, and `patienceMs`, the pause that ends a part whatever it sounds like, at
-  least `silenceMs` and at most 60000. A call that could not be heard is refused before the upgrade, as a hearing is,
+  least `silenceMs` and at most 60000, and optionally `expected`, the keys of the voices the caller expects, separated
+  by commas. A call that could not be heard is refused before the upgrade, as a hearing is,
   and so is one while the diarizer or the speaker model is not installed (`install.toml`, `live-models` and
   `speaker-model`), `failed`.
 - **In,** binary messages are the talk's sound, 16 kHz mono 16-bit little-endian, all of it, silence included; one
@@ -530,10 +532,19 @@ a written line as it is made.
   `from`, but for sound no part holds. A part said five minutes long is cut where it stands. `more` is true where the
   pause reached `patienceMs` judged not ended, the part was cut at its length, or its voice speaks on already.
   `afterMs` is the silence between the part told before and this one, absent from the first, and `quietMs` the time
-  since its voice stopped. `id` is never given twice. `text` is put right and `speaker` judged as a hearing's are; a
-  part with no words is not told. `timings` is a hearing's, with `speakerMs` or `speakerFailed` and `settledMs`, from
+  since its voice stopped. `id` is never given twice. `text` is put right as a hearing's is; a part with no words is
+  not told. `timings` is a hearing's, with `speakerMs` or `speakerFailed` and `settledMs`, from
   the cut to the telling.
-- **The words so far** are told as `{"type":"partial","text"}`: the part is heard again once `partial_new_ms` of new
+- **A part's `speaker`** is who its voice is, judged from the frames that voice itself speaks in, where they run
+  `part_min_seconds`; only a part that is told is written down. It has a hearing's fields and `number`, the voice's
+  number in the talk, which stays once it is named. A voice is a registered person where this part clears the
+  registration rule, where it was named one before, or where all it has said runs `settle_seconds` and scores
+  `expected_threshold` against a key in `expected`, `expected_margin` ahead of everyone else registered. Otherwise
+  `unknown` numbers it from the first told part. `settled` says no more is to be told of it: it is named, or has
+  spoken `settle_seconds`. `sure` says the part may be added to the person's print: it clears the registration rule,
+  or scores `sure_threshold` against them.
+- **The words so far** are told as `{"type":"partial","text","speaker"}`, `speaker` who the voice now speaking seems
+  to be, which writes nothing down and has no `utterance`: the part is heard again once `partial_new_ms` of new
   sound stands and no hearing of it is out, after its first two hearings going on from the words last heard. A talk
   whose service cannot go on from words is told no partial, and hears each part whole once it ends.
 - **While nobody speaks,** `{"type":"quiet","to"}` is told every five seconds of sound: no part holds any sound before
@@ -1054,6 +1065,9 @@ call to a voice node: `caller_gone_seconds`, `transcription_seconds`, `node_answ
 `names_tries`; and `speakers`, how speakers are told apart: the `model` the embeddings come from, the cosine `threshold` and
 `margin` a speaker must clear to be taken for a registered person, `talk_threshold`, the cosine an utterance must
 reach against a voice of its talk to join it, `min_seconds`, the shortest sound that is judged,
+`part_min_seconds`, the least a voice itself says in a part of a live talk for the part to be embedded,
+`expected_threshold`, `expected_margin` and `settle_seconds`, by which a live voice is named an expected person,
+`sure_threshold`, the score a part is sure to be its person's at,
 `talk_forget_minutes`, how long a talk nobody spoke in is kept, and `talk_utterances_most`, the most utterances a talk
 keeps to learn from; and `talk`, how a live talk is heard: `partial_new_ms`, the new sound a part's words are heard
 again for, `judge_again_ms`, the time between two judgings of a pause, `card_hold_seconds`, how long the card stays

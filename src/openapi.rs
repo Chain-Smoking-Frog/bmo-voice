@@ -712,18 +712,29 @@ pub fn openapi() -> Value {
   let mut stream = operation(
     "openHearingStream",
     "speech",
-    "A socket a live talk is heard over: 16 kHz mono 16-bit sound and `pause` and `resume` in, the words so far and each finished part out.",
+    "A socket a live talk is heard over: unbroken 16 kHz mono 16-bit sound in; whether someone speaks, the words so far and each finished part with who spoke it out.",
     Asked {
       parameters: vec![
         asked("language", true, "string", "The spoken language's code."),
         asked("talk", true, "string", "The talk, a name its caller chooses, 1 to 64 characters."),
-        asked("silenceMs", true, "integer", "The silence after which the caller tells `pause`."),
+        asked(
+          "silenceMs",
+          true,
+          "integer",
+          "The silence of a part's voice after which whether it has finished is judged.",
+        ),
         asked("patienceMs", true, "integer", "The pause that ends a part whatever it sounds like."),
         asked(
           "service",
           false,
           "integer",
           "The registered speech service that hears, for the person `Owner-Key` names.",
+        ),
+        asked(
+          "expected",
+          false,
+          "string",
+          "The keys of the voices the caller expects, separated by commas.",
         ),
       ],
       body: None,

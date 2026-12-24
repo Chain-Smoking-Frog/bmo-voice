@@ -27,6 +27,7 @@ use super::scratch::Scratch;
 use super::speech_api::{Server, served_on_nodes, speech_server, until};
 use super::speech_services::engine;
 use super::support::lay_onnx_runtime;
+use super::voiceprints::{KEY, keyed};
 
 type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
@@ -216,7 +217,9 @@ async fn stand(scratch: &Scratch, judge: Arc<Stub>) -> Stand {
   let server = Arc::new(Server::default());
   let at = speech_server(Arc::clone(&server)).await;
   let (master, road) = demands::master(Answer::Granted, vec![]).await;
-  let (mut served, node) = served_on_nodes(scratch, at, Some(road), &[]).await;
+  let (served, node) = served_on_nodes(scratch, at, Some(road), &[]).await;
+  // Voices are named only where their prints can be read.
+  let mut served = keyed(served, Some(KEY), false);
   let context = Arc::get_mut(&mut served.context).expect("nothing else holds it yet");
 
   context.ears = LiveEars(Arc::new(Amplitudes));
@@ -243,7 +246,14 @@ async fn a_voice_opens_a_part_and_a_pause_judged_finished_ends_it() {
   assert_eq!(event(&mut socket).await, json!({ "type": "speaking", "on": true }));
 
   // The first two hearings of a part hear it afresh, the next goes on from its words.
-  assert_eq!(next(&mut socket, "partial").await["text"], "heard");
+  let partial = next(&mut socket, "partial").await;
+
+  assert_eq!(
+    (&partial["text"], &partial["speaker"]["number"]),
+    (&json!("heard"), &json!(1)),
+    "{partial}"
+  );
+  assert!(partial["speaker"]["utterance"].is_null(), "{partial}");
 
   for _ in 0..2 {
     sound(&mut socket, 400, FIRST).await;
@@ -303,6 +313,14 @@ async fn a_part_ends_where_its_voice_stops_while_another_goes_on_in_a_part_of_it
   assert_eq!((&parts[1]["from"], &parts[1]["to"]), (&json!(25_600), &json!(48_000)), "{}", parts[1]);
   // Another voice speaking on says nothing of whether this one had finished.
   assert_eq!(parts[0]["more"], false);
+  // Each voice keeps its own number in the talk, and is nobody's until someone is registered.
+  let spoke = |part: &Value| (part["speaker"]["number"].clone(), part["speaker"]["unknown"].clone());
+
+  assert_eq!(
+    (spoke(parts[0]), spoke(parts[1])),
+    ((json!(1), json!(1)), (json!(2), json!(2))),
+    "{events:?}"
+  );
   assert_eq!(parts[1]["afterMs"], 0);
   assert!(parts[1]["id"].as_i64() > parts[0]["id"].as_i64());
 

@@ -1348,10 +1348,10 @@
         "tags": [
           "speech"
         ],
-        "summary": "A socket a live talk is heard over: 16 kHz mono 16-bit sound and `pause` and `resume` in, the words so far and each finished part out.",
+        "summary": "A socket a live talk is heard over: unbroken 16 kHz mono 16-bit sound in; whether someone speaks, the words so far and each finished part with who spoke it out.",
         "responses": {
           "101": {
-            "description": "A socket a live talk is heard over: 16 kHz mono 16-bit sound and `pause` and `resume` in, the words so far and each finished part out.",
+            "description": "A socket a live talk is heard over: unbroken 16 kHz mono 16-bit sound in; whether someone speaks, the words so far and each finished part with who spoke it out.",
             "content": {}
           },
           "default": {
@@ -1396,7 +1396,7 @@
             "name": "silenceMs",
             "in": "query",
             "required": true,
-            "description": "The silence after which the caller tells `pause`.",
+            "description": "The silence of a part's voice after which whether it has finished is judged.",
             "schema": {
               "type": "integer"
             }
@@ -1417,6 +1417,15 @@
             "description": "The registered speech service that hears, for the person `Owner-Key` names.",
             "schema": {
               "type": "integer"
+            }
+          },
+          {
+            "name": "expected",
+            "in": "query",
+            "required": false,
+            "description": "The keys of the voices the caller expects, separated by commas.",
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -3650,10 +3659,29 @@
             "format": "uint64",
             "minimum": 0,
             "description": "The number the utterance is learned by (`POST /voiceprints/{key}/learnings`), null where the sound was not judged."
+          },
+          "number": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint32",
+            "minimum": 0,
+            "description": "The number of this voice within a live talk, which stays once it is named; null for a sound heard alone."
+          },
+          "settled": {
+            "type": "boolean",
+            "description": "Whether no more is to be told of who the voice is."
+          },
+          "sure": {
+            "type": "boolean",
+            "description": "Whether the sound is sure enough to be its person's to be added to their print."
           }
         },
         "required": [
-          "voices"
+          "voices",
+          "settled",
+          "sure"
         ],
         "description": "Who spoke a sound in a talk (`POST /hearings`). Recognising a voice grants nothing."
       },
@@ -3685,6 +3713,17 @@
               },
               "text": {
                 "type": "string"
+              },
+              "speaker": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/Speaker"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "Who the voice now speaking seems to be, absent where it could not be told."
               }
             },
             "required": [
