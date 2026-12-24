@@ -43,6 +43,8 @@ pub struct TalkPolicy {
   pub early_probability: f32,
   /// The probability that ends a part in a longer pause.
   pub probability: f32,
+  /// The silence, in milliseconds from its end, after which a part with more to come is told rested.
+  pub rest_ms: u64,
 }
 
 /// The values the models listening to a live talk are fed by (`docs/boundary-api.md`, 「The policy」).
@@ -51,6 +53,8 @@ pub struct TalkPolicy {
 pub struct LivePolicy {
   /// The new sound, in milliseconds, between two hearings of the diarizer.
   pub step_ms: u64,
+  /// The most new sound, in milliseconds, one hearing takes where the diarizer has fallen behind.
+  pub step_most_ms: u64,
   /// The most speech, in seconds, the diarizer hears again before the new sound.
   pub memory_seconds: u64,
   /// The latest speech, in seconds, of each voice the diarizer hears again whatever its age.

@@ -61,11 +61,15 @@ card_hold_seconds = 30
 early_pause_ms = 500
 early_probability = 0.95
 probability = 0.5
+# A part told with more to come is told rested once nobody has spoken this long since it was said.
+rest_ms = 2000
 
 # How a live talk's voices are listened for (docs/boundary-api.md, 「The policy」).
 [live]
 # The new sound between two hearings of the diarizer.
-step_ms = 400
+step_ms = 200
+# The most new sound one hearing takes where the diarizer has fallen behind.
+step_most_ms = 400
 # What the diarizer hears again before the new sound: the latest speech, each voice's latest speech whatever its
 # age, and the sound just before the new one as it came.
 memory_seconds = 20

@@ -250,6 +250,8 @@ struct Talk<'a> {
   /// Whether `speaking` was last told on, and the sound up to which no part holds any was last told.
   told_speaking: bool,
   told_quiet: u64,
+  /// The part last told with more to come, by its number and where its voice stopped, until it is told rested.
+  resting: Option<(i64, u64)>,
   /// The latest number given a part or a sound.
   numbered: i64,
   /// Whether a sound was not named, which is logged once.
@@ -489,15 +491,18 @@ impl<'a> Talk<'a> {
     self.diarize();
   }
 
-  // Who speaks is asked of the next step's sound, one step at a time.
+  // Who speaks is asked of the whole steps waiting, one asking at a time, up to a most that keeps pauses seen.
   fn diarize(&mut self) {
     let step = (POLICY.live.step_ms * PER_MS) as usize;
 
-    if !self.diarizing.is_empty() || self.pending.len() < step {
+    let most = (POLICY.live.step_most_ms * PER_MS) as usize;
+    let whole = self.pending.len().min(most) / step * step;
+
+    if !self.diarizing.is_empty() || whole == 0 {
       return;
     }
 
-    let fresh: Vec<i16> = self.pending.drain(..step).collect();
+    let fresh: Vec<i16> = self.pending.drain(..whole).collect();
     let context = &self.served.context;
     let talk = self.asked.talk.clone();
 
@@ -661,13 +666,15 @@ impl<'a> Talk<'a> {
   }
 
   // What the talk's state has to tell that it has not: a sound heard, whether a part is being said, and while none is,
-  // how far the sound holds no part and no sound still to be told.
+  // that an unfinished one was left there, and how far the sound holds no part and no sound still to be told.
   fn news(&mut self) -> Option<HearingEvent> {
     if let Some(told) = self.sounds.told() {
       return Some(HearingEvent::Sound {
         id: self.number(),
         from: told.from,
         to: told.to,
+        began_ms: self.ago(told.from),
+        quiet_ms: self.ago(told.to),
         sounds: told.sounds,
       });
     }
@@ -678,6 +685,16 @@ impl<'a> Talk<'a> {
       self.told_speaking = on;
 
       return Some(HearingEvent::Speaking { on });
+    }
+
+    if !on
+      && self.parts.hushed()
+      && let Some((part, ended)) = self.resting
+      && self.parts.end() >= ended + self.policy.rest_ms * PER_MS
+    {
+      self.resting = None;
+
+      return Some(HearingEvent::Rested { part });
     }
 
     let to = self.parts.from().min(self.sounds.needed_from());
@@ -779,6 +796,7 @@ async fn talk(
     heard_pause: None,
     told_speaking: false,
     told_quiet: 0,
+    resting: None,
     numbered: 0,
     untagged: false,
     tagging: FuturesUnordered::new(),
@@ -879,9 +897,15 @@ async fn talk(
       Some(_) = talk.cards.next() => None,
       Some(settled) = talk.settling.next() => {
         match settled.words.clone() {
-          Err(why) => Some(HearingEvent::failed(why.code, why.reason)),
+          Err(why) => {
+            talk.resting = None;
+            Some(HearingEvent::failed(why.code, why.reason))
+          }
           Ok(mut words) => match put_right(&served.context, &words.text).await {
-            Err(why) => Some(HearingEvent::failed(why.code, why.error)),
+            Err(why) => {
+              talk.resting = None;
+              Some(HearingEvent::failed(why.code, why.error))
+            }
             Ok(text) if text.trim().is_empty() => None,
             Ok(text) => {
               let spoke = named(&served, &asked.talk, &talk.expected, &settled).await;
@@ -901,13 +925,21 @@ async fn talk(
                 .replace(settled.ended)
                 .map(|ended| settled.began.saturating_sub(ended) / PER_MS);
 
+              let id = talk.number();
+              let speaks_on = talk.parts.openings(settled.owner) > settled.opening;
+              let more = settled.unfinished || speaks_on;
+
+              talk.resting = more.then_some((id, settled.ended));
+
               Some(HearingEvent::Part {
-                id: talk.number(),
+                id,
                 text,
                 from: settled.from,
                 to: settled.to,
-                more: settled.unfinished || talk.parts.openings(settled.owner) > settled.opening,
+                more,
+                speaks_on,
                 after_ms,
+                began_ms: talk.ago(settled.began),
                 quiet_ms: talk.ago(settled.ended),
                 timings: words.timings,
                 speaker,

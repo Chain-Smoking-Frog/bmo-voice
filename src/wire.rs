@@ -364,6 +364,10 @@ pub enum HearingEvent {
     id: i64,
     from: u64,
     to: u64,
+    /// How long before this event it began, in milliseconds.
+    began_ms: u64,
+    /// How long before this event it was last heard, in milliseconds.
+    quiet_ms: u64,
     /// What it sounds like, the likeliest first.
     sounds: Vec<HeardSound>,
   },
@@ -380,15 +384,21 @@ pub enum HearingEvent {
     to: u64,
     /// Whether the speaker did not sound finished, or speaks on already.
     more: bool,
+    /// Whether the speaker speaks on already.
+    speaks_on: bool,
     /// The silence between the part told before and this one, in milliseconds; absent from the first.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     after_ms: Option<u64>,
+    /// How long before this event its speaker began it, in milliseconds.
+    began_ms: u64,
     /// How long before this event its speaker stopped speaking, in milliseconds.
     quiet_ms: u64,
     timings: serde_json::Value,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     speaker: Option<Speaker>,
   },
+  /// Nobody has spoken since the part `part`, told with more to come, for the policy's `rest_ms`; told once.
+  Rested { part: i64 },
   /// Something of the talk could not be done.
   Failed {
     code: String,

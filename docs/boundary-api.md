@@ -523,12 +523,13 @@ a written line as it is made.
   name.
 - **In,** binary messages are the talk's sound, 16 kHz mono 16-bit little-endian, all of it, silence included; one
   holds at most 1 MiB. A text message is passed over.
-- **Who speaks** is heard by the diarizer every `step_ms` (「The policy」), each voice keeping its number for the talk.
+- **Who speaks** is heard by the diarizer every `step_ms` (「The policy」), up to `step_most_ms` of whole steps in one
+  hearing where it has fallen behind, each voice keeping its number for the talk.
   A voice that speaks 0.3 s opens a part, from 300 ms before its first word, and the part is its own; while no part is
   open the latest second of sound is kept. `{"type":"speaking","on"}` is true as a part opens, and false, after the
   last part, once every opened part was told or dropped and nobody speaks.
-- **A part** is a stretch one voice spoke, told as `{"type":"part","id","text","from","to","more","afterMs",
-  "quietMs","timings","speaker"}`, in the order said.
+- **A part** is a stretch one voice spoke, told as `{"type":"part","id","text","from","to","more","speaksOn",
+  "afterMs","beganMs","quietMs","timings","speaker"}`, in the order said.
 - **Speech goes on** from the part's voice's last word while no break in it runs over 150 ms, whoever it is heard as,
   speech no number is given to included; a later hearing does not take that last word back. Where another number in it
   spoke along with 80% of the part's voice's frames, or none of those is left, it is the same speaker and the part is
@@ -541,9 +542,10 @@ a written line as it is made.
   break, else as the part's pause ends.
 - **A part's place** is told by `from` and `to`, sample numbers of the sound sent; a part's `to` is the next one's
   `from`, but for sound no part holds. A part said five minutes long is cut where it stands. `more` is true where the
-  pause reached `patienceMs` judged not ended, the part was cut at its length, or its voice speaks on already. `afterMs`
-  is the silence between the part told before and this one, absent from the first, and `quietMs` the time since its
-  voice stopped. `id` is never given twice. `text` is put right as a hearing's is; a part with no words is not told.
+  pause reached `patienceMs` judged not ended, the part was cut at its length, or its voice speaks on already, which
+  `speaksOn` says by itself. `afterMs` is the silence between the part told before and this one, absent from the
+  first; `beganMs` is the time since its voice began it and `quietMs` the time since its voice stopped, both counted
+  back from the latest sound received. `id` is never given twice. `text` is put right as a hearing's is; a part with no words is not told.
   `timings` is a hearing's, with `speakerMs` or `speakerFailed` and `settledMs`, from the cut to the telling.
 - **A part's `speaker`** is who its voice is, judged from the frames that voice itself speaks in, where they run
   `part_min_seconds`; only a part that is told is written down. It has a hearing's fields and `number`, the voice's
@@ -560,12 +562,16 @@ a written line as it is made.
 - **What sounds** is heard by the sound tagger every `sound_every_ms`, from the frames of the latest
   `sound_window_ms` nobody speaks in, where they run `sound_least_ms`. A class of `policy/sounds.toml` is heard from
   the probability `sound_starts`, and has ended once under `sound_ends` for `sound_ends_after_ms`. Once a class ends or
-  has been heard `sound_told_after_ms`, `{"type":"sound","id","from","to","sounds":[{"name","code","score"}]}` is told,
+  has been heard `sound_told_after_ms`, `{"type":"sound","id","from","to","beganMs","quietMs","sounds":[{"name","code",
+  "score"}]}` is told,
   the `sounds_most` likeliest of the classes not yet told; a class is told again only after it has been gone
   `sound_again_after_seconds`. `name` is the class's AudioSet name and `code` what a screen words it by; speech,
   silence, sound effects and the feel of a place have no code and are never told. `from` and `to` are sample numbers
-  of the sound sent, and `from` may stand before the `to` of a part already told. A tagger that does not run is logged
+  of the sound sent, `beganMs` and `quietMs` the time since each, and `from` may stand before the `to` of a part already told. A tagger that does not run is logged
   and the talk goes on without sounds.
+- **A part left unfinished** is told rested: after a part with `more`, once the sound stands `rest_ms` past where its
+  voice stopped and nobody speaks, `{"type":"rested","part"}` names it, once. A part told after it stands in its place,
+  and one that could not be heard ends the wait.
 - **While nobody speaks,** `{"type":"quiet","to"}` is told every five seconds of sound: no part holds any sound before
   the sample `to`, and no sound still to be told begins before it.
 - **What could not be done** is told as `{"type":"failed","code","reason"}`: a part that could not be heard, which is
@@ -1091,8 +1097,9 @@ reach against a voice of its talk to join it, `min_seconds`, the shortest sound 
 keeps to learn from; and `talk`, how a live talk is heard: `partial_new_ms`, the new sound a part's words are heard
 again for, `judge_again_ms`, the time between two judgings of a pause, `card_hold_seconds`, how long the card stays
 held after the last voice, and `early_pause_ms`, `early_probability` and `probability`, the probability of an ended
-turn that ends a part, `early_probability` in a pause shorter than `early_pause_ms` and `probability` in a longer one.
-And `live`, what the diarizer of a live talk is fed: `step_ms`, the new sound between two hearings, `memory_seconds`,
+turn that ends a part, `early_probability` in a pause shorter than `early_pause_ms` and `probability` in a longer one,
+and `rest_ms`, the silence after which a part with more to come is told rested.
+And `live`, what the diarizer of a live talk is fed: `step_ms`, the new sound between two hearings, `step_most_ms`, the most one hearing takes, `memory_seconds`,
 the latest speech heard again, `voice_memory_seconds`, each voice's latest speech heard again whatever its age, and
 `tail_ms`, the sound just before the new one.
 The same table holds how a talk's other sounds are told (「Spoken talk」): `sound_every_ms`, `sound_window_ms`,

@@ -226,8 +226,33 @@ struct Stand {
   _node: Arc<super::speech_api::ShellNode>,
 }
 
+/// The stand-in ears behind a gate, keeping the frames of each hearing asked.
+#[derive(Clone, Debug)]
+struct Slow {
+  open: Arc<Semaphore>,
+  asked: Arc<Mutex<Vec<usize>>>,
+}
+
+impl Ears for Slow {
+  fn voices(&self, file: PathBuf, samples: Vec<f32>) -> BoxFuture<'_, Result<Vec<[bool; VOICES]>, String>> {
+    Box::pin(async move {
+      self.asked.lock().unwrap().push(samples.len() / FRAME_SAMPLES);
+      self.open.acquire().await.expect("the ears stand").forget();
+      Amplitudes.voices(file, samples).await
+    })
+  }
+
+  fn sounds(&self, file: PathBuf, samples: Vec<f32>) -> BoxFuture<'_, Result<Vec<f32>, String>> {
+    Amplitudes.sounds(file, samples)
+  }
+}
+
 // The engine with the stand-in ears, speech server and `judge`.
 async fn stand(scratch: &Scratch, judge: Arc<Stub>) -> Stand {
+  stand_hearing(scratch, judge, Arc::new(Amplitudes)).await
+}
+
+async fn stand_hearing(scratch: &Scratch, judge: Arc<Stub>, ears: Arc<dyn Ears>) -> Stand {
   let server = Arc::new(Server::default());
   let at = speech_server(Arc::clone(&server)).await;
   let (master, road) = demands::master(Answer::Granted, vec![]).await;
@@ -236,7 +261,7 @@ async fn stand(scratch: &Scratch, judge: Arc<Stub>) -> Stand {
   let mut served = keyed(served, Some(KEY), false);
   let context = Arc::get_mut(&mut served.context).expect("nothing else holds it yet");
 
-  context.ears = LiveEars(Arc::new(Amplitudes));
+  context.ears = LiveEars(ears);
   context.turns = Turns(judge);
   place_models(context);
   voices::seed_names(&context.db, &voices::seeds(), 0)
@@ -492,6 +517,7 @@ async fn a_sound_nobody_speaks_is_told_once_and_nothing_is_quiet_past_where_it_b
 
   assert_eq!(told.len(), 1, "{events:?}");
   assert_eq!(told[0]["sounds"][0]["code"], "dog", "{events:?}");
+  assert!(told[0]["beganMs"].as_u64() > told[0]["quietMs"].as_u64(), "{events:?}");
 
   let from = told[0]["from"].as_u64().expect("a place");
   let at = events.iter().position(|event| event["type"] == "sound").expect("told");
@@ -588,4 +614,102 @@ async fn a_socket_opens_only_for_the_token_and_a_service_the_person_may_use_and_
 
   assert_eq!((&part["text"], &part["more"]), (&json!("model-h no key"), &json!(false)), "{part}");
   assert_eq!(part["timings"]["service"], own, "{part}");
+}
+
+#[tokio::test]
+async fn a_slow_diarizer_takes_more_of_the_sound_that_waited_in_one_hearing() {
+  let scratch = Scratch::new().await;
+  let ears = Slow {
+    open: Arc::new(Semaphore::new(0)),
+    asked: Arc::default(),
+  };
+  let stand = stand_hearing(&scratch, stub(0.95, true), Arc::new(ears.clone())).await;
+  let mut socket = open(stand.engine, STREAM, TOKEN, None).await.expect("the socket opens");
+
+  for _ in 0..6 {
+    sound(&mut socket, 200, NOBODY).await;
+  }
+
+  // Answered only once everything sent before it was taken in.
+  socket.send(Message::Ping(Default::default())).await.expect("it goes");
+
+  let pong = async { while !matches!(socket.next().await, Some(Ok(Message::Pong(_)))) {} };
+
+  tokio::time::timeout(Duration::from_secs(20), pong)
+    .await
+    .expect("the sound is taken in");
+  ears.open.add_permits(1);
+  until("the waiting sound is heard", async || ears.asked.lock().unwrap().len() == 2).await;
+
+  // The second hearing is the first's 200 ms again with two steps of what waited.
+  assert_eq!(*ears.asked.lock().unwrap(), [20, 60]);
+}
+
+// A part of the first voice, its pause judged not ended and then run out.
+async fn left_unfinished(socket: &mut Socket, judge: &Stub) -> Value {
+  sound(socket, 400, FIRST).await;
+  sound(socket, 400, NOBODY).await;
+  until("the pause is judged", async || *judge.asked.lock().unwrap() >= 1).await;
+  sound(socket, 1_000, NOBODY).await;
+
+  let part = next(socket, "part").await;
+
+  assert_eq!((&part["more"], &part["speaksOn"]), (&json!(true), &json!(false)), "{part}");
+  part
+}
+
+/// Every event up to the next that tells the sound quiet.
+async fn until_quiet(socket: &mut Socket) -> Vec<Value> {
+  let mut events = Vec::new();
+
+  while events.last().is_none_or(|event: &Value| event["type"] != "quiet") {
+    events.push(event(socket).await);
+  }
+
+  events
+}
+
+#[tokio::test]
+async fn an_unfinished_part_nobody_speaks_after_is_told_rested_once() {
+  let scratch = Scratch::new().await;
+  let judge = stub(0.1, true);
+  let stand = stand(&scratch, judge.clone()).await;
+  let mut socket = open(stand.engine, STREAM, TOKEN, None).await.expect("the socket opens");
+  let part = left_unfinished(&mut socket, &judge).await;
+  let (began, quiet) = (part["beganMs"].as_u64().unwrap(), part["quietMs"].as_u64().unwrap());
+
+  assert!(quiet >= 1_400 && began >= quiet + 400, "{part}");
+
+  // Two seconds from where the voice stopped, and then long past them.
+  sound(&mut socket, 600, NOBODY).await;
+  assert_eq!(next(&mut socket, "rested").await["part"], part["id"]);
+  sound(&mut socket, 8_000, NOBODY).await;
+
+  let events = until_quiet(&mut socket).await;
+
+  assert!(of(&events, "rested").is_empty(), "{events:?}");
+}
+
+#[tokio::test]
+async fn an_unfinished_part_another_voice_follows_is_not_told_rested() {
+  let scratch = Scratch::new().await;
+  let judge = stub(0.1, true);
+  let stand = stand(&scratch, judge.clone()).await;
+  let mut socket = open(stand.engine, STREAM, TOKEN, None).await.expect("the socket opens");
+  let first = left_unfinished(&mut socket, &judge).await;
+
+  sound(&mut socket, 400, SECOND).await;
+  sound(&mut socket, 400, NOBODY).await;
+  until("the second pause is judged", async || *judge.asked.lock().unwrap() >= 2).await;
+  sound(&mut socket, 1_000, NOBODY).await;
+
+  let second = next(&mut socket, "part").await;
+
+  sound(&mut socket, 8_000, NOBODY).await;
+
+  let events = until_quiet(&mut socket).await;
+  let rested: Vec<&Value> = of(&events, "rested").into_iter().map(|event| &event["part"]).collect();
+
+  assert_ne!(first["id"], second["id"]);
+  assert_eq!(rested, [&second["id"]], "{events:?}");
 }

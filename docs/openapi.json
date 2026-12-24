@@ -3754,6 +3754,18 @@
                 "format": "uint64",
                 "minimum": 0
               },
+              "beganMs": {
+                "type": "integer",
+                "format": "uint64",
+                "minimum": 0,
+                "description": "How long before this event it began, in milliseconds."
+              },
+              "quietMs": {
+                "type": "integer",
+                "format": "uint64",
+                "minimum": 0,
+                "description": "How long before this event it was last heard, in milliseconds."
+              },
               "sounds": {
                 "type": "array",
                 "items": {
@@ -3767,6 +3779,8 @@
               "id",
               "from",
               "to",
+              "beganMs",
+              "quietMs",
               "sounds"
             ],
             "description": "A sound that is no speech, between the samples `from` and `to` of the sound sent over this socket."
@@ -3821,6 +3835,10 @@
                 "type": "boolean",
                 "description": "Whether the speaker did not sound finished, or speaks on already."
               },
+              "speaksOn": {
+                "type": "boolean",
+                "description": "Whether the speaker speaks on already."
+              },
               "afterMs": {
                 "type": [
                   "integer",
@@ -3829,6 +3847,12 @@
                 "format": "uint64",
                 "minimum": 0,
                 "description": "The silence between the part told before and this one, in milliseconds; absent from the first."
+              },
+              "beganMs": {
+                "type": "integer",
+                "format": "uint64",
+                "minimum": 0,
+                "description": "How long before this event its speaker began it, in milliseconds."
               },
               "quietMs": {
                 "type": "integer",
@@ -3855,10 +3879,30 @@
               "from",
               "to",
               "more",
+              "speaksOn",
+              "beganMs",
               "quietMs",
               "timings"
             ],
             "description": "A part the speaker finished."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "rested"
+              },
+              "part": {
+                "type": "integer",
+                "format": "int64"
+              }
+            },
+            "required": [
+              "type",
+              "part"
+            ],
+            "description": "Nobody has spoken since the part `part`, told with more to come, for the policy's `rest_ms`; told once."
           },
           {
             "type": "object",
