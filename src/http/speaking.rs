@@ -12,7 +12,7 @@ use super::{Refused, Served, speech_services};
 use crate::context::{Clocks, Context, Reads, Wait};
 use crate::events::{BRIEFING_SOUNDING, Events, SYNTHESIS_ENDED, SYNTHESIS_SOUNDING, Writing};
 use crate::script::reading::Language;
-use crate::speech::alerts::{self, Alert, Part, Placed};
+use crate::speech::alerts::{self, Alert, Joined, Part, Placed, samples_of};
 use crate::speech::growing::Sounding;
 use crate::speech::{api, node, synth};
 use crate::store::syntheses::SpokenFrom;
@@ -369,10 +369,6 @@ const SECOND: usize = alerts::RATE as usize * 2;
 // The samples an alert's loudness is matched to: the last ten seconds of speech before it.
 const MATCHED: usize = alerts::RATE as usize * 10;
 
-fn samples_of(bytes: &[u8]) -> Vec<i16> {
-  bytes.as_chunks::<2>().0.iter().map(|sample| i16::from_le_bytes(*sample)).collect()
-}
-
 // The alerts of one place as bare samples, one after another, as loud as `speech`.
 fn alert_bytes(alerts: &[&Alert], speech: &[i16]) -> Vec<u8> {
   alerts
@@ -382,9 +378,34 @@ fn alert_bytes(alerts: &[&Alert], speech: &[i16]) -> Vec<u8> {
     .collect()
 }
 
+fn unwritten(why: std::io::Error) -> String {
+  format!("the line's sound could not be written: {why}")
+}
+
+// Speech written on to a growing line: into its file, the samples its OGG is made from and the last speech `said`,
+// which the next alert's loudness is matched to.
+async fn heard_on(
+  sound: &mut Sounding,
+  samples: &mut Vec<u8>,
+  said: &mut Vec<i16>,
+  speech: &[u8],
+) -> Result<(), Unjoined> {
+  if samples.len() + speech.len() > MOST_HELD_SOUND {
+    return Err(Unjoined::Alone("the sound is too long to be joined".to_owned()));
+  }
+
+  sound.write(speech).await.map_err(|why| Unjoined::Failed(unwritten(why)))?;
+  samples.extend_from_slice(speech);
+  said.extend(samples_of(speech));
+  said.drain(..said.len().saturating_sub(MATCHED));
+
+  Ok(())
+}
+
 // The line asked of its voice's speech API a part at a time as bare samples, each part's alerts written before it: a
 // WAV grows that readers follow, and the line's OGG is made at its place from the whole of it. An alert opening the
-// line waits for the first second of speech, whose loudness it takes; a later one takes that of the speech before it.
+// line waits until the speech after it tells how loud it is, a second of it at most, and takes that loudness; a later
+// one takes that of the speech before it. What is joined rises and falls at the joins.
 // A part that never begins to sound leaves the line to be said without its alerts, and one that breaks off as it is
 // heard fails the line.
 async fn speak_with_alerts(
@@ -397,7 +418,6 @@ async fn speak_with_alerts(
 ) -> Result<Spoken, Unjoined> {
   let (speech, key) = asking(context, id, voice).await.map_err(Unjoined::Failed)?;
   let asked = std::time::Instant::now();
-  let unwritten = |why: std::io::Error| format!("the line's sound could not be written: {why}");
   let failed = |why: std::io::Error| Unjoined::Failed(unwritten(why));
   let unbegun = |why: api::Unspoken| Unjoined::Alone(why.why);
   let beginning = context.clocks.of_parts();
@@ -407,7 +427,7 @@ async fn speak_with_alerts(
   let mut samples = Vec::new();
   let mut said = Vec::new();
 
-  for part in parts {
+  for (at, part) in parts.iter().enumerate() {
     if let Some(sound) = &mut growing {
       let alerts = alert_bytes(&part.alerts, &said);
 
@@ -442,7 +462,7 @@ async fn speak_with_alerts(
     let sound = match &mut growing {
       Some(sound) => sound,
       None => {
-        while !part.alerts.is_empty() && piece.len() < SECOND {
+        while !part.alerts.is_empty() && piece.len() < SECOND && !alerts::settled(&samples_of(&piece)) {
           let Some(bytes) = answering.next(&beginning).await.map_err(unbegun)? else { break };
 
           piece.extend_from_slice(&bytes);
@@ -460,25 +480,18 @@ async fn speak_with_alerts(
       }
     };
 
-    loop {
-      // A sample may come cut in two: its first byte waits for the next piece.
-      let odd = piece.split_off(piece.len() - piece.len() % 2);
+    let mut joined = Joined::new(!part.alerts.is_empty(), at + 1 < parts.len());
+    let mut coming = Some(axum::body::Bytes::from(piece));
 
-      if samples.len() + piece.len() > MOST_HELD_SOUND {
-        return Err(Unjoined::Alone("the sound is too long to be joined".to_owned()));
-      }
+    while let Some(bytes) = coming {
+      heard_on(sound, &mut samples, &mut said, &joined.push(&bytes)).await?;
 
-      sound.write(&piece).await.map_err(failed)?;
-      samples.extend_from_slice(&piece);
-      said.extend(samples_of(&piece));
-      said.drain(..said.len().saturating_sub(MATCHED));
-      piece = odd;
+      let next = answering.next(&context.clocks).await;
 
-      let heard = answering.next(&context.clocks).await;
-      let Some(bytes) = heard.map_err(|why| Unjoined::Failed(why.why))? else { break };
-
-      piece.extend_from_slice(&bytes);
+      coming = next.map_err(|why| Unjoined::Failed(why.why))?;
     }
+
+    heard_on(sound, &mut samples, &mut said, &joined.end()).await?;
   }
 
   let mut sound = growing.expect("a line has a part");

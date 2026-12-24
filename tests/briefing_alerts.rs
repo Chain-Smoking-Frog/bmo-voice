@@ -22,7 +22,7 @@ use serde_json::{Value, json};
 use tokio::sync::Semaphore;
 use tower::ServiceExt;
 
-use super::alerts::{pcm, tone, write};
+use super::alerts::{pcm, tone, under, write};
 use super::briefings::{TOKEN, call, ended, served_with};
 use super::scratch::Scratch;
 use super::sounding::heard as heard_event;
@@ -38,13 +38,18 @@ const ALERTS: &str =
 /// The bytes of each piece the stand-in speech API answers bare samples in: an odd count, which cuts samples in two.
 const PIECE: usize = 4_801;
 
-/// The pieces that hold more than the first second of speech, which an opening alert waits for.
+/// The pieces that hold 0.6 s of speech: enough to tell how loud it is, and less than a second.
+const ENOUGH: usize = 6;
+
+/// The pieces that hold more than the first second of speech, the longest an opening alert waits for.
 const PAST_A_SECOND: usize = 11;
 
 /// How the stand-in speech API answers a line asked as bare samples.
 #[derive(Clone, Copy, Debug)]
 enum Samples {
   Spoken,
+  /// Opening quietly and growing loud.
+  Rising,
   Refused,
   Empty,
   /// Never answered.
@@ -71,9 +76,18 @@ impl Api {
   }
 }
 
-/// The samples a part is said in: quieter for the question, so each part's own are told apart.
+/// The samples a part is said in: quieter for the question, so each part's own are told apart, and beginning and
+/// ending away from nothing, so an end left as it is shows at a join.
 fn said(words: &str) -> Vec<i16> {
-  pcm(&tone(RATE, 1.5, if words == SECOND { 0.2 } else { 0.4 }))
+  pcm(&tone(RATE, 1.6, if words == SECOND { 0.2 } else { 0.4 }))[14..][..RATE as usize * 3 / 2].to_vec()
+}
+
+/// How loud the loud speech of a line that opens quietly is.
+const LOUD: f64 = 0.4;
+
+/// A part that opens 30 dB under its loud speech.
+fn rising() -> Vec<i16> {
+  pcm(&[tone(RATE, 0.6, under(46.0)), tone(RATE, 0.9, LOUD)].concat())
 }
 
 fn bytes(samples: &[i16]) -> Vec<u8> {
@@ -92,7 +106,8 @@ async fn speech(State(api): State<Arc<Api>>, Json(body): Json<Value>) -> Respons
   }
 
   let words = body["input"].as_str().expect("the words");
-  let mut pieces = bytes(&said(words)).chunks(PIECE).map(<[u8]>::to_vec).collect::<Vec<_>>();
+  let spoken = if matches!(api.samples, Samples::Rising) { rising() } else { said(words) };
+  let mut pieces = bytes(&spoken).chunks(PIECE).map(<[u8]>::to_vec).collect::<Vec<_>>();
 
   let rest = match api.samples {
     Samples::Refused => return (StatusCode::BAD_REQUEST, "opus alone").into_response(),
@@ -105,7 +120,7 @@ async fn speech(State(api): State<Arc<Api>>, Json(body): Json<Value>) -> Respons
     Samples::Empty => return ().into_response(),
     Samples::SecondEmpty if words == SECOND => return ().into_response(),
     Samples::BrokenOff(after) | Samples::Held(after) => pieces.split_off(after),
-    Samples::Spoken | Samples::SecondEmpty | Samples::SecondRefused => vec![],
+    Samples::Spoken | Samples::Rising | Samples::SecondEmpty | Samples::SecondRefused => vec![],
   };
   let then = async move {
     match api.samples {
@@ -304,9 +319,65 @@ async fn each_alert_is_heard_before_the_words_it_was_asked_at() {
   let handed = heard(&engine.root.join("handed.wav"));
 
   assert_eq!(handed.len(), line.len());
-  // The opening alert is matched to the speech there when it is written, a second at least and not all of it.
-  assert!(handed.iter().zip(&line).all(|(heard, meant)| heard.abs_diff(*meant) <= 40));
+
+  let fade = RATE as usize / 200;
+  let joins = [
+    alert("done.wav").beside(&[]).len(),
+    first.len(),
+    alert("question.wav").beside(&[]).len(),
+  ]
+  .iter()
+  .scan(0, |at, length| {
+    *at += length;
+
+    Some(*at)
+  })
+  .collect::<Vec<usize>>();
+
+  // An alert is matched to the speech there when it is written, which is not all of it.
+  assert!(handed.iter().zip(&line).enumerate().all(|(at, (heard, meant))| {
+    joins.iter().any(|&join| (join - fade..join + fade).contains(&at)) || heard.abs_diff(*meant) <= 40
+  }));
+
+  for join in joins {
+    assert_eq!((handed[join - 1], handed[join]), (0, 0), "the sounds joined at {join} fall and rise");
+  }
+
   assert_eq!(engine.kept(&over).await, sound());
+}
+
+#[tokio::test]
+async fn an_opening_alert_is_heard_before_a_second_of_speech_has_come() {
+  let scratch = Scratch::new().await;
+  let engine = Engine::new(&scratch, Samples::Held(ENOUGH), ALERTS, ENCODES).await;
+  let mut events = engine.events.listen();
+  let (status, briefing) = engine.ask(json!([{ "sound": "done", "at": 0 }])).await;
+
+  assert_eq!(status, StatusCode::CREATED, "{briefing}");
+  tokio::time::timeout(Duration::from_secs(10), heard_event(&mut events, "briefing.sounding"))
+    .await
+    .expect("the alert is heard while the speech stands at 0.6 s");
+  engine.api.gate.add_permits(1);
+
+  let over = ended(&engine.routes, briefing["id"].as_i64().expect("an id")).await;
+
+  assert_eq!(over["state"], "done", "{over}");
+}
+
+#[tokio::test]
+async fn an_alert_opening_a_line_that_begins_quietly_is_as_loud_as_its_loud_speech() {
+  let scratch = Scratch::new().await;
+  let engine = Engine::new(&scratch, Samples::Rising, ALERTS, ENCODES).await;
+  let over = engine.spoken(json!([{ "sound": "done", "at": 0 }])).await;
+
+  assert_eq!(over["state"], "done", "{over}");
+
+  let alert = Alert::read(&engine.folder.join("done.wav")).expect("the alert reads").beside(&[]).len();
+  let handed = heard(&engine.root.join("handed.wav"));
+  let peak = handed[..alert].iter().map(|sample| sample.unsigned_abs()).max().expect("an alert");
+  let apart = 20.0 * (f64::from(peak) / (LOUD * 32_767.0)).log10();
+
+  assert!(apart.abs() <= 3.0, "{apart} dB apart");
 }
 
 #[tokio::test]
@@ -440,9 +511,10 @@ async fn a_part_being_heard_may_stand_still_past_the_clock_it_begins_in() {
   assert_eq!(status, StatusCode::CREATED, "{briefing}");
   heard_event(&mut events, "briefing.sounding").await;
 
-  // The pieces sent before the hold are read to their end, so the engine waits on the rest as the clock moves.
+  // The pieces sent before the hold are read up to the end the part may fade over, so the engine waits on the rest as the clock moves.
   let alert = Alert::read(&engine.folder.join("done.wav")).expect("the alert reads").beside(&[]);
-  let written = 44 + alert.len() * 2 + PIECE * PAST_A_SECOND / 2 * 2;
+  let fade = RATE as usize / 200;
+  let written = 44 + alert.len() * 2 + PIECE * PAST_A_SECOND / 2 * 2 - fade * 2;
   let mut growing = engine.sound(&briefing).await.into_body().into_data_stream();
   let mut read = 0;
 

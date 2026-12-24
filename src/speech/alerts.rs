@@ -32,6 +32,15 @@ const WINDOW: usize = RATE as usize / 20;
 // How far under the loudest window a window still counts as sound and not a pause: 20 dB, as a factor.
 const PAUSE: f64 = 0.1;
 
+// How many windows of an opening line's speech must sound before its loudness is settled: 0.4 s of them.
+const SETTLED: usize = 8;
+
+// The loudness speech must have before it is settled, -35 dBFS: a quieter opening may yet grow louder.
+const QUIET: f64 = 0.0178;
+
+// The samples a joined sound rises or falls over at an edge another sound stands at, 5 ms.
+const FADE: usize = RATE as usize / 200;
+
 // The loudness under which a sound is silence, -60 dBFS.
 const SILENCE: f64 = 0.001;
 
@@ -136,7 +145,8 @@ pub struct Alert {
 
 impl Alert {
   /// A WAV file as an alert, its channels mixed into one and its rate made [`RATE`]; the reason where it cannot be
-  /// read, plays longer than [`MOST_SECONDS`] or is silent.
+  /// read, plays longer than [`MOST_SECONDS`] or is silent. It rises and falls at its two ends, so that no join of it
+  /// is heard as a click.
   pub fn read(file: &Path) -> Result<Self, String> {
     let unread = |why: hound::Error| format!("{} does not read as a WAV: {why}", file.display());
     let mut reader = hound::WavReader::open(file).map_err(unread)?;
@@ -181,7 +191,11 @@ impl Alert {
       .chunks(usize::from(spec.channels))
       .map(|frame| frame.iter().sum::<f64>() / frame.len() as f64)
       .collect::<Vec<_>>();
-    let samples = resampled(mono, spec.sample_rate);
+    let mut samples = resampled(mono, spec.sample_rate);
+
+    risen(&mut samples, 0);
+    fallen(&mut samples);
+
     let loudness = loudness(&samples).ok_or_else(|| format!("{} is silent", file.display()))?;
 
     Ok(Self { samples, loudness })
@@ -198,9 +212,23 @@ impl Alert {
   }
 }
 
-// How loud a sound is where it sounds: the root mean square of its windows within `PAUSE` of the loudest, none where
-// it is silent throughout.
+/// Whether a line's opening speech, 16-bit samples at [`RATE`], tells how loud the line is, so that an alert before it
+/// need wait for no more of it.
+pub fn settled(speech: &[i16]) -> bool {
+  let whole = speech.len() - speech.len() % WINDOW;
+  let speech = speech[..whole].iter().map(|&sample| f64::from(sample) / FULL_SCALE).collect::<Vec<_>>();
+
+  sounding(&speech).is_some_and(|(windows, loudness)| windows >= SETTLED && loudness >= QUIET)
+}
+
+// How loud a sound is where it sounds, none where it is silent throughout.
 fn loudness(samples: &[f64]) -> Option<f64> {
+  sounding(samples).map(|(_, loudness)| loudness)
+}
+
+// The windows of a sound within `PAUSE` of the loudest, how many they are and their root mean square; none where it is
+// silent throughout.
+fn sounding(samples: &[f64]) -> Option<(usize, f64)> {
   let power =
     |window: &[f64]| window.iter().map(|sample| sample * sample).sum::<f64>() / window.len() as f64;
   let loudest = samples.chunks(WINDOW).map(power).fold(0.0, f64::max);
@@ -212,10 +240,84 @@ fn loudness(samples: &[f64]) -> Option<f64> {
   let sounding = samples
     .chunks(WINDOW)
     .filter(|window| power(window) >= loudest * PAUSE * PAUSE)
-    .collect::<Vec<_>>()
-    .concat();
+    .collect::<Vec<_>>();
 
-  Some(power(&sounding).sqrt())
+  Some((sounding.len(), power(&sounding.concat()).sqrt()))
+}
+
+// Samples whose first stands `from` samples into a sound, raised over that sound's first `FADE`.
+fn risen(samples: &mut [f64], from: usize) {
+  for (at, sample) in (from..FADE).zip(samples) {
+    *sample *= at as f64 / FADE as f64;
+  }
+}
+
+// The samples a sound ends on, lowered over its last `FADE`.
+fn fallen(samples: &mut [f64]) {
+  for (left, sample) in (0..FADE).zip(samples.iter_mut().rev()) {
+    *sample *= left as f64 / FADE as f64;
+  }
+}
+
+/// The speech of one part of a line as it comes, 16-bit samples at [`RATE`] in bytes cut anywhere, made to rise from
+/// the sound before it and fall to the one after it, its length kept.
+pub struct Joined {
+  after_sound: bool,
+  before_sound: bool,
+  passed: usize,
+  held: Vec<u8>,
+}
+
+impl Joined {
+  /// A part another sound stands before, after, or both.
+  pub fn new(after_sound: bool, before_sound: bool) -> Self {
+    Self {
+      after_sound,
+      before_sound,
+      passed: 0,
+      held: vec![],
+    }
+  }
+
+  /// The whole samples that can be heard once `bytes` have come: all but those the part may turn out to end on.
+  pub fn push(&mut self, bytes: &[u8]) -> Vec<u8> {
+    self.held.extend_from_slice(bytes);
+
+    let kept = if self.before_sound { FADE * 2 } else { 0 };
+    let ready = self.held.len().saturating_sub(kept) / 2 * 2;
+    let rest = self.held.split_off(ready);
+    let ready = std::mem::replace(&mut self.held, rest);
+
+    self.shaped(&ready, false)
+  }
+
+  /// The samples the part ends on, once no more come.
+  pub fn end(mut self) -> Vec<u8> {
+    let last = std::mem::take(&mut self.held);
+
+    self.shaped(&last, self.before_sound)
+  }
+
+  fn shaped(&mut self, bytes: &[u8], ends: bool) -> Vec<u8> {
+    let mut samples = samples_of(bytes).into_iter().map(f64::from).collect::<Vec<_>>();
+
+    if self.after_sound {
+      risen(&mut samples, self.passed);
+    }
+
+    if ends {
+      fallen(&mut samples);
+    }
+
+    self.passed += samples.len();
+
+    samples.iter().flat_map(|sample| (sample.round() as i16).to_le_bytes()).collect()
+  }
+}
+
+/// The 16-bit samples whole in these bytes.
+pub fn samples_of(bytes: &[u8]) -> Vec<i16> {
+  bytes.as_chunks::<2>().0.iter().map(|sample| i16::from_le_bytes(*sample)).collect()
 }
 
 // Samples at one rate made samples at `RATE`, the same length and pitch, through their spectrum. The sound is followed

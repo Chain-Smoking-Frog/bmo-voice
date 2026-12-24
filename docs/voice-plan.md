@@ -484,9 +484,14 @@ quantized to int4 and the fast one to int8. What it works out without torch is `
   since OGG/Opus is written at that rate, and a gain and a peak limiter set the level.
 - **The speech server speaks every piece at one level** (`synth/level.py`): -16 LUFS integrated loudness
   (ITU-R BS.1770), raised by 24 dB at most, its sample peaks held at -2 dBFS by a look-ahead limiter.
-- **An alert is as loud as the speech it is heard with** (`src/speech/alerts.rs`): the one opening a line as the first
-  second of speech, a later one as the last ten seconds before it, by the mean level of the 50 ms windows within 20 dB
+- **An alert is as loud as the speech it is heard with** (`src/speech/alerts.rs`): the one opening a line as the
+  speech after it, a later one as the last ten seconds before it, by the mean level of the 50 ms windows within 20 dB
   of the loudest, its peak kept at 0.9 at most. Where that speech is silent it stands at -20 dBFS.
+- **An alert opening a line waits for as little speech as tells how loud the line is:** 0.4 s of those windows at
+  -35 dBFS or louder, and a second of speech at most, which a line that opens quietly or late takes.
+- **What is joined rises and falls over 5 ms at each join,** so no join clicks: an alert at both its ends, the speech
+  where an alert stands before or after it. The line's length is its parts', and its own first and last samples stand
+  as they were spoken where no alert opens it.
 - **The encoder only lowers a level:** a recording whose peak stands over 0.95 is scaled down whole rather than
   clipped, and one under it is written as it arrived.
 - **A read line has one gain for its whole length,** its `[reading]` `gain_db`, under the same limiter, on the stream

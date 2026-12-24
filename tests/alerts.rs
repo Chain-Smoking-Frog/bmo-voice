@@ -13,7 +13,9 @@ use std::time::Duration;
 use bmo_voice::script::convert::convert;
 use bmo_voice::script::reading::{Language, VoiceName};
 use bmo_voice::script::spoken::{finished_script, spoken_script};
-use bmo_voice::speech::alerts::{Alert, RATE, named, place_in_spoken, place_in_text};
+use bmo_voice::speech::alerts::{
+  Alert, Joined, RATE, named, place_in_spoken, place_in_text, samples_of, settled,
+};
 
 use crate::support::DataRoot;
 
@@ -91,6 +93,65 @@ fn an_alert_is_as_loud_as_the_speech_it_is_heard_with() {
 
   near(height(&alert.beside(&pcm(&speech))), 0.3);
   near(height(&alert.beside(&vec![0; 4_800])), 0.1 * SQRT_2);
+}
+
+// The peak of a tone this many decibels under the full scale.
+pub(crate) fn under(decibels: f64) -> f64 {
+  10.0_f64.powf(-decibels / 20.0) * SQRT_2
+}
+
+#[test]
+fn speech_is_settled_once_enough_of_it_sounds_loud_enough() {
+  let speech = |stretches: &[(f64, f64)]| {
+    let samples = stretches.iter().flat_map(|&(seconds, height)| tone(RATE, seconds, height));
+
+    settled(&pcm(&samples.collect::<Vec<_>>()))
+  };
+  let (loud, quiet) = (under(16.0), under(46.0));
+
+  assert!(!speech(&[(0.35, loud)]));
+  assert!(!speech(&[(1.0, 0.0)]));
+  assert!(speech(&[(0.3, 0.0), (0.5, loud)]));
+  assert!(!speech(&[(0.6, quiet)]), "a quiet opening may yet grow louder");
+  assert!(!speech(&[(0.6, quiet), (0.35, loud)]));
+  assert!(speech(&[(0.6, quiet), (0.4, loud)]));
+}
+
+#[test]
+fn sounds_that_do_not_rest_at_nothing_are_joined_with_no_step_between_them() {
+  let root = DataRoot::new("alert_joins");
+  let file = root.0.join("flat.wav");
+  let fade = RATE as usize / 200;
+
+  write(&file, RATE, &[&vec![0.3; 4_800]]);
+
+  let alert = Alert::read(&file).expect("the file reads").beside(&vec![9_000; 9_600]);
+
+  // The middle part is shorter than one fade, and the pieces cut samples in two.
+  for (long, piece) in [(9_600, 4_801), (72, 1), (9_600, 239), (150, 7)] {
+    let parts = [(9_600, false, true), (long, true, true), (9_600, true, false)];
+    let mut line = vec![];
+
+    for (samples, after, before) in parts {
+      let spoken = vec![9_000_i16; samples].into_iter().flat_map(i16::to_le_bytes).collect::<Vec<_>>();
+      let mut joined = Joined::new(after, before);
+      let mut heard = spoken.chunks(piece).flat_map(|piece| joined.push(piece)).collect::<Vec<_>>();
+
+      heard.extend(joined.end());
+      assert_eq!(heard.len(), spoken.len());
+
+      if after {
+        line.extend(&alert);
+      }
+
+      line.extend(samples_of(&heard));
+    }
+
+    let steepest = line.windows(2).map(|pair| pair[0].abs_diff(pair[1])).max().expect("a line");
+
+    assert!(usize::from(steepest) <= 9_000 / fade + 2, "{long} samples: a step of {steepest}");
+    assert_eq!((line[0], line[line.len() - 1]), (9_000, 9_000), "the line's own ends stand");
+  }
 }
 
 #[test]
