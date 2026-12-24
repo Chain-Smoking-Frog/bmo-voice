@@ -1111,6 +1111,43 @@ async fn a_line_made_again_midway_cuts_its_listener_who_reads_the_whole_sound_an
 }
 
 #[tokio::test]
+async fn a_listener_hears_the_whole_line_whose_encoder_fails_and_is_not_cut() {
+  let scratch = Scratch::new().await;
+  let engine = Engine::new(&scratch, Samples::Held(ENOUGH), ALERTS, ENCODES_NOTHING).await;
+  let mut events = engine.events.listen();
+  let (status, briefing) = engine.ask(both()).await;
+
+  assert_eq!(status, StatusCode::CREATED, "{briefing}");
+  heard_event(&mut events, "briefing.sounding").await;
+
+  let mut growing = engine.sound(&briefing).await.into_body().into_data_stream();
+  let mut read = growing.next().await.expect("the first sound").expect("bytes").to_vec();
+
+  // Each part's rest, sent only once the line is being read.
+  engine.api.gate.add_permits(2);
+
+  while let Some(bytes) = growing.next().await {
+    read.extend_from_slice(&bytes.expect("the reader is not cut"));
+  }
+
+  let over = ended(&engine.routes, briefing["id"].as_i64().expect("an id")).await;
+  let alert = |name: &str| Alert::read(&engine.folder.join(name)).expect("the alert reads");
+  let (first, second) = (said(FIRST), said(SECOND));
+  let line = [
+    alert("done.wav").beside(&first),
+    first.clone(),
+    alert("question.wav").beside(&first),
+    second,
+  ];
+
+  assert_eq!(over["state"], "done", "{over}");
+  assert_joined(&samples_of(&read[44..]), &line);
+  assert_eq!(engine.asked(), [asked_part(FIRST), asked_part(SECOND), asked_whole()]);
+  assert_eq!(engine.kept(&over).await, sound());
+  told_sounding_no_more(&mut events).await;
+}
+
+#[tokio::test]
 async fn a_briefing_of_more_than_eight_alerts_is_refused() {
   let scratch = Scratch::new().await;
   let engine = Engine::new(&scratch, Samples::Spoken, ALERTS, ENCODES).await;

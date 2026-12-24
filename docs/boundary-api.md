@@ -150,10 +150,13 @@ asking `Accept: application/json`.
   failure of the speech API or by a stop, cuts the read without ending its body, so no half a sound reads as a
   whole one, and the engine removes its file. Once it is done the routes answer as they always have.
 - **A read that was cut is settled by the state.** `failed` and `stopped` are ends, and no sound comes. `speaking` is
-  a line with alerts being made again without them, the rest of it not to be had either (「Briefings」), or for a moment one whose end is not written yet: its
-  reader drops what it heard and reads `sound` again from its start, answered 404 until the new first sound stands and
-  with the whole sound once the line is `done`, until it is answered or the state is an end. No second `synthesis.sounding` or `briefing.sounding` tells of it, and `soundAt` and `timings` stay those
-  of the first.
+  a line with alerts being made again without them, the rest of it not to be had either or its sound too long to be
+  joined (「Briefings」), or for a moment one whose end is not written yet: its reader drops what it heard and reads
+  `sound` again from its start, answered 404 until the new first sound stands and with the whole sound once the line
+  is `done`, until it is answered or the state is an end. No second `synthesis.sounding` or `briefing.sounding` tells
+  of it, and `soundAt` and `timings` stay those of the first. A read that came to its end is whole, whatever the state
+  then says: a line whose encoder failed is `speaking` while the sound to be kept is made again, and its reader reads
+  nothing again.
 
 ### Its states
 
@@ -438,10 +441,13 @@ any other way.
     are asked once more as one part and joined with no further alert, which the journal tells. The reader is not cut
     and hears no word twice.
   - A line is made again whole without its alerts, which the journal tells, where its first part or that rest of it is
-    not had, or its encoder fails. Where something of it was already being heard, its reader is cut and reads the
-    sound again (「Hearing a line while it is made」). A speech API that breaks off a part past its first 50 ms
-    fails the line, as it does any line whose sound is being heard, since which words were heard is not known; a first
-    part whose opening alert still waits for its loudness has not been heard, and the line is made again whole.
+    not had, where its sound would pass thirty minutes, or where its encoder fails. In the first two its reader, where
+    something of it was already being heard, is cut and reads the sound again (「Hearing a line while it is made」). An
+    encoder is run only once the line's sound is whole, so a reader hears that sound to its end, alerts and all, and
+    is not cut: it has nothing to read again, and only the sound kept is without alerts. A speech API that breaks off
+    a part past its first 50 ms fails the line, as it does any line whose sound is being heard, since which words were
+    heard is not known; a first part whose opening alert still waits for its loudness has not been heard, and the line
+    is made again whole.
   - In a voice with a `[reading]` table (`docs/voice-plan.md`, 「A reading voice」), the voice may sound different from
     one part of the line to the next.
   - Each part is waited for as long as a whole line is, on the speech answer's clock, and so is each piece of the
