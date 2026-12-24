@@ -776,7 +776,7 @@ async fn a_line_that_cannot_be_joined_is_said_without_its_alerts() {
   }
 }
 
-const OTHER_FORMS: [Form; 11] = [
+const OTHER_FORMS: [Form; 14] = [
   // An MPEG-1 Layer III frame's head: 128 kbit/s at 44.1 kHz.
   form(&[b"\xff\xfb\x90\x64"]),
   form(&[b"ID3\x04\x00\x00\x00\x00\x00\x00"]),
@@ -784,6 +784,10 @@ const OTHER_FORMS: [Form; 11] = [
   form(&[b"OggS\x00\x02"]),
   form(&[b"Og", b"gS\x00\x02"]),
   form(&[b"RI", b"FF\x24\x00\x00\x00WAVE"]),
+  // An ADTS frame's head: AAC-LC at 24 kHz, one channel.
+  form(&[b"\xff\xf1\x58\x40\x15\x5f\xfc"]),
+  form(&[b"\x00\x00\x00\x1cftypM4A "]),
+  form(&[b"\x1a\x45\xdf\xa3\x9f\x42\x86\x81\x01"]),
   form(&[br#"{"error":{"message":"no such voice"}}"#]),
   form(&[b"{\n\t\"error\": ", b"\"no such voice\"\n}"]),
   // The sixteenth byte cuts a letter in two.
@@ -830,11 +834,20 @@ async fn an_answer_in_another_form_than_bare_samples_is_never_heard() {
 }
 
 #[tokio::test]
-async fn speech_that_opens_near_silence_is_joined_with_its_alerts() {
+async fn speech_that_opens_near_silence_or_much_as_a_sound_file_does_is_joined_with_its_alerts() {
   let scratch = Scratch::new().await;
   let engine = Engine::new(&scratch, Samples::Spoken, ALERTS, ENCODES).await;
 
-  for first in [&[-1, 0][..], &[0; 16], &[1; 16]] {
+  for first in [
+    &[-1, 0][..],
+    &[0; 16],
+    &[1; 16],
+    // The first three bytes of an ADTS frame.
+    &[-3_585, -3_496],
+    // All but the last byte of an MP4's `ftyp`, and of WebM's mark.
+    &[0, 0x1c00, 0x7466, 0x7179],
+    &[0x451a, -0x5d21],
+  ] {
     engine.answers(Samples::Opening(first));
 
     let over = engine.spoken(json!([{ "sound": "done", "at": 0 }])).await;

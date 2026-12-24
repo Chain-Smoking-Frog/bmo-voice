@@ -897,10 +897,12 @@ A part of a line with alerts is asked as bare samples, which name themselves by 
 is held to them before any of it is heard: by its `Content-Type`, by its first 16 bytes, or all of a shorter answer,
 and by its length, its first 2,400 bytes (50 ms) being waited for however they are cut. One that ends before them is
 refused, how many bytes came being told, since the words asked are not in it. It is refused too where the type is a
-text's, JSON's or an encoded sound's (`audio/` `mpeg`, `mp3`, `aac`, `mp4`, `webm`, `ogg`, `opus`, `flac`), and, whatever the type, where the bytes open an
-Ogg, WAV or FLAC file, an MP3's tags or an MPEG Layer III frame, or are all UTF-8 text holding no control character
-but tabs and line ends, which samples near silence hold. A type that is missing or none of these decides nothing.
-A speech stream's `pcm` is handed on unchecked.
+text's, JSON's or an encoded sound's (`audio/` `mpeg`, `mp3`, `aac`, `mp4`, `webm`, `ogg`, `opus`, `flac`), and,
+whatever the type, where the bytes open an Ogg, WAV, FLAC or WebM file, an MP4 by its `ftyp`, an MP3's tags, an MPEG
+Layer III frame or an ADTS frame of AAC in one or two channels, or are all UTF-8 text holding no control character but
+tabs and line ends, which samples near silence hold. A type that is missing or none of these decides nothing. So with
+no type to tell it, AAC without ADTS heads or in three channels or more, an MP4 that does not open on `ftyp`, and any
+other form not named here are taken for samples. A speech stream's `pcm` is handed on unchecked.
 
 The speech server is the one `[speech_server]` names, called on a voice node through that node's shell (「The speech
 API」).

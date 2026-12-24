@@ -475,10 +475,15 @@ fn names_no_samples(content_type: &str) -> bool {
     .any(|kind| content_type.get(..kind.len()).is_some_and(|opening| opening.eq_ignore_ascii_case(kind)))
 }
 
-// Whether bytes open a sound file: one of Ogg, WAV, FLAC or MP3, the last with its tags or with its first frame.
+// Whether bytes open a sound file: one of Ogg, WAV, FLAC, WebM, MP4, MP3 or AAC, MP3 with its tags or with its first
+// frame and AAC with an ADTS one.
 fn is_sound_file(bytes: &[u8]) -> bool {
-  [&b"OggS"[..], b"RIFF", b"ID3", b"fLaC"].iter().any(|start| bytes.starts_with(start))
+  [&b"OggS"[..], b"RIFF", b"ID3", b"fLaC", b"\x1a\x45\xdf\xa3"]
+    .iter()
+    .any(|start| bytes.starts_with(start))
+    || bytes.get(4..8) == Some(b"ftyp")
     || opens_mp3_frame(bytes)
+    || opens_adts_frame(bytes)
 }
 
 // Whether bytes open an MPEG Layer III frame: its sync, a version, the layer, a bit rate and a sample rate that stand in
@@ -494,6 +499,20 @@ fn opens_mp3_frame(bytes: &[u8]) -> bool {
     && layer == 0b01
     && (1..15).contains(&bit_rate)
     && sample_rate != 0b11
+}
+
+// Whether bytes open an ADTS frame of one or two channels: its sync, a sample rate that stands in the format's table,
+// and no mark of a copy or an original. Taken for samples, one or two channels leap past 16,000 at the second sample,
+// which speech opening as near silence as the first does not, so the sync alone does not tell.
+fn opens_adts_frame(bytes: &[u8]) -> bool {
+  let &[sync, kind, rates, marks, ..] = bytes else { return false };
+  let (sample_rate, channels) = (rates >> 2 & 0b1111, (rates & 0b1) << 2 | marks >> 6);
+
+  sync == 0xff
+    && kind & 0xf6 == 0xf0
+    && sample_rate < 13
+    && (1..=2).contains(&channels)
+    && marks & 0b0011_1100 == 0
 }
 
 // Whether bytes are UTF-8 text, its last letter whole or cut. Samples near silence are UTF-8 too, of control characters.
