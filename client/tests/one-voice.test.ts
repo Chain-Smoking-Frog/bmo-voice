@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
-import { BRIEFING_PAUSE_MS, BRIEFING_SETTLE_MS, BRIEFING_SHOWN_MS, BRIEFING_TRIAL_KEY, BriefingDesk, CLAIM_MS, claimWordOf, HEARD_KEPT, HEARD_KEPT_MS, keptHeard, TALK_AWAY_MS, TALK_WAIT_MS } from "../app/domain/briefing";
+import { BRIEFING_PAUSE_MS, BRIEFING_SETTLE_MS, BRIEFING_SHOWN_MS, BRIEFING_TRIAL_KEY, BriefingDesk, CLAIM_MS, claimWordOf, HEARD_KEPT, HEARD_KEPT_MS, keptHeard, TAKEN_MS, TALK_AWAY_MS, TALK_WAIT_MS } from "../app/domain/briefing";
 import { END_READ_MS, offerOf, oneVoice, STILL_MS, UNPLAYED_MS } from "../app/domain/one-voice";
 
 import type { BriefingShown, BriefingSound, ClaimWord, DeskDeps, HeardBriefing, SoundHandlers } from "../app/domain/briefing";
@@ -154,6 +154,8 @@ interface Tab {
   failures: () => number;
   at: { rank: number; muted: boolean; page: boolean; refuses: boolean; needsPress: boolean; pressing: boolean; talk: boolean; talking: boolean; answersIn: number; deaf: boolean; coming: Coming };
   leave: () => void;
+  // The tab ends without a word, as one that crashed does.
+  vanish: () => void;
   // The browser freezes the tab: its page is told, and then nothing of it runs until it thaws. A deaf one never hears
   // what the others said meanwhile.
   freeze: () => void;
@@ -281,7 +283,13 @@ function standInBrowser(locked = true) {
       }
     };
     const { desk } = oneVoice((made) => new BriefingDesk(made), deps, locked ? shared : null);
-    const tab: Tab = { desk, sounds, shown: () => shown, queued: () => queued, failures: () => failures, at, leave: () => leave(), freeze, thaw, show: () => shows() };
+    const tab: Tab = { desk, sounds, shown: () => shown, queued: () => queued, failures: () => failures, at, leave: () => leave(), vanish, freeze, thaw, show: () => shows() };
+
+    function vanish(): void {
+      frozen.set(index, []);
+      claims.delete(index);
+      relays.delete(index);
+    }
 
     // Told twice, as a page kept for the back button is.
     function freeze(): void {
@@ -2517,6 +2525,59 @@ describe("the trial voice", () => {
     await browser.end();
 
     expect(browser.aloud()).toEqual(["trial"]);
+  });
+});
+
+describe("a tab that takes over what another offers", () => {
+  // The first tab, paused on briefing 1, has offered briefing 2 from before its trial voice to a second one that thaws
+  // 200 ms later, and has just lost it; the second has another 100 ms to go before it takes it.
+  async function yielding() {
+    const { browser, first } = await oneRoom();
+    const second = browser.open();
+
+    second.freeze();
+    first.desk.trial("trial", "/");
+    first.shown()?.pause();
+    await settled();
+    await browser.pass(200);
+    second.thaw();
+    await settled();
+    await browser.pass(200);
+    expect(first.queued()).toEqual([BRIEFING_TRIAL_KEY]);
+
+    return { browser, first, second };
+  }
+
+  test.each([
+    ["closes", (tab: Tab) => tab.leave()],
+    ["freezes", (tab: Tab) => tab.freeze()],
+    ["ends without a word", (tab: Tab) => tab.vanish()]
+  ])("leaves it at its place in the tab that offered it where it %s before it takes it", async (_how, go) => {
+    const { browser, first, second } = await yielding();
+
+    go(second);
+    await settled();
+    // Come back, it is offered once more, as the second tab said it was free, and nobody claims it.
+    await browser.pass(TAKEN_MS + 3 * CLAIM_MS);
+    expect(first.queued()).toEqual(["briefing:2", BRIEFING_TRIAL_KEY]);
+
+    first.shown()?.play();
+    await settled();
+    await browser.end();
+    expect(browser.aloud()).toEqual(["2"]);
+    await browser.end();
+    expect(browser.starts(2)).toBe(1);
+  });
+
+  test("plays it alone where it stays", async () => {
+    const { browser, first } = await yielding();
+
+    await browser.pass(TAKEN_MS + CLAIM_MS);
+
+    expect(browser.aloud()).toEqual(["2"]);
+    expect(first.queued()).toEqual([BRIEFING_TRIAL_KEY]);
+    await browser.end();
+    expect(browser.starts(2)).toBe(1);
   });
 });
 

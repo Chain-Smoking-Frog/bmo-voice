@@ -252,6 +252,10 @@ export interface ClaimChannel {
 // How long a tab waits for the others' claims before it decides.
 export const CLAIM_MS = 300;
 
+// How long a tab leaves what it offered to the tab that won it without hearing that it was taken: longer than the
+// second a browser slows a hidden tab's waits to.
+export const TAKEN_MS = 2_000;
+
 // How many briefings' early claims a tab keeps.
 const EARLY_KEPT = 8;
 
@@ -432,6 +436,9 @@ interface Pending {
   yielded: boolean;
   // Whether this tab took its claim back, so the claims it holds decide nothing.
   withdrawn: boolean;
+  // The tab that won what this one offered, and what to call as it takes it or goes; none while this tab waits for no
+  // such word.
+  winner: { tab: string; answered: () => void } | null;
 }
 
 // A browser that would not start a sound nobody pressed for. Any other refusal is a failure.
@@ -547,7 +554,7 @@ export class BriefingDesk {
     // about before it, so it does not come ahead of them.
     const held = heard.speech ? this.askHeld(heard.chatId) : this.heldAnswered;
 
-    const claims = await this.claim(claimed, heard.chatId, handed);
+    const claims = await this.claim(claimed, heard.chatId, handed, offer !== null && !handed);
 
     // A stop that came while the tabs agreed which of them plays it reaches it too.
     if (claims === null || spent() || this.stopped(heard)) {
@@ -879,26 +886,38 @@ export class BriefingDesk {
     this.channel?.close();
   }
 
-  // The claims every tab made, where this tab's comes first; none where another's does.
-  private async claim(key: string, chatId: number, handed: boolean): Promise<Claim[] | null> {
+  // The claims every tab made, where this tab's comes first; none where another's does. What this tab offered itself is
+  // its own until the tab that won it takes it: where that one goes or says nothing, this tab claims it anew.
+  private async claim(key: string, chatId: number, handed: boolean, own: boolean): Promise<Claim[] | null> {
     const mine: Claim = { tab: this.deps.tab, rank: this.rankFor(chatId, handed), tabRank: this.deps.rank() };
 
     if (this.channel === null) return [mine];
 
-    const pending: Pending = { claims: [mine, ...(this.early.get(key) ?? [])], yielded: false, withdrawn: false };
+    const pending: Pending = { claims: [mine, ...(this.early.get(key) ?? [])], yielded: false, withdrawn: false, winner: null };
 
     this.early.delete(key);
     this.pending.set(key, pending);
     this.channel.post({ kind: "claim", key, ...mine });
     await this.deps.wait(CLAIM_MS);
+
+    const winner = claimWinner(pending.claims);
+    const lost = winner !== null && winner !== this.deps.tab;
+
+    if (own && lost && !pending.yielded && !pending.withdrawn) await this.wordOf(winner, pending);
+
     this.pending.delete(key);
 
-    if (this.closed) return null;
+    if (this.closed || pending.yielded) return null;
 
     // Thawed, the tab claims anew what no other took meanwhile.
-    if (pending.withdrawn && !pending.yielded) return await this.claim(key, chatId, handed);
+    if (pending.withdrawn || (own && lost)) return await this.claim(key, chatId, handed, own);
 
-    return !pending.yielded && claimWinner(pending.claims) === this.deps.tab ? pending.claims : null;
+    return lost ? null : pending.claims;
+  }
+
+  // Waits until the winning tab takes the briefing or goes, and no longer than it may take to say so.
+  private async wordOf(tab: string, pending: Pending): Promise<void> {
+    await Promise.race([this.deps.wait(TAKEN_MS), new Promise<void>((answered) => (pending.winner = { tab, answered }))]);
   }
 
   // A tab has a room only while its briefings go on by themselves, so a room is never kept from the other tabs by one
@@ -948,6 +967,7 @@ export class BriefingDesk {
 
       if (pending !== undefined) {
         pending.yielded = true;
+        pending.winner?.answered();
       }
 
       return;
@@ -968,7 +988,10 @@ export class BriefingDesk {
   private forgetClaims(tab: string): void {
     const others = (claims: Claim[]): Claim[] => claims.filter((claim) => claim.tab !== tab);
 
-    for (const pending of this.pending.values()) pending.claims = others(pending.claims);
+    for (const pending of this.pending.values()) {
+      pending.claims = others(pending.claims);
+      if (pending.winner?.tab === tab) pending.winner.answered();
+    }
     for (const [key, claims] of this.early) this.early.set(key, others(claims));
   }
 
