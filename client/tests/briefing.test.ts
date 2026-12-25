@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
-// The briefing's player as it hears the voice engine (docs/web.md, 「Messages」, the briefing's player): only a
+// The briefing's player as it hears the voice engine (docs/briefing-player.md): only a
 // summary that ended done and is to come to the player comes, and it starts by itself as it comes; a browser that
 // refuses a sound nobody pressed for leaves it waiting for one press. One played to its end goes after a moment
 // whatever paused it on the way, a briefing is played once, and stop-listening ends the one playing and all that wait

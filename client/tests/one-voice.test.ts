@@ -6,7 +6,7 @@ import { END_READ_MS, LEFT_KEPT_MS, offerOf, oneVoice, STILL_MS, UNPLAYED_MS } f
 import type { BriefingShown, BriefingSound, ClaimWord, DeskDeps, HeardBriefing, SoundHandlers } from "../app/domain/briefing";
 import type { LeftWaiting, Page, SharedBrowser } from "../app/domain/one-voice";
 
-// One voice at a time in one browser (docs/web.md, 「Messages」, the briefing's player): real desks stand as the tabs of
+// One voice at a time in one browser (docs/briefing-player.md): real desks stand as the tabs of
 // a stand-in browser that shares the lock, the channels, the heard log and a clock the test moves.
 
 const NOW = 1_800_000_000_000;

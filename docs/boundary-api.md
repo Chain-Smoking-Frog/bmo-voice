@@ -87,7 +87,10 @@ administrator's. Its manifest and files answer the service's token or the key of
 `voice/console:root`. The bundle's sources are `client/`.
 
 The player also plays a console's trial voice: the console writes the sound's address and the address a press leads
-to (`{ src, to }`) under the shared state `bmo-briefing-trial`.
+to (`{ src, to }`) under the shared state `bmo-briefing-trial`. The player keeps the keys of the briefings waiting in
+this tab, in the order they will play, under `bmo-briefing-queue`, the trial voice's being `trial`. A console takes a
+waiting trial voice out by writing true under `bmo-briefing-trial-drop`, which the player sets back to false. How the
+player plays is `docs/briefing-player.md`.
 
 ## Health
 

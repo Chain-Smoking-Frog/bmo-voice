@@ -20,11 +20,10 @@ export type LiveVoicePhase = "playing" | "paused" | "ended";
 // still is left to its line, so a stream handing back what it kept does not queue the day's briefings.
 export const BRIEFING_SHOWN_MS = 30 * 60_000;
 
-// A voice briefing heard on the voice engine's stream and played in the console (docs/web.md, 「Messages」, the
-// briefing's player): a summary or a spoken line that is to play by itself. It stands as a small player of its own
-// while it plays, one tab of the browser plays it, and stop-listening ends it and every one waiting behind it here.
-// A line of the account's live talk plays with no player (「Live talk」). The engine stopping a room's briefings, or
-// every room's, silences that room's here as well.
+// A voice briefing heard on the voice engine's stream and played in the console (docs/briefing-player.md): a summary
+// or a spoken line that is to play by itself. It stands as a small player of its own while it plays, one tab of the
+// browser plays it, and stop-listening ends it and every one waiting behind it here. A line of the account's live talk
+// plays with no player. The engine stopping a room's briefings, or every room's, silences that room's here as well.
 
 export interface HeardBriefing {
   id: number;
@@ -454,7 +453,7 @@ function cutShort(error: unknown): boolean {
 }
 
 // What plays the briefings of one tab. One plays at a time: a new one waits behind the one playing
-// and plays once it has ended, after a short pause (docs/web.md, 「Messages」, the briefing's player).
+// and plays once it has ended, after a short pause (docs/briefing-player.md).
 export class BriefingDesk {
   private current: Current | null = null;
   // What this tab took while another was playing in the order it came.
@@ -613,7 +612,7 @@ export class BriefingDesk {
     this.deps.queued?.(this.queued());
   }
 
-  // The engine stopped a room's briefings, or every room's (docs/web.md, 「Messages」, the briefing's player): the one
+  // The engine stopped a room's briefings, or every room's (docs/briefing-player.md, 「A stop」): the one
   // of that room standing in the player ends, those of it waiting go, and none of it that ended at or before the stop
   // comes afterwards. One that ended after the stop, which a stream opening again may tell late, is left alone. What
   // else waits plays on after the breath it would have taken anyway.

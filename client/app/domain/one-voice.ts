@@ -2,10 +2,10 @@ import { BRIEFING_PAUSE_MS, isOld } from "./briefing";
 
 import type { BriefingDesk, BriefingSound, DeskDeps, HeardBriefing, SoundHandlers } from "./briefing";
 
-// One voice at a time in one browser, however many tabs it stands open in (docs/web.md, 「Messages」, the briefing's
-// player). Each heard sound of a tab's desk takes the browser's one turn, a Web Lock, before it starts, and a tab that
-// closes, or whose briefing stops, offers the ones nobody has heard yet to the others. A browser without Web Locks is
-// given the desk alone.
+// One voice at a time in one browser, however many tabs it stands open in (docs/briefing-player.md). Each
+// heard sound of a tab's desk takes the browser's one turn, a Web Lock, before it starts, and a tab that closes, or
+// whose briefing stops, offers the ones nobody has heard yet to the others. A browser without Web Locks is given the
+// desk alone.
 
 // What the tabs tell each other: an offer of briefings under its own name, or that the telling tab can play some.
 type Said = Offer | { free: true };
