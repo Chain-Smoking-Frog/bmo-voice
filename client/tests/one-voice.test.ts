@@ -2957,6 +2957,114 @@ describe("a briefing cut off by an engine starting again before it told its end"
     expect([tab.shown()?.phase, tab.failures(), browser.starts(1)]).toEqual(["paused", 0, 1]);
   });
 
+  test("goes with a notice where it is a talk's line, which has no player to stay in", async () => {
+    const browser = standInBrowser();
+    const tab = browser.open();
+
+    tab.at.talk = true;
+    void tab.desk.hear({ ...soundingOf(1, 1), speech: true });
+    await browser.pass(CLAIM_MS);
+    tab.sounds[0]?.fail();
+    expect([tab.desk.playing(), tab.failures()]).toEqual([null, 1]);
+  });
+
+  test("plays on where it was pressed and sounds as its end is told", async () => {
+    const { browser, tabs, first } = await cutOff();
+
+    first.sounds[0]!.fails = false;
+    await press(browser, first);
+    tellEnd(tabs, 1);
+    await browser.pass(BRIEFING_PAUSE_MS);
+    expect(browser.aloud()).toEqual(["1"]);
+    expect(first.sounds).toHaveLength(1);
+  });
+
+  test("plays by itself after the one ahead of it where its end is told while it is offered to the other tabs", async () => {
+    const { browser, tabs, first } = await cutOff({ behind: [2] });
+
+    await browser.pass(BRIEFING_PAUSE_MS);
+    first.shown()?.pause();
+    await settled();
+    expect(first.queued()).toEqual([]);
+    tellEnd(tabs, 1);
+    await browser.pass(CLAIM_MS);
+    expect(first.queued()).toEqual(["briefing:1"]);
+
+    await press(browser, first);
+    await browser.end();
+    expect(browser.aloud()).toEqual(["1"]);
+  });
+
+  test.each([["before", true], ["after", false]])("stays for a press where it was paused, though loading it fails again %s its end is told", async (_, early) => {
+    const browser = standInBrowser();
+    const tab = browser.open();
+    const loadFails = (): void => tab.sounds.at(-1)?.fail();
+
+    void tab.desk.hear(soundingOf(1, 1));
+    await browser.pass(CLAIM_MS);
+    tab.shown()?.pause();
+    await settled();
+    loadFails();
+    if (early) loadFails();
+    tellEnd([tab], 1);
+    if (!early) loadFails();
+    await browser.pass(BRIEFING_PAUSE_MS + CLAIM_MS);
+    expect([tab.shown()?.phase, tab.failures(), browser.starts(1)]).toEqual(["paused", 0, 1]);
+  });
+
+  test.each([
+    ["another tab handed it over", async (browser: Browser, first: Tab) => {
+      const second = browser.open();
+
+      first.leave();
+      await browser.pass(CLAIM_MS + BRIEFING_PAUSE_MS);
+
+      return second;
+    }],
+    ["a freeze stopped it", async (browser: Browser, first: Tab) => {
+      first.sounds[0]?.end();
+      await browser.pass(BRIEFING_SETTLE_MS + BRIEFING_PAUSE_MS);
+      first.freeze();
+      first.thaw();
+      await browser.pass(BRIEFING_PAUSE_MS);
+
+      return first;
+    }]
+  ])("stays for a press where %s and its sound breaks after its end was told", async (_, moved) => {
+    const browser = standInBrowser();
+    const first = browser.open();
+
+    await browser.tell(1, 1);
+    void first.desk.hear(soundingOf(2, 1));
+    await browser.pass(CLAIM_MS);
+
+    const tab = await moved(browser, first);
+
+    expect(browser.aloud()).toEqual(["2"]);
+    tellEnd([tab], 2);
+    tab.sounds.at(-1)?.fail();
+    await browser.pass(BRIEFING_PAUSE_MS);
+    expect(tab.shown()).toMatchObject({ key: "briefing:2", phase: "paused" });
+    expect([tab.failures(), browser.starts(2)]).toEqual([0, tab === first ? 2 : 1]);
+  });
+
+  test("is as any other where it comes back from another tab, which its end told failed does not cut short", async () => {
+    const { browser, tabs, first } = await cutOff({ others: 1 });
+    const second = tabs[1]!;
+
+    second.at.coming = { flows: false, ready: false };
+    first.freeze();
+    await browser.pass(CLAIM_MS + BRIEFING_PAUSE_MS);
+    first.thaw();
+    expect(second.desk.playing()).toBe("briefing:1");
+    second.leave();
+    await browser.pass(CLAIM_MS + BRIEFING_PAUSE_MS);
+    expect([first.desk.playing(), browser.aloud()]).toEqual(["briefing:1", ["1"]]);
+
+    tellEnd([first], 1, "failed");
+    expect([browser.aloud(), first.failures()]).toEqual([["1"], 0]);
+  });
+
   test("is ended by a stop of its room", async () => {
     const { browser, tabs, first } = await cutOff();
 
