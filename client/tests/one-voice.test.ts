@@ -152,12 +152,13 @@ interface Tab {
   queued: () => string[];
   // How many times the reader was told that a sound could not be played.
   failures: () => number;
-  at: { rank: number; muted: boolean; page: boolean; refuses: boolean; needsPress: boolean; pressing: boolean; talk: boolean; talking: boolean; answersIn: number; deaf: boolean; coming: Coming };
+  at: { rank: number; muted: boolean; page: boolean; refuses: boolean; needsPress: boolean; pressing: boolean; talk: boolean; talking: boolean; answersIn: number; deaf: boolean; slowest: number; coming: Coming };
   leave: () => void;
   // The console takes the player off the page, which stays.
   unmount: () => void;
   // The tab ends without a word, as one that crashed does.
   vanish: () => void;
+  // `at.slowest` is the least the browser lets a wait of the tab take, as it slows a hidden one's.
   // The browser freezes the tab: its page is told, and then nothing of it runs until it thaws. A deaf one never hears
   // what the others said meanwhile.
   freeze: () => void;
@@ -231,7 +232,7 @@ function standInBrowser(locked = true) {
 
   function open(talking = false, page: Page | null = null): Tab {
     const index = tabs.length;
-    const at = { rank: Math.min(index, 2), muted: false, page: false, refuses: false, needsPress: false, pressing: false, talk: false, talking, answersIn: 0, deaf: false, coming: { flows: true, ready: true } };
+    const at = { rank: Math.min(index, 2), muted: false, page: false, refuses: false, needsPress: false, pressing: false, talk: false, talking, answersIn: 0, deaf: false, slowest: 0, coming: { flows: true, ready: true } };
     const sounds: TabSound[] = [];
     let shown: BriefingShown | null = null;
     let queued: string[] = [];
@@ -240,7 +241,7 @@ function standInBrowser(locked = true) {
     let freezes = (): void => undefined;
     let thaws = (): void => undefined;
     let shows = (): void => undefined;
-    const wait = (ms: number): Promise<void> => new Promise((go) => waits.push({ tab: index, at: clock + ms, go }));
+    const wait = (ms: number): Promise<void> => new Promise((go) => waits.push({ tab: index, at: clock + Math.max(ms, at.slowest), go }));
     const deps: DeskDeps = {
       t: (key: string) => key,
       shown: { read: () => shown, write: (next) => (shown = next) },
@@ -2569,16 +2570,16 @@ describe("a tab that takes over what another offers", () => {
   }
 
   test.each([
-    ["closes", (tab: Tab) => tab.leave()],
-    ["freezes", (tab: Tab) => tab.freeze()],
-    ["ends without a word", (tab: Tab) => tab.vanish()]
-  ])("leaves it at its place in the tab that offered it where it %s before it takes it", async (_how, go) => {
+    ["at once where it closes", (tab: Tab) => tab.leave(), 0],
+    ["at once where it freezes", (tab: Tab) => tab.freeze(), 0],
+    ["where it ends without a word", (tab: Tab) => tab.vanish(), TAKEN_MS]
+  ])("leaves it at its place in the tab that offered it, %s before it takes it", async (_how, go, unheard) => {
     const { browser, first, second } = await yielding();
 
     go(second);
     await settled();
     // Come back, it is offered once more, as the second tab said it was free, and nobody claims it.
-    await browser.pass(TAKEN_MS + 3 * CLAIM_MS);
+    await browser.pass(unheard + 3 * CLAIM_MS);
     expect(first.queued()).toEqual(["briefing:2", BRIEFING_TRIAL_KEY]);
 
     first.shown()?.play();
@@ -2587,6 +2588,33 @@ describe("a tab that takes over what another offers", () => {
     expect(browser.aloud()).toEqual(["2"]);
     await browser.end();
     expect(browser.starts(2)).toBe(1);
+  });
+
+  test("is left it however slowly it takes it, as a hidden tab may", async () => {
+    const { browser, first } = await oneRoom();
+    const second = browser.open();
+
+    second.at.slowest = 1_000;
+    first.shown()?.pause();
+    await settled();
+    await browser.pass(1_000);
+
+    expect(browser.aloud()).toEqual(["2"]);
+    expect(second.desk.playing()).toBe("briefing:2");
+    expect(first.queued()).toEqual([]);
+    await browser.end();
+    expect(browser.starts(2)).toBe(1);
+  });
+
+  test("holds up nothing else in the tab that offered it once it has taken it", async () => {
+    const { browser, first } = await yielding();
+
+    await browser.pass(100);
+    expect(browser.aloud()).toEqual(["2"]);
+
+    first.sounds[0]?.fail();
+    await browser.pass(BRIEFING_PAUSE_MS);
+    expect(first.shown()).toMatchObject({ key: BRIEFING_TRIAL_KEY, phase: "waiting" });
   });
 
   test("plays it alone where it stays", async () => {
@@ -2616,8 +2644,8 @@ function tellEnd(tabs: Tab[], id: number, state = "done"): void {
 
 describe("a briefing cut off by an engine starting again before it told its end", () => {
   // Briefing 1 sounds in the first of the tabs as its stream breaks, with those named behind it.
-  async function cutOff({ others = 0, behind = [] as number[], before = (_: Tab): void => undefined } = {}) {
-    const browser = standInBrowser();
+  async function cutOff({ locked = true, others = 0, behind = [] as number[], before = (_: Tab): void => undefined } = {}) {
+    const browser = standInBrowser(locked);
     const tabs = Array.from({ length: 1 + others }, () => browser.open());
     const first = tabs[0]!;
 
@@ -2648,8 +2676,8 @@ describe("a briefing cut off by an engine starting again before it told its end"
     expect([tabs.map((tab) => tab.shown()), first.failures(), browser.starts(1)]).toEqual([[null, null], 0, 2]);
   });
 
-  test("lets what waits behind it play meanwhile, and follows it", async () => {
-    const { browser, tabs, first } = await cutOff({ behind: [2] });
+  test.each([["with", true], ["without", false]])("lets what waits behind it play meanwhile, and follows it, in a browser %s locks", async (_, locked) => {
+    const { browser, tabs, first } = await cutOff({ locked, behind: [2] });
 
     await browser.pass(BRIEFING_PAUSE_MS);
     expect(browser.aloud()).toEqual(["2"]);

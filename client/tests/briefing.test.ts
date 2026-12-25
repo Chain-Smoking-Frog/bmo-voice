@@ -650,6 +650,18 @@ describe("the engine's stop", () => {
     expect(held.sounds).toHaveLength(1);
   });
 
+  test.each([["every room", null], ["the room", 42]])("of %s stands though an older one is heard after it", async (_, chatId) => {
+    const held = desk();
+
+    held.desk.silence({ chatId, at: NOW - 100 });
+    held.desk.silence({ chatId, at: NOW - 1_000 });
+    await held.desk.hear(of(1, 42, NOW - 500));
+    expect(held.desk.playing()).toBeNull();
+
+    await held.desk.hear(of(2, 42, NOW - 50));
+    expect(held.desk.playing()).toBe("briefing:2");
+  });
+
   test("reaches a briefing the tabs are still agreeing on", async () => {
     const held = tabDesk();
     const hearing = held.desk.hear(of(1, 42));
