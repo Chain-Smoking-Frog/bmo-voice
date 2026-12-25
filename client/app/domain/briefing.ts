@@ -48,7 +48,7 @@ export function briefingOfEvent(event: EngineEvent): HeardBriefing | null {
 
   const voice = event.data as EngineBriefing;
 
-  if (voice.kind === "full" || !voice.plays || voice.synthesisId === null || voice.state !== (sounding ? "waiting" : "done")) return null;
+  if (voice.kind === "full" || !voice.plays || voice.synthesisId === null || voice.state !== (sounding ? "speaking" : "done")) return null;
 
   const at = voice.soundAt ?? (sounding ? null : voice.finishedAt) ?? event.at;
 

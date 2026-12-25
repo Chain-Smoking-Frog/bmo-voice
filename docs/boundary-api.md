@@ -433,8 +433,9 @@ any other way.
   naming a key the synthesis of a briefing holds, not yet `failed`, is answered 200 with that briefing. A key a
   synthesis holds that speaks no briefing is answered 409 `conflict`.
 - **Whether it plays by itself is the caller's to say** in `plays`, true where absent, and the engine keeps what
-  it was told. A listener plays by itself only a `summary` or a `speech` whose `plays` holds, once
-  `briefing.ended` says it is `done`, and which of the two it plays is its own: a speech is in its room already
+  it was told. A listener plays by itself only a `summary` or a `speech` whose `plays` holds, from its first sound
+  once `briefing.sounding` tells it or once `briefing.ended` says it is `done`, and which of the two it plays is its
+  own: a speech is in its room already
   as a voice message, so a listener that plays a room's sound leaves it, and one that shows the speaker speaking
   plays it. A listener plays a `full` reading only when somebody asks for it, and shows a briefing it learns of
   more than two minutes after it ended rather than playing it.

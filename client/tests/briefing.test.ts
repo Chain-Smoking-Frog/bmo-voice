@@ -18,7 +18,7 @@ const voice = (over: Partial<EngineBriefing> = {}): EngineBriefing => ({
   id: 7, chatId: 42, messageId: "548", kind: "summary", title: "a title", state: "done", plays: true,
   synthesisId: 3, soundAt: null, finishedAt: NOW - 1_000, ...over
 });
-const sounding = (over: Partial<EngineBriefing> = {}): EngineEvent => ({ kind: "briefing.sounding", at: NOW, data: voice({ state: "waiting", finishedAt: null, soundAt: NOW - 500, ...over }) });
+const sounding = (over: Partial<EngineBriefing> = {}): EngineEvent => ({ kind: "briefing.sounding", at: NOW, data: voice({ state: "speaking", finishedAt: null, soundAt: NOW - 500, ...over }) });
 const ended = (over: Partial<EngineBriefing> = {}): EngineEvent => ({ kind: "briefing.ended", at: NOW, data: voice(over) });
 
 class StandInSound implements BriefingSound {
