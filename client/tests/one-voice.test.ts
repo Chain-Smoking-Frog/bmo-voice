@@ -2760,6 +2760,27 @@ describe("a briefing cut off by an engine starting again before it told its end"
     expect(browser.aloud()).toEqual(["1"]);
   });
 
+  test.each([["before", true], ["after", false]])("stays for a press where it was paused as its sound broke %s its end was told", async (_, early) => {
+    const browser = standInBrowser();
+    const tab = browser.open();
+    const breaks = (): void => tab.sounds[0]?.fail();
+
+    void tab.desk.hear(soundingOf(1, 1));
+    await browser.pass(CLAIM_MS);
+    tab.shown()?.pause();
+    await settled();
+    if (early) breaks();
+    tellEnd([tab], 1);
+    if (!early) breaks();
+    await browser.pass(BRIEFING_PAUSE_MS + CLAIM_MS);
+    expect([tab.shown()?.phase, tab.failures(), browser.starts(1)]).toEqual(["paused", 0, 1]);
+
+    tab.sounds[0]!.fails = false;
+    tab.shown()?.play();
+    await settled();
+    expect(browser.aloud()).toEqual(["1"]);
+  });
+
   test("goes by without a sound on a muted device", async () => {
     const { browser, tabs, first } = await cutOff({ before: (tab) => (tab.at.muted = true) });
 

@@ -503,8 +503,9 @@ export class BriefingDesk {
   // The briefings another tab handed over, a freeze stopped or a live talk left paused, by key, until a press plays them:
   // one whose sound fails stays for that press.
   private readonly owed = new Set<string>();
-  // The briefings whose sound was cut off here before their end was told, by key, until it is.
-  private readonly cut = new Set<string>();
+  // The briefings whose sound was cut off here before their end was told, by key, until it is: whether each plays by
+  // itself then, which one that was paused does not.
+  private readonly cut = new Map<string, boolean>();
   // The ends the engine told, by key: whether the briefing has its whole sound.
   private readonly ends = new Map<string, boolean>();
   // What this tab was given to play, by its key and by the name it was claimed under, and what the other tabs said they
@@ -657,20 +658,24 @@ export class BriefingDesk {
     }
   }
 
-  // The engine told a briefing's end. One cut off here plays from its whole sound, or stays paused where a live talk
-  // would silence it or it has grown old meanwhile; one that has no sound goes.
+  // The engine told a briefing's end. One cut off here plays from its whole sound, or stays paused where it was paused
+  // before, a live talk would silence it or it has grown old meanwhile; one that has no sound goes.
   ended({ id, state }: BriefingEnd): void {
     const key = briefingKey(id);
     const whole = state === "done";
 
     this.ends.set(key, whole);
 
-    if (!this.cut.delete(key)) return;
+    const goesOn = this.cut.get(key);
+
+    if (goesOn === undefined) return;
+
+    this.cut.delete(key);
 
     const standing = this.standing().find(({ playable }) => playable.key === key);
 
     if (whole) {
-      this.playWhole(key, standing?.playable.heard ?? this.offering.find((heard) => heard.id === id) ?? null);
+      this.playWhole(key, standing?.playable.heard ?? this.offering.find((heard) => heard.id === id) ?? null, goesOn);
 
       return;
     }
@@ -683,11 +688,11 @@ export class BriefingDesk {
     if (state === "failed") this.tellFailed(null);
   }
 
-  private playWhole(key: string, heard: HeardBriefing | null): void {
+  private playWhole(key: string, heard: HeardBriefing | null, goesOn: boolean): void {
     // Pressed meanwhile, it plays as its turn comes.
     if (heard === null || !this.shelved.has(key)) return;
 
-    if (this.inTalk() || isOld(heard, this.deps.now())) {
+    if (!goesOn || this.inTalk() || isOld(heard, this.deps.now())) {
       this.owed.add(key);
 
       return;
@@ -1367,16 +1372,18 @@ export class BriefingDesk {
     const { key } = current.playable;
 
     if (this.mayBeCut(current)) {
-      if (this.ends.has(key)) {
+      if (!this.ends.has(key)) {
+        this.cut.set(key, !current.stopped);
+        this.shelved.add(key);
+        // Heard anew from its start, it is for the other tabs where this one goes.
+        current.begun = false;
+      } else if (current.stopped) {
+        this.owed.add(key);
+      } else {
         this.startOver(current);
 
         return;
       }
-
-      this.cut.add(key);
-      this.shelved.add(key);
-      // Heard anew from its start, it is for the other tabs where this one goes.
-      current.begun = false;
     }
 
     if (this.owed.has(key) || this.cut.has(key)) {

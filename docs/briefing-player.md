@@ -32,9 +32,10 @@ one turn, a Web Lock, before it starts.
   delayed stays paused instead, and a press loads it again.
 - **A sound cut off before its briefing's end was told,** as by an engine that starts again and speaks the line anew,
   stands paused behind whatever else waits, without a notice. Once the end is told done it plays by itself, whole and
-  from its start, in the same tab; during a live talk, or once it is more than half an hour old, it stays for a press
-  instead. Told failed it goes with a notice, told stopped without one, and where no end reaches the tab it stays for a
-  press. A sound that breaks only after its end was told done starts over once.
+  from its start, in the same tab. One that was paused as it was cut, one whose end is told during a live talk, and one
+  more than half an hour old by then stay for a press instead. Told failed it goes with a notice, told stopped without
+  one, and where no end reaches the tab it stays for a press. A sound that breaks only after its end was told done
+  starts over once, or stays for a press where it was paused.
 - **Without Web Locks,** as on a page served without HTTPS, each tab orders its own briefings alone and the tabs may
   sound over each other. A sound a freeze stopped stands paused until it is pressed.
 
