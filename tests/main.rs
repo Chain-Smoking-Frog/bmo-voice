@@ -18,6 +18,7 @@ mod reading;
 mod retry;
 mod road;
 mod scratch;
+mod screen;
 mod script_convert;
 mod script_figures;
 mod service_token;

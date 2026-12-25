@@ -1,0 +1,37 @@
+{
+  "voice": {
+    "title": "받아쓰기 교정",
+    "hearing": {
+      "add": "교정 추가",
+      "heard": "잘못 들은 말",
+      "meant": "실제 말",
+      "hits": "{count}회 적용",
+      "loading": "교정을 불러오는 중입니다.",
+      "none": "교정이 없습니다.",
+      "delete_confirm": "교정을 삭제할까요?",
+      "delete_effect": "다음 받아쓰기부터 이 말을 고치지 않습니다.",
+      "same": "두 말이 같습니다.",
+      "read_failed": "교정을 불러오지 못했습니다.",
+      "save_failed": "교정을 저장하지 못했습니다.",
+      "delete_failed": "교정을 삭제하지 못했습니다.",
+      "delete": "삭제"
+    },
+    "briefing": {
+      "action": {
+        "listen": "재생",
+        "mute": "이 기기 음소거",
+        "open": "줄로 가기",
+        "pause": "일시정지",
+        "stop": "그만듣기",
+        "unmute": "이 기기 음소거 해제"
+      },
+      "label": {
+        "title": "보이스브리핑",
+        "played": "{at} / {length}"
+      },
+      "error": {
+        "play_failed": "보이스브리핑을 재생하지 못했습니다."
+      }
+    }
+  }
+}

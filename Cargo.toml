@@ -63,6 +63,7 @@ bmo-app-attach = { path = "../../base/app-sdk/crates/attach" }
 bmo-app-transport = { path = "../../base/app-sdk/crates/transport", features = ["serve"] }
 # The voice's own key and the relations it declares to the account service.
 bmo-chain = { path = "../../base/chat/chain" }
+bmo-console-face = { path = "../../base/chat/console-face" }
 async-trait = "0.1.92"
 # The time a studio export is stamped with.
 chrono = { version = "0.4.41", default-features = false, features = ["clock", "std"] }

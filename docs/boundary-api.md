@@ -62,6 +62,33 @@ the key in `Caller-Key`. The studio's sign-in carries the token alone, its route
 it is sent. The hosted tool is run by the tool host, so its calls, of the engine and of the receiver, carry
 `env/identity/agency.token` first in the same way.
 
+## A screen's calls
+
+A call naming `Owner-Role` is one a console makes for a person's screen, and names that person in `Owner-Key`,
+whatever bearer carries it. It reaches these routes alone; any other is refused 403 `forbidden`.
+
+| Route | Who | What is told |
+|---|---|---|
+| `GET /events` | the administrator | the briefing kinds, of the rooms the person reads |
+| `GET /briefings`, `GET /briefings/{briefingId}`, its `/sound` | anyone | the briefings of the rooms the person reads; another's reads as one that does not stand |
+| `GET /hearing-corrections`, `PUT` and `DELETE /hearing-corrections/{heard}` | the administrator | the corrections |
+| `DELETE /accounts/{account}` and `/org-units/{unit}`, their `GET …/removal` | the administrator | a permanent removal's counts and what it took |
+
+A person reads the rooms their linked identities reach, and the rooms they are a member of that are neither sealed
+nor another account's private room, as the receiver answers. Each frame of a stream is judged as it is sent. Where
+the receiver is not named or does not answer, a stream and a page of events tell nothing, and the reads of
+briefings are refused 502 `access-unchecked`.
+
+## The console face
+
+The service serves a console bundle with no menu entry: the briefing's player, drawn once beside whatever screen
+stands (`frame`), and the hearing corrections, a section of the settings window (`settings-section`), both the
+administrator's. Its manifest and files answer the service's token or the key of a unit holding `viewer` on
+`voice/console:root`. The bundle's sources are `client/`.
+
+The player also plays a console's trial voice: the console writes the sound's address and the address a press leads
+to (`{ src, to }`) under the shared state `bmo-briefing-trial`.
+
 ## Health
 
 `GET /health` answers `ready`, `reason` (null while ready) and `version`. A service that answers has its
@@ -717,6 +744,7 @@ The hearing and speech services registered for a talk, a person's own or the pla
 | `POST /speech-services/tests` | `id?`, `kind`, `provider`, `address`, `model`, `voice`, `key`, `sound`, `text`, `language` | 200, `{ms, text?, sound?}` |
 | `GET /accounts/{account}/removal` | | `counts.speechServices`, the account's own |
 | `DELETE /accounts/{account}` | | `removed.speechServices`, the account's own deleted |
+| `GET /org-units/{unit}/removal`, `DELETE /org-units/{unit}` | `company` | empty `counts` and `removed`: the voice keeps nothing of an organisation unit's |
 
 - **Both lists are whole,** in one page whose `more` is false.
 - **A form** is `key`, `name`, `offers` (each a `kind`, `hearing` or `speech`, with the model it recommends),
@@ -895,6 +923,13 @@ The arbiter's master (its `docs/api.md`, 「Demands」).
   node that speaks the line.
 - **The master not reached,** an answer of 502 or 503 and an answer that does not arrive are all asked again a
   second later, however often.
+
+### bmo-receiver
+
+| Route | Why |
+|---|---|
+| `GET /accounts/{account}/rooms`, `GET /accounts/{account}/linked-rooms` | the rooms a screen's person reaches |
+| `GET /rooms/{roomId}` | whether a room the person is a member of is sealed or another account's private room |
 
 ### bmo-web
 

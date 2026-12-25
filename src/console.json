@@ -1,0 +1,14 @@
+{
+  "name": "voice",
+  "title": "voice.title",
+  "icon": "i-material-symbols-graphic-eq",
+  "screenPath": "/voice",
+  "serviceName": "voice",
+  "apiPrefix": "/",
+  "role": "administrator",
+  "entry": false,
+  "panels": [
+    { "place": "frame", "name": "player", "title": "voice.title", "icon": "i-material-symbols-graphic-eq" },
+    { "place": "settings-section", "name": "hearing", "title": "voice.title", "icon": "i-material-symbols-spellcheck" }
+  ]
+}

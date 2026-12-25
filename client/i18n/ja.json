@@ -1,0 +1,37 @@
+{
+  "voice": {
+    "title": "文字起こしの補正",
+    "hearing": {
+      "add": "補正を追加",
+      "heard": "聞き間違えた言葉",
+      "meant": "実際の言葉",
+      "hits": "{count}回適用",
+      "loading": "補正を読み込んでいます。",
+      "none": "補正がありません。",
+      "delete_confirm": "この補正を削除しますか?",
+      "delete_effect": "次の文字起こしからこの言葉は直されません。",
+      "same": "2つの言葉が同じです。",
+      "read_failed": "補正を読み込めませんでした。",
+      "save_failed": "補正を保存できませんでした。",
+      "delete_failed": "補正を削除できませんでした。",
+      "delete": "削除"
+    },
+    "briefing": {
+      "action": {
+        "listen": "再生",
+        "mute": "この端末でミュート",
+        "open": "行へ移動",
+        "pause": "一時停止",
+        "stop": "聞くのをやめる",
+        "unmute": "この端末でミュート解除"
+      },
+      "label": {
+        "title": "ボイスブリーフィング",
+        "played": "{at} / {length}"
+      },
+      "error": {
+        "play_failed": "ボイスブリーフィングを再生できませんでした。"
+      }
+    }
+  }
+}

@@ -3,6 +3,7 @@
 
 use std::sync::Arc;
 
+use crate::console;
 use crate::context::Context;
 use crate::declared;
 use crate::events::Events;
@@ -57,13 +58,33 @@ pub async fn serve() -> Result<(), String> {
   // Asked to stop, the service ends every event stream and every transcription, and then waits for the calls it is
   // answering.
   // Both roads answer this router: the address configured, and the machine's socket beside its port.
-  bmo_app_transport::serving(listener, router(served))
+  // The bundle stands in the release; without it the service serves everything else.
+  let face = face_of(&served);
+  let routes = match face {
+    Some(face) => router(served).merge(face),
+    None => router(served),
+  };
+  bmo_app_transport::serving(listener, routes)
     .with_graceful_shutdown(async move {
       asked_to_stop().await;
       events.stop();
     })
     .await
     .map_err(|why| format!("the service stopped: {why}"))
+}
+
+// The console face's routes, where the release holds the bundle and a token stands to guard it with.
+fn face_of(served: &Served) -> Option<axum::Router> {
+  let token = served.token.as_deref()?;
+  let folder = crate::settings::Settings::release_folder().ok()?.join("client/dist");
+
+  match console::face(&folder, token, &served.context.units.web) {
+    Ok(face) => Some(face.router()),
+    Err(why) => {
+      eprintln!("voice-server: the console face is not served: {why}");
+      None
+    }
+  }
 }
 
 // The service's unit stopping it, or a person at its terminal.

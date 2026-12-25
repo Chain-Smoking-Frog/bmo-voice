@@ -43,6 +43,7 @@ The repository holds no weights. A voice node needs:
 | Folder | What it holds |
 |---|---|
 | `data/` | Language material the code reads by language, `data/<language>/`; every Korean line of it is in `korean-ledger.json` |
+| `client/` | The console bundle: the briefing's player and the hearing corrections a console draws |
 | `deploy/` | The units the testbed's deployment keeps, the voice service and the script studio |
 | `docs/` | The documents, which come before the code: start with `docs/layout.md` |
 | `plugin/` | The harness plugin's skill, `plugin/skills/bmo-voice/` |

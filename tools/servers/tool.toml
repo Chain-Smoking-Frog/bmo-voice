@@ -107,3 +107,10 @@ capabilities = ["room.send"]
 
 [entry.hints]
 idempotent = true
+
+# What the run lines take of this tool (bmo-pocket's `docs/api.md`, 「`[[line]]`」): the `voice` namespace alone,
+# since the `worker` entry is the worker line's own to name.
+[[line]]
+name = "chat"
+namespaces = ["voice"]
+capabilities = ["room.tools"]

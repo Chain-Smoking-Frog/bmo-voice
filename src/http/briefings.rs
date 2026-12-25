@@ -3,13 +3,14 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use axum::Json;
 use axum::extract::rejection::{JsonRejection, QueryRejection};
 use axum::extract::{Path, Query, Request, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
+use axum::{Extension, Json};
 use tokio_util::sync::CancellationToken;
 
+use super::screen::Screen;
 use super::speaking::{ByService, HeldBy, failed, sound_path, speak, speak_apart};
 use super::syntheses::{
   Words, asked_voice, growing, held_under, keep_record, line_language, origin, record, served_voice,
@@ -290,21 +291,54 @@ async fn briefing_of(db: &sea_orm::DatabaseConnection, id: i64) -> Result<Briefi
 /// `GET /briefings`.
 pub(super) async fn list_briefings(
   State(served): State<Served>,
+  screen: Option<Extension<Screen>>,
   read: Result<Query<BriefingQuery>, QueryRejection>,
 ) -> Result<Json<Page<Briefing>>, Refused> {
   let query = query_of(read)?;
   let limit = page_size(query.limit)?;
   let items = store::briefings::page(&served.context.db, &query, limit + 1).await?;
+  let mut answered = page(items, limit);
 
-  Ok(Json(page(items, limit)))
+  if let Some(Extension(screen)) = screen {
+    let mut told = Vec::new();
+
+    for briefing in answered.items {
+      if screen.reads(&served, briefing.chat_id).await? {
+        told.push(briefing);
+      }
+    }
+
+    answered.items = told;
+  }
+
+  Ok(Json(answered))
+}
+
+// The briefing as the caller may read it: one of a room a screen's person does not read is as one that does not
+// stand.
+async fn readable(
+  served: &Served,
+  screen: Option<Extension<Screen>>,
+  id: i64,
+) -> Result<Briefing, Refused> {
+  let briefing = briefing_of(&served.context.db, id).await?;
+
+  if let Some(Extension(screen)) = screen
+    && !screen.reads(served, briefing.chat_id).await?
+  {
+    return Err(Refused::not_found(format!("there is no briefing {id}")));
+  }
+
+  Ok(briefing)
 }
 
 /// `GET /briefings/{briefingId}`.
 pub(super) async fn read_briefing(
   State(served): State<Served>,
+  screen: Option<Extension<Screen>>,
   Path(id): Path<i64>,
 ) -> Result<Json<Briefing>, Refused> {
-  Ok(Json(briefing_of(&served.context.db, id).await?))
+  Ok(Json(readable(&served, screen, id).await?))
 }
 
 /// `POST /briefings/{briefingId}/line`: the line a summary speaks named, or the summary let go without one.
@@ -379,10 +413,11 @@ pub(super) async fn stop_briefings(
 /// `GET /briefings/{briefingId}/sound`.
 pub(super) async fn briefing_sound(
   State(served): State<Served>,
+  screen: Option<Extension<Screen>>,
   Path(id): Path<i64>,
   request: Request,
 ) -> Result<Response, Refused> {
-  let briefing = briefing_of(&served.context.db, id).await?;
+  let briefing = readable(&served, screen, id).await?;
   let Some(synthesis_id) = briefing.synthesis_id else {
     return Err(Refused::not_found(format!("briefing {id} has no sound the engine keeps")));
   };

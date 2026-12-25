@@ -1,0 +1,176 @@
+diff --git a/dist/runtime/components/SelectMenu.d.vue.ts b/dist/runtime/components/SelectMenu.d.vue.ts
+index f0b9af7cc55ce3490cbbd309a4edcc9bd1135c4c..8a1f96ce0706d707d3833be7e5a7058425c84c08 100644
+--- a/dist/runtime/components/SelectMenu.d.vue.ts
++++ b/dist/runtime/components/SelectMenu.d.vue.ts
+@@ -1,5 +1,5 @@
+ import type { ComboboxRootProps, ComboboxRootEmits, ComboboxContentProps, ComboboxContentEmits, ComboboxArrowProps } from 'reka-ui';
+-import type { VNode } from 'vue';
++import type { TransitionGroupProps, VNode } from 'vue';
+ import type { AppConfig } from '@nuxt/schema';
+ import theme from '#build/ui/select-menu';
+ import type { UseComponentIconsProps } from '../composables/useComponentIcons';
+@@ -121,6 +121,12 @@ export interface SelectMenuProps<T extends ArrayOrNested<SelectMenuItem> = Array
+          */
+         estimateSize?: number | ((index: number) => number);
+     };
++    /**
++     * Move the list by what it holds: the transition group's props (its name and hooks) the groups and
++     * the items inside each are drawn with, each item keyed by its value and each group by its place
++     * among the groups handed in, an emptied group going rather than drawn empty. Unused with `virtualize`.
++     */
++    listTransition?: TransitionGroupProps;
+     /**
+      * When `items` is an array of objects, select the field to use as the value instead of the object itself.
+      * @defaultValue undefined
+diff --git a/dist/runtime/components/SelectMenu.vue b/dist/runtime/components/SelectMenu.vue
+index 849c8912c844bdee9d75b6bf24ed45deb7d1c466..7cc64181af5db32b7a1712b8be4367989bfd30d2 100644
+--- a/dist/runtime/components/SelectMenu.vue
++++ b/dist/runtime/components/SelectMenu.vue
+@@ -3,7 +3,7 @@ import theme from "#build/ui/select-menu";
+ </script>
+ 
+ <script setup>
+-import { useTemplateRef, useId, computed, ref, onMounted, onScopeDispose, toRef, toRaw, watch, nextTick } from "vue";
++import { useTemplateRef, useId, computed, ref, onMounted, onScopeDispose, toRef, toRaw, watch, nextTick, TransitionGroup } from "vue";
+ import { ComboboxRoot, ComboboxArrow, ComboboxAnchor, ComboboxInput, ComboboxTrigger, ComboboxCancel, ComboboxPortal, ComboboxContent, ComboboxEmpty, ComboboxGroup, ComboboxVirtualizer, ComboboxLabel, ComboboxSeparator, ComboboxItem, ComboboxItemIndicator, FocusScope } from "reka-ui";
+ import { useForwardProps } from "../composables/useForwardProps";
+ import { defu } from "defu";
+@@ -41,6 +41,7 @@ const _props = defineProps({
+   arrow: { type: [Boolean, Object], required: false },
+   portal: { type: [Boolean, String], required: false, skipCheck: true, default: true },
+   virtualize: { type: [Boolean, Object], required: false, default: false },
++  listTransition: { type: Object, required: false },
+   valueKey: { type: null, required: false },
+   labelKey: { type: null, required: false, default: "label" },
+   descriptionKey: { type: null, required: false, default: "description" },
+@@ -176,6 +177,16 @@ const filteredGroups = computed(() => {
+   });
+ });
+ const filteredItems = computed(() => filteredGroups.value.flatMap((group) => group));
++// Under a list transition the list moves by what it holds: each group is keyed by its place among the
++// groups handed in and drawn only while it holds an item, so a group emptied by the search goes
++// without the groups after it taking its key, and each entry is keyed by the value it is chosen by.
++const movingGroups = computed(() => filteredGroups.value.map((group, index) => ({ key: `group-${index}`, items: group })).filter((group) => group.items.length > 0));
++function itemKey(item) {
++  if (!isSelectItem(item) || item.type === "label" || item.type === "separator") {
++    return item;
++  }
++  return props.valueKey ? get(item, props.valueKey) : item;
++}
+ const createItem = computed(() => {
+   if (!props.createItem || !searchTerm.value) {
+     return false;
+@@ -328,6 +339,66 @@ const selectMenuId = useId();
+ const triggerId = computed(() => id.value ?? `select-menu-${selectMenuId}`);
+ const listboxId = `select-menu-listbox-${selectMenuId}`;
+ const comboboxRootRef = useTemplateRef("comboboxRootRef");
++// An entry that goes under a list transition stays drawn while it folds, though it is no longer the
++// list's: it takes no pointer, and the click Enter hands the highlighted entry is swallowed. A highlight
++// it held moves to the first entry left once it has gone, since highlighting scrolls to the entry and
++// the entries are still moving until then; one the keyboard moved on meanwhile stays where it went.
++let highlightGone = null;
++function swallowClick(event) {
++  event.preventDefault();
++  event.stopImmediatePropagation();
++}
++// While entries come or go the others move with them, so a scroll to an entry the highlight asks for
++// then would aim at where it stands before the movement ends: it is held until the last entry has come
++// or gone, and made then where the entry stands.
++let entriesMoving = 0;
++let heldScroll = null;
++function holdScroll(entry) {
++  entry.scrollIntoView = (options) => {
++    if (entriesMoving > 0) {
++      heldScroll = { entry, options };
++    } else {
++      Element.prototype.scrollIntoView.call(entry, options);
++    }
++  };
++}
++function onEntryMoving(el) {
++  entriesMoving += 1;
++  holdScroll(el);
++  viewportRef.value?.querySelectorAll('[data-slot="item"]').forEach(holdScroll);
++}
++function onEntrySettled() {
++  entriesMoving = Math.max(0, entriesMoving - 1);
++  if (entriesMoving > 0 || !heldScroll) {
++    return;
++  }
++  const { entry, options } = heldScroll;
++  heldScroll = null;
++  if (entry.isConnected) {
++    Element.prototype.scrollIntoView.call(entry, options);
++  }
++}
++function onEntryLeaving(el) {
++  onEntryMoving(el);
++  el.inert = true;
++  el.addEventListener("click", swallowClick, true);
++  const highlighted = comboboxRootRef.value?.highlightedElement;
++  if (highlighted && el.contains(highlighted)) {
++    highlighted.removeAttribute("data-highlighted");
++    highlightGone = highlighted;
++  }
++}
++function onEntryGone(el) {
++  onEntrySettled();
++  if (!highlightGone || !el.contains(highlightGone)) {
++    return;
++  }
++  const stayed = comboboxRootRef.value?.highlightedElement === highlightGone;
++  highlightGone = null;
++  if (stayed) {
++    comboboxRootRef.value?.highlightFirstItem?.();
++  }
++}
+ watch(() => props.items, async () => {
+   if (!isOpen.value || !props.createItem) {
+     return;
+@@ -544,6 +615,22 @@ defineExpose({
+                 <ReuseCreateItemTemplate v-if="createItem && createItemPosition === 'bottom'" />
+               </template>
+ 
++              <TransitionGroup v-else-if="props.listTransition" v-bind="props.listTransition" @before-enter="onEntryMoving" @after-enter="onEntrySettled" @enter-cancelled="onEntrySettled" @before-leave="onEntryLeaving" @after-leave="onEntryGone" @leave-cancelled="onEntrySettled">
++                <ComboboxGroup v-if="createItem && createItemPosition === 'top'" key="create-top" data-slot="group" :class="ui.group({ class: props.ui?.group })">
++                  <ReuseCreateItemTemplate />
++                </ComboboxGroup>
++
++                <ComboboxGroup v-for="group in movingGroups" :key="group.key" data-slot="group" :class="ui.group({ class: props.ui?.group })">
++                  <TransitionGroup v-bind="props.listTransition" @before-enter="onEntryMoving" @after-enter="onEntrySettled" @enter-cancelled="onEntrySettled" @before-leave="onEntryLeaving" @after-leave="onEntryGone" @leave-cancelled="onEntrySettled">
++                    <ReuseItemTemplate v-for="(item, index) in group.items" :key="itemKey(item)" :item="item" :index="index" />
++                  </TransitionGroup>
++                </ComboboxGroup>
++
++                <ComboboxGroup v-if="createItem && createItemPosition === 'bottom'" key="create-bottom" data-slot="group" :class="ui.group({ class: props.ui?.group })">
++                  <ReuseCreateItemTemplate />
++                </ComboboxGroup>
++              </TransitionGroup>
++
+               <template v-else>
+                 <ComboboxGroup v-if="createItem && createItemPosition === 'top'" data-slot="group" :class="ui.group({ class: props.ui?.group })">
+                   <ReuseCreateItemTemplate />
+diff --git a/dist/runtime/components/SelectMenu.vue.d.ts b/dist/runtime/components/SelectMenu.vue.d.ts
+index f0b9af7cc55ce3490cbbd309a4edcc9bd1135c4c..8a1f96ce0706d707d3833be7e5a7058425c84c08 100644
+--- a/dist/runtime/components/SelectMenu.vue.d.ts
++++ b/dist/runtime/components/SelectMenu.vue.d.ts
+@@ -1,5 +1,5 @@
+ import type { ComboboxRootProps, ComboboxRootEmits, ComboboxContentProps, ComboboxContentEmits, ComboboxArrowProps } from 'reka-ui';
+-import type { VNode } from 'vue';
++import type { TransitionGroupProps, VNode } from 'vue';
+ import type { AppConfig } from '@nuxt/schema';
+ import theme from '#build/ui/select-menu';
+ import type { UseComponentIconsProps } from '../composables/useComponentIcons';
+@@ -121,6 +121,12 @@ export interface SelectMenuProps<T extends ArrayOrNested<SelectMenuItem> = Array
+          */
+         estimateSize?: number | ((index: number) => number);
+     };
++    /**
++     * Move the list by what it holds: the transition group's props (its name and hooks) the groups and
++     * the items inside each are drawn with, each item keyed by its value and each group by its place
++     * among the groups handed in, an emptied group going rather than drawn empty. Unused with `virtualize`.
++     */
++    listTransition?: TransitionGroupProps;
+     /**
+      * When `items` is an array of objects, select the field to use as the value instead of the object itself.
+      * @defaultValue undefined

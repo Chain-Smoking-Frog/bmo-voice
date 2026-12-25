@@ -677,3 +677,13 @@ pub(super) async fn remove_account(
     removed: AccountHeld { speech_services },
   }))
 }
+
+/// `GET /org-units/{unit}/removal`: the voice keeps nothing of an organisation unit's.
+pub(super) async fn unit_holds() -> Json<serde_json::Value> {
+  Json(serde_json::json!({ "counts": {} }))
+}
+
+/// `DELETE /org-units/{unit}`: nothing of an organisation unit's to remove.
+pub(super) async fn remove_unit() -> Json<serde_json::Value> {
+  Json(serde_json::json!({ "removed": {} }))
+}

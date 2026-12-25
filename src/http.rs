@@ -23,6 +23,7 @@ mod briefings;
 mod events;
 mod hearing_streams;
 mod live_speech;
+mod screen;
 mod speaking;
 mod speech_api;
 mod speech_services;
@@ -114,7 +115,7 @@ impl IntoResponse for Refused {
 
 // Every route, the health among them, wants the settings' token as its bearer, or a unit's key holding what the
 // route asks (`crate::callers`); a call with no bearer is let in by nothing, and an empty token is no bearer.
-async fn authorised(State(served): State<Served>, request: Request, next: Next) -> Response {
+async fn authorised(State(served): State<Served>, mut request: Request, next: Next) -> Response {
   let presented = request
     .headers()
     .get(header::AUTHORIZATION)
@@ -125,6 +126,15 @@ async fn authorised(State(served): State<Served>, request: Request, next: Next) 
   let Some(presented) = presented else {
     return Refused::new(StatusCode::UNAUTHORIZED, "unauthorized", "a missing bearer").into_response();
   };
+
+  // A screen is held to its routes whatever bearer the console relayed it under.
+  match screen::screen(request.method(), request.uri().path(), request.headers()) {
+    Ok(Some(screen)) => {
+      request.extensions_mut().insert(screen);
+    }
+    Ok(None) => {}
+    Err(refused) => return refused.into_response(),
+  }
 
   if served.token.as_deref() == Some(&presented) {
     return next.run(request).await;
@@ -194,6 +204,8 @@ pub fn router(served: Served) -> Router {
     )
     .route("/accounts/{account}", delete(speech_services::remove_account))
     .route("/accounts/{account}/removal", get(speech_services::account_holds))
+    .route("/org-units/{unit}", delete(speech_services::remove_unit))
+    .route("/org-units/{unit}/removal", get(speech_services::unit_holds))
     .route("/v1/audio/speech", post(speech_api::speech))
     .route("/v1/models", get(speech_api::models))
     .fallback(no_route)

@@ -5,6 +5,7 @@ pub mod arbiter;
 pub mod artifact;
 pub mod hub;
 pub mod node;
+pub mod receiver;
 pub mod web;
 
 use std::collections::BTreeSet;
@@ -33,6 +34,8 @@ pub struct Units {
   pub arbiter: arbiter::Arbiter,
   /// The account service the script studio signs a person in against.
   pub web: web::Web,
+  /// The rooms; none where the deployment names no receiver, and no screen is then told of any.
+  pub receiver: Option<receiver::Receiver>,
 }
 
 /// A client for calls to `address`, on the road the base's transport gives the unit standing there:
@@ -66,6 +69,11 @@ impl Units {
       node: node::Node::new(caller("node", &units.node)?),
       arbiter: arbiter::Arbiter::new(caller("arbiter", &units.arbiter)?),
       web: web::Web::new(caller("web", &units.web)?),
+      receiver: units
+        .receiver
+        .as_ref()
+        .map(|unit| caller("receiver", unit).map(receiver::Receiver::new))
+        .transpose()?,
     })
   }
 }

@@ -4,6 +4,7 @@
 pub mod attach;
 pub mod callers;
 pub mod client;
+pub mod console;
 pub mod context;
 pub mod declared;
 pub mod events;

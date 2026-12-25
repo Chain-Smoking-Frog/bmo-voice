@@ -1,0 +1,37 @@
+{
+  "voice": {
+    "title": "转写纠正",
+    "hearing": {
+      "add": "添加纠正",
+      "heard": "听错的词",
+      "meant": "实际的词",
+      "hits": "已应用 {count} 次",
+      "loading": "正在加载纠正。",
+      "none": "暂无纠正。",
+      "delete_confirm": "要删除这条纠正吗?",
+      "delete_effect": "从下一次转写起，不再纠正这个词。",
+      "same": "两个词相同。",
+      "read_failed": "无法读取纠正。",
+      "save_failed": "无法保存纠正。",
+      "delete_failed": "无法删除纠正。",
+      "delete": "删除"
+    },
+    "briefing": {
+      "action": {
+        "listen": "播放",
+        "mute": "在此设备静音",
+        "open": "转到该行",
+        "pause": "暂停",
+        "stop": "停止收听",
+        "unmute": "在此设备取消静音"
+      },
+      "label": {
+        "title": "语音简报",
+        "played": "{at} / {length}"
+      },
+      "error": {
+        "play_failed": "无法播放语音简报。"
+      }
+    }
+  }
+}

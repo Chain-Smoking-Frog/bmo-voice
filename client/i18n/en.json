@@ -1,0 +1,37 @@
+{
+  "voice": {
+    "title": "Hearing corrections",
+    "hearing": {
+      "add": "Add correction",
+      "heard": "Heard as",
+      "meant": "Meant",
+      "hits": "Applied {count} times",
+      "loading": "Loading the corrections.",
+      "none": "No corrections.",
+      "delete_confirm": "Delete this correction?",
+      "delete_effect": "These words are left as heard from the next transcription on.",
+      "same": "The two are the same.",
+      "read_failed": "The corrections could not be read.",
+      "save_failed": "The correction could not be saved.",
+      "delete_failed": "The correction could not be deleted.",
+      "delete": "Delete"
+    },
+    "briefing": {
+      "action": {
+        "listen": "Play",
+        "mute": "Mute on this device",
+        "open": "Go to line",
+        "pause": "Pause",
+        "stop": "Stop listening",
+        "unmute": "Unmute on this device"
+      },
+      "label": {
+        "title": "Voice briefing",
+        "played": "{at} / {length}"
+      },
+      "error": {
+        "play_failed": "Couldn't play the voice briefing."
+      }
+    }
+  }
+}

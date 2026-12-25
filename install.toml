@@ -98,6 +98,9 @@ token_file = "arbiter.token"
 address = "{{value.web.address}}"
 token_file = "voice-web.token"
 
+[units.receiver]
+address = "http://127.0.0.1:{{port.receiver.server}}"
+
 [units.artifact]
 address = "http://127.0.0.1:{{port.artifact.server}}"
 token_file = "artifact.token"
@@ -117,16 +120,6 @@ port = {{port.voice.studio}}
 file = "~/.config/bmo-arbiter/env"
 key = "CARD_DECLARATIONS"
 value = "{{prefix}}/bmo-voice/deploy"
-
-[[line]]
-file = "env/web-console.env"
-key = "VOICE_ADDRESS"
-value = "http://127.0.0.1:{{port.voice.server}}"
-
-[[line]]
-file = "env/web-console.env"
-key = "VOICE_TOKEN"
-value = "{{token.voice.service}}"
 
 # The voice environment on this machine, bmo-voice/.venv under the home: the encoder every road ends in and the
 # transcriber, installed from the frozen list as it stands (docs/voice-plan.md, 「The environments」).

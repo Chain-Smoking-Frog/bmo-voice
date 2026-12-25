@@ -93,6 +93,12 @@ relation = "editor"
 object = "voice/route:accounts"
 why = "The console's permanent removal of an account counts and deletes what the voice keeps of it."
 
+[[relation]]
+subject = "service:web"
+relation = "editor"
+object = "voice/route:org-units"
+why = "The console's permanent removal of an organisation unit asks every attached service."
+
 # The receiver hears a talk through the service its speaker may use.
 [[relation]]
 subject = "service:receiver"
@@ -120,6 +126,13 @@ subject = "service:web"
 relation = "editor"
 object = "voice/route:hearing-corrections"
 why = "The console lists, writes and deletes what the transcriber mishears."
+
+# The console reads the face that holds the briefing's player and the hearing corrections.
+[[relation]]
+subject = "service:web"
+relation = "viewer"
+object = "voice/console:root"
+why = "The console reads the manifest and the bundle of the voice's screens."
 
 # The console and the face play the briefings.
 [[relation]]
@@ -207,6 +220,12 @@ subject = "service:voice"
 relation = "viewer"
 object = "receiver/person:*"
 why = "The unit reads the account a session holder acts for before it acts for them."
+
+[[relation]]
+subject = "service:voice"
+relation = "viewer"
+object = "receiver/room:*"
+why = "The unit reads whose private room a room is, so a person's screen is told no briefing of another's."
 
 [[relation]]
 subject = "service:voice"

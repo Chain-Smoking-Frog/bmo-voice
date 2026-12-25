@@ -27,6 +27,9 @@ pub struct Units {
   pub arbiter: Unit,
   /// The account service the script studio signs a person in against.
   pub web: Unit,
+  /// The receiver a screen's rooms are asked of; none where the deployment names none.
+  #[serde(default)]
+  pub receiver: Option<Unit>,
   /// The archive a document's narration is attached to; none where the deployment names none.
   #[serde(default)]
   pub artifact: Option<Unit>,

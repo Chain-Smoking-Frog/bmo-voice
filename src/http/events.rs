@@ -4,15 +4,16 @@ use std::convert::Infallible;
 use std::sync::Arc;
 use std::time::Duration;
 
-use axum::Json;
 use axum::extract::rejection::QueryRejection;
 use axum::extract::{Query, Request, State};
 use axum::http::{StatusCode, header};
 use axum::response::sse::{Event as Sent, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
+use axum::{Extension, Json};
 use futures_util::stream::{self, StreamExt};
 use tokio::sync::broadcast;
 
+use super::screen::Screen;
 use super::{Refused, Served, page, page_size, query_of};
 use crate::wire::{Event, EventQuery};
 
@@ -50,6 +51,7 @@ pub fn event_start(named: Option<i64>, page: bool, first: Option<i64>, last: Opt
 pub(super) async fn events(
   State(served): State<Served>,
   read: Result<Query<EventQuery>, QueryRejection>,
+  screen: Option<Extension<Screen>>,
   request: Request,
 ) -> Result<Response, Refused> {
   let query = query_of(read)?;
@@ -82,8 +84,21 @@ pub(super) async fn events(
   if wants_json {
     let limit = page_size(query.limit)?;
     let items = served.events.since(after, Some(&kinds), Some(limit)).await?;
+    let mut answered = page(items, limit);
 
-    return Ok(Json(page(items, limit)).into_response());
+    if let Some(Extension(screen)) = screen {
+      let mut told = Vec::new();
+
+      for event in answered.items {
+        if screen.told(&served, &event).await {
+          told.push(event);
+        }
+      }
+
+      answered.items = told;
+    }
+
+    return Ok(Json(answered).into_response());
   }
 
   // The live channel is heard before the window is read, so nothing published between the two is lost.
@@ -114,7 +129,19 @@ pub(super) async fn events(
       }
     }
   });
-  let sent = stream::iter(kept).chain(live).map(|event| {
+  // Each frame is judged as it is sent, so a room the person has left since the stream opened tells no more.
+  let screen = screen.map(|Extension(screen)| screen);
+  let told = stream::iter(kept).chain(live).filter(move |event| {
+    let (served, event) = (served.clone(), event.clone());
+
+    async move {
+      match screen {
+        Some(screen) => screen.told(&served, &event).await,
+        None => true,
+      }
+    }
+  });
+  let sent = told.map(|event| {
     let data = serde_json::to_string(&event).unwrap_or_default();
 
     Ok::<_, Infallible>(Sent::default().id(event.id.to_string()).event(event.kind).data(data))
