@@ -607,7 +607,8 @@ export class BriefingDesk {
 
   // The engine stopped a room's briefings, or every room's (docs/web.md, 「Messages」, the briefing's player): the one
   // of that room standing in the player ends, those of it waiting go, and none of it that ended at or before the stop
-  // comes afterwards. What else waits plays on after the breath it would have taken anyway.
+  // comes afterwards. One that ended after the stop, which a stream opening again may tell late, is left alone. What
+  // else waits plays on after the breath it would have taken anyway.
   silence(stop: BriefingStop): void {
     if (stop.chatId === null) {
       this.everyRoomStoppedAt = Math.max(this.everyRoomStoppedAt, stop.at);
@@ -615,7 +616,7 @@ export class BriefingDesk {
       this.roomStoppedAt.set(stop.chatId, Math.max(this.roomStoppedAt.get(stop.chatId) ?? Number.NEGATIVE_INFINITY, stop.at));
     }
 
-    const reaches = (playable: Playable): boolean => playable.chatId !== null && (stop.chatId === null || stop.chatId === playable.chatId);
+    const reaches = ({ heard }: Playable): boolean => heard !== null && this.stopped(heard);
 
     this.queue(this.waiting.filter((one) => !reaches(one.playable)));
 

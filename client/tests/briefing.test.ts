@@ -586,6 +586,21 @@ describe("the engine's stop", () => {
     expect(held.desk.playing()).toBe(BRIEFING_TRIAL_KEY);
   });
 
+  test("heard late leaves what ended after it playing and waiting, and ends what waits from before it", async () => {
+    const held = desk();
+
+    await held.desk.hear(of(1, 42, NOW - 100));
+    await held.desk.hear(of(2, 42, NOW - 1_000));
+    await held.desk.hear(of(3, 42, NOW - 50));
+
+    held.desk.silence({ chatId: 42, at: NOW - 500 });
+    held.desk.silence({ chatId: null, at: NOW - 500 });
+
+    expect(held.desk.playing()).toBe("briefing:1");
+    expect(held.sounds[0]?.paused).toBe(false);
+    expect(held.desk.queued()).toEqual(["briefing:3"]);
+  });
+
   test("leaves a paused briefing, or one waiting for a press, no more standing", async () => {
     const refused = refusingDesk();
 
