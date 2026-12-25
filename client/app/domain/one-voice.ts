@@ -266,7 +266,7 @@ function isFree(said: unknown): boolean {
 function isHeard(said: unknown): said is HeardBriefing {
   if (typeof said !== "object" || said === null) return false;
 
-  const { id, chatId, messageId, at, title, speech } = said as Record<string, unknown>;
+  const { id, chatId, messageId, at, title, speech, sounding } = said as Record<string, unknown>;
 
   return (
     typeof id === "number" &&
@@ -274,7 +274,9 @@ function isHeard(said: unknown): said is HeardBriefing {
     (messageId === null || typeof messageId === "string") &&
     typeof at === "number" &&
     (title === null || typeof title === "string") &&
-    typeof speech === "boolean"
+    typeof speech === "boolean" &&
+    // A tab still on an older page tells none.
+    (sounding === undefined || typeof sounding === "boolean")
   );
 }
 

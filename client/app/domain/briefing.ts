@@ -36,6 +36,9 @@ export interface HeardBriefing {
   title: string | null;
   // Whether it is a line the agent speaks, which is a talk's line while the account holds the room's live talk.
   speech: boolean;
+  // Whether it was told by its first sound, before its end: an engine starting again cuts that sound off and speaks the
+  // briefing anew.
+  sounding?: boolean;
 }
 
 /** A briefing that plays by itself, as the engine says its first sound stands or that it ended done: any but a full
@@ -52,7 +55,22 @@ export function briefingOfEvent(event: EngineEvent): HeardBriefing | null {
 
   const at = voice.soundAt ?? (sounding ? null : voice.finishedAt) ?? event.at;
 
-  return { id: voice.id, chatId: voice.chatId, messageId: voice.messageId, at, title: voice.title, speech: voice.kind === "speech" };
+  return { id: voice.id, chatId: voice.chatId, messageId: voice.messageId, at, title: voice.title, speech: voice.kind === "speech", sounding };
+}
+
+// How a briefing ended: `done` with its whole sound, anything else with none.
+export interface BriefingEnd {
+  id: number;
+  state: string;
+}
+
+/** The end of a briefing the engine told, whatever it came to. */
+export function briefingEndOfEvent(event: EngineEvent): BriefingEnd | null {
+  if (event.kind !== "briefing.ended") return null;
+
+  const { id, state } = event.data as EngineBriefing;
+
+  return { id, state };
 }
 
 // The engine's stop of a room's briefings, or of every room's where `chatId` is null, at the engine's own moment.
@@ -409,6 +427,8 @@ interface Current {
   over: boolean;
   // Whether its sound has started, heard or silent.
   begun: boolean;
+  // Whether its sound told its end, after which nothing cuts it off.
+  played: boolean;
   // Whether it waits for the page's own sound or another tab's voice to stop before it starts.
   held: boolean;
   // Whether it will not go on by itself: it was paused, refused or cut off.
@@ -473,7 +493,7 @@ export class BriefingDesk {
   // What this tab is offering the others, out of its queue until the tabs agree who has it.
   private offering: HeardBriefing[] = [];
   // The briefings that stand paused here until they are pressed, by key, behind everything else: the old ones another tab
-  // left, and the owed ones a live talk would have silenced.
+  // left, the owed ones a live talk would have silenced, and the cut ones until their end is told.
   private readonly shelved = new Set<string>();
   // What may come later here, by key, than it would have: what waited for another tab's voice, was handed over by another
   // tab or would have been another's with the tabs ranked by themselves, what stood here, was offered from here or was
@@ -483,6 +503,10 @@ export class BriefingDesk {
   // The briefings another tab handed over, a freeze stopped or a live talk left paused, by key, until a press plays them:
   // one whose sound fails stays for that press.
   private readonly owed = new Set<string>();
+  // The briefings whose sound was cut off here before their end was told, by key, until it is.
+  private readonly cut = new Set<string>();
+  // The ends the engine told, by key: whether the briefing has its whole sound.
+  private readonly ends = new Map<string, boolean>();
   // What this tab was given to play, by its key and by the name it was claimed under, and what the other tabs said they
   // took, which holds where the browser's log keeps nothing.
   private readonly taken = new Set<string>();
@@ -520,6 +544,7 @@ export class BriefingDesk {
       this.owe(playable);
       // Kept paused here before, it may have been to another tab since.
       this.shelved.delete(playable.key);
+      this.cut.delete(playable.key);
 
       if (isOld(heard, this.deps.now())) {
         // A talk's line has no player to stand in.
@@ -630,6 +655,60 @@ export class BriefingDesk {
     if (this.current !== null && reaches(this.current.playable)) {
       this.finish(this.current.playable.key);
     }
+  }
+
+  // The engine told a briefing's end. One cut off here plays from its whole sound, or stays paused where a live talk
+  // would silence it or it has grown old meanwhile; one that has no sound goes.
+  ended({ id, state }: BriefingEnd): void {
+    const key = briefingKey(id);
+    const whole = state === "done";
+
+    this.ends.set(key, whole);
+
+    if (!this.cut.delete(key)) return;
+
+    const standing = this.standing().find(({ playable }) => playable.key === key);
+
+    if (whole) {
+      this.playWhole(key, standing?.playable.heard ?? this.offering.find((heard) => heard.id === id) ?? null);
+
+      return;
+    }
+
+    this.shelved.delete(key);
+    if (standing === undefined) return;
+
+    this.queue(this.waiting.filter((one) => one !== standing));
+    this.finish(key);
+    if (state === "failed") this.tellFailed(null);
+  }
+
+  private playWhole(key: string, heard: HeardBriefing | null): void {
+    // Pressed meanwhile, it plays as its turn comes.
+    if (heard === null || !this.shelved.has(key)) return;
+
+    if (this.inTalk() || isOld(heard, this.deps.now())) {
+      this.owed.add(key);
+
+      return;
+    }
+
+    this.shelved.delete(key);
+
+    if (this.current?.playable.key === key) {
+      this.startOver(this.current);
+    } else {
+      this.queue(this.waiting);
+      this.makeWay();
+    }
+  }
+
+  // Its sound made anew, from its start; a failure of this one is no cut.
+  private startOver(current: Current): void {
+    const { playable, byItself } = current;
+
+    this.putAway(current);
+    this.start({ ...playable, heard: playable.heard && { ...playable.heard, sounding: false } }, byItself);
   }
 
   // Answered in the order asked, so a later line's quicker answer never puts it ahead of an earlier one.
@@ -1050,13 +1129,18 @@ export class BriefingDesk {
       delayed: () => this.delayed(),
       gaveWay: () => (playable.talkLine === null ? this.paused(current) : void this.awaitReturn(current)),
       // A talk's line has no player to stay in, so it goes at once.
-      ended: () => (playable.talkLine === null ? void this.settle(current) : this.finish(key)),
+      ended: () => {
+        current.played = true;
+
+        if (playable.talkLine === null) void this.settle(current);
+        else this.finish(key);
+      },
       thawed: () => this.thawed(current),
       failed: () => this.fail(current, null)
     });
 
     sound.muted = silent;
-    current = { playable, sound, over: false, begun: false, held, stopped: false, offered: false, roomLeft: false, byItself, awayAt: null, told: null };
+    current = { playable, sound, over: false, begun: false, played: false, held, stopped: false, offered: false, roomLeft: false, byItself, awayAt: null, told: null };
     this.current = current;
 
     if (playable.talkLine === null) this.show(current, held || shelved ? "paused" : "loading");
@@ -1273,7 +1357,8 @@ export class BriefingDesk {
     this.finish(current.playable.key);
   }
 
-  // One failure may be told twice, by the sound and by its play. An owed one stays for a press, which loads it again.
+  // One failure may be told twice, by the sound and by its play. An owed one stays for a press, which loads it again, and
+  // so does one cut off before its end was told, behind what else waits.
   private fail(current: Current, error: unknown): void {
     if (current.over) {
       return;
@@ -1281,16 +1366,42 @@ export class BriefingDesk {
 
     const { key } = current.playable;
 
-    if (this.owed.has(key)) {
+    if (this.mayBeCut(current)) {
+      if (this.ends.has(key)) {
+        this.startOver(current);
+
+        return;
+      }
+
+      this.cut.add(key);
+      this.shelved.add(key);
+      // Heard anew from its start, it is for the other tabs where this one goes.
+      current.begun = false;
+    }
+
+    if (this.owed.has(key) || this.cut.has(key)) {
       current.held = false;
       current.sound.pause();
       this.move(current, "paused");
-      if (!this.shelved.has(key)) this.standStill(current);
+      if (this.shelved.has(key)) this.makeWay();
+      else this.standStill(current);
 
       return;
     }
 
     this.finish(key);
+    this.tellFailed(error);
+  }
+
+  // Whether an engine starting again may have cut the sound off: it was told by its first sound, and its end has not
+  // been told or came with a whole sound. A talk's line has no player to stay in, and one kept for a press stays so.
+  private mayBeCut({ playable: { key, heard, talkLine }, played }: Current): boolean {
+    if (heard?.sounding !== true || talkLine !== null || played || this.shelved.has(key)) return false;
+
+    return this.ends.has(key) ? this.ends.get(key) === true && !this.owed.has(key) : true;
+  }
+
+  private tellFailed(error: unknown): void {
     this.deps.failed(error, this.deps.t("voice.briefing.error.play_failed"));
   }
 
@@ -1580,6 +1691,10 @@ export function useBriefings(t: Translate): void {
   );
 
   const stopFollowingEngine = followEngine((event) => {
+    const end = briefingEndOfEvent(event);
+
+    if (end !== null) desk.ended(end);
+
     const heard = briefingOfEvent(event);
 
     if (heard !== null) {

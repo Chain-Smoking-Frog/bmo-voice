@@ -7,7 +7,7 @@ import { describe, expect, test } from "bun:test";
 // behind it. The engine stopping a room's briefings, or every room's, silences that room's.
 
 
-const { BRIEFING_TRIAL_KEY, BriefingDesk, briefingOfEvent, briefingStopOfEvent } = await import("../app/domain/briefing");
+const { BRIEFING_TRIAL_KEY, BriefingDesk, briefingEndOfEvent, briefingOfEvent, briefingStopOfEvent } = await import("../app/domain/briefing");
 
 import type { BriefingShown, BriefingSound, DeskDeps, SoundHandlers } from "../app/domain/briefing";
 import type { EngineBriefing, EngineEvent } from "../app/domain/engine";
@@ -129,7 +129,7 @@ function refusingDesk(): { desk: Desk; shown: () => BriefingShown | null } {
 
 describe("what plays by itself", () => {
   test("is a summary that ended done and is to play by itself", () => {
-    expect(briefingOfEvent(ended())).toEqual({ id: 7, chatId: 42, messageId: "548", at: NOW - 1_000, title: "a title", speech: false });
+    expect(briefingOfEvent(ended())).toEqual({ id: 7, chatId: 42, messageId: "548", at: NOW - 1_000, title: "a title", speech: false, sounding: false });
     expect(briefingOfEvent(ended({ kind: "speech" }))?.speech).toBe(true);
     expect(briefingOfEvent(ended({ kind: "full" }))).toBeNull();
     expect(briefingOfEvent(ended({ plays: false }))).toBeNull();
@@ -137,11 +137,17 @@ describe("what plays by itself", () => {
   });
 
   test("is one whose first sound stands, before it has ended, from the moment that sound stood", () => {
-    expect(briefingOfEvent(sounding())).toEqual({ id: 7, chatId: 42, messageId: "548", at: NOW - 500, title: "a title", speech: false });
+    expect(briefingOfEvent(sounding())).toEqual({ id: 7, chatId: 42, messageId: "548", at: NOW - 500, title: "a title", speech: false, sounding: true });
     expect(briefingOfEvent(sounding({ kind: "full" }))).toBeNull();
     expect(briefingOfEvent(sounding({ plays: false }))).toBeNull();
     expect(briefingOfEvent(sounding({ state: "failed" }))).toBeNull();
     expect(briefingOfEvent({ kind: "briefing.created", at: NOW, data: voice() })).toBeNull();
+  });
+
+  test("ends as the engine says, with a sound or without one", () => {
+    expect(briefingEndOfEvent(ended())).toEqual({ id: 7, state: "done" });
+    expect(briefingEndOfEvent(ended({ state: "failed", plays: false }))).toEqual({ id: 7, state: "failed" });
+    expect(briefingEndOfEvent(sounding())).toBeNull();
   });
 });
 
@@ -484,12 +490,15 @@ describe("the player", () => {
     expect(read()?.position()).toEqual({ at: 3, length: 9 });
   });
 
-  test("ends a briefing that failed after its first sound, as a failed sound ends", async () => {
+  test("ends a briefing that failed after its first sound, once the engine says so", async () => {
     const held = desk();
 
     await held.desk.hear(briefingOfEvent(sounding())!);
     held.sounds[0]!.on.failed();
     await settled();
+    expect(held.shown()?.phase).toBe("paused");
+
+    held.desk.ended(briefingEndOfEvent(ended({ state: "failed" }))!);
     expect(held.shown()).toBeNull();
   });
 

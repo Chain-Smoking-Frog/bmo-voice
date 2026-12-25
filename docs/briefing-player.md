@@ -30,6 +30,11 @@ one turn, a Web Lock, before it starts.
 - **One that has played all its data** does not start over, though its response stays open; a press plays it anew.
 - **A sound that fails unpressed** ends its briefing with a notice. One that a freeze, another tab or a live talk
   delayed stays paused instead, and a press loads it again.
+- **A sound cut off before its briefing's end was told,** as by an engine that starts again and speaks the line anew,
+  stands paused behind whatever else waits, without a notice. Once the end is told done it plays by itself, whole and
+  from its start, in the same tab; during a live talk, or once it is more than half an hour old, it stays for a press
+  instead. Told failed it goes with a notice, told stopped without one, and where no end reaches the tab it stays for a
+  press. A sound that breaks only after its end was told done starts over once.
 - **Without Web Locks,** as on a page served without HTTPS, each tab orders its own briefings alone and the tabs may
   sound over each other. A sound a freeze stopped stands paused until it is pressed.
 
@@ -68,7 +73,7 @@ The console takes the player off its page and puts it back where it finds a new 
 - **One that has not begun and that the other tabs or a freeze delayed,** and what stands behind such a one, is kept
   paused until it is pressed.
 - **A line of the talk itself** heard in another tab has no player. It is dropped after three seconds of waiting for
-  another tab's voice, or where its sound stays away for fifteen.
+  another tab's voice, or where its sound stays away for fifteen, and an engine starting again ends it.
 
 ## A stop
 
