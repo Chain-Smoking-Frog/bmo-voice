@@ -34,7 +34,9 @@ one turn, a Web Lock, before it starts.
   stands paused behind whatever else waits, without a notice. Once the end is told done it plays by itself, whole and
   from its start, in the same tab. One that was paused as it was cut, one whose end is told during a live talk, and one
   more than half an hour old by then stay for a press instead. Told failed it goes with a notice, told stopped without
-  one, and where no end reaches the tab it stays for a press. A sound that breaks only after its end was told done
+  one, and where no end reaches the tab it stays for a press. Where such a press gives no sound, a notice says so and
+  the briefing goes behind whatever else waits again, so each of those can be pressed.
+  A sound that breaks only after its end was told done
   starts over once, or stays for a press where it was paused.
 - **Without Web Locks,** as on a page served without HTTPS, each tab orders its own briefings alone and the tabs may
   sound over each other. A sound a freeze stopped stands paused until it is pressed.

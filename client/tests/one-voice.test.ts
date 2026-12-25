@@ -2744,15 +2744,15 @@ describe("a briefing cut off by an engine starting again before it told its end"
     expect([tab.shown(), browser.starts(1)]).toEqual([null, 1]);
   });
 
-  test("stands for a press where its end is never told, also after a press that came too early", async () => {
-    const { browser, first } = await cutOff();
+  test.each([["with", true], ["without", false]])("stands for a press where its end is never told, also after one that came too early, which it tells once, in a browser %s locks", async (_, locked) => {
+    const { browser, first } = await cutOff({ locked });
     const sound = first.sounds[0]!;
 
     first.shown()?.play();
     await settled();
     await browser.pass(BRIEFING_PAUSE_MS);
     expect(first.shown()).toMatchObject({ key: "briefing:1", phase: "paused" });
-    expect(first.failures()).toBe(0);
+    expect(first.failures()).toBe(1);
 
     sound.fails = false;
     first.shown()?.play();
@@ -2826,6 +2826,135 @@ describe("a briefing cut off by an engine starting again before it told its end"
     await browser.pass(BRIEFING_PAUSE_MS);
     expect(browser.aloud()).toEqual(["1"]);
     expect(second.failures()).toBe(0);
+  });
+
+  // A talk and the player's leave of its page left briefings 2, still sounding, and 3 paused, and the end of 2 was missed.
+  async function endMissed(locked: boolean) {
+    const browser = standInBrowser(locked);
+    const page = standInPage();
+    const player = browser.open(false, page);
+
+    await browser.tell(1, 1);
+    void player.desk.hear(soundingOf(2, 1));
+    await browser.pass(CLAIM_MS);
+    await browser.tell(3, 1);
+    talk(player, true);
+    player.unmount();
+    await settled();
+
+    const tab = browser.open(true, page);
+
+    await settled();
+    await browser.pass(CLAIM_MS + BRIEFING_PAUSE_MS);
+    talk(tab, false);
+    expect(tab.shown()).toMatchObject({ key: "briefing:2", phase: "paused" });
+    expect(tab.queued()).toEqual(["briefing:3"]);
+
+    return { browser, tab };
+  }
+
+  async function press(browser: Browser, tab: Tab): Promise<void> {
+    tab.shown()?.play();
+    await settled();
+    await browser.pass(BRIEFING_PAUSE_MS);
+  }
+
+  test.each([["gives no sound", 0], ["breaks after a moment", 1]])("keeps nothing from being pressed where its end was missed and a press %s", async (_, sounded) => {
+    const { browser, tab } = await endMissed(true);
+    const sound = tab.sounds.at(-1)!;
+
+    sound.fails = sounded === 0;
+    await press(browser, tab);
+    if (sounded > 0) sound.fail();
+    await browser.pass(BRIEFING_PAUSE_MS);
+    expect(tab.shown()).toMatchObject({ key: "briefing:3", phase: "paused" });
+    expect(tab.queued()).toEqual(["briefing:2"]);
+    expect(tab.failures()).toBe(1 - sounded);
+
+    await press(browser, tab);
+    expect(browser.aloud()).toEqual(["3"]);
+    await browser.end();
+    expect(tab.shown()).toMatchObject({ key: "briefing:2", phase: "paused" });
+  });
+
+  test.each([["with", true], ["without", false]])("gives its place to another one cut off as a press gives no sound, in a browser %s locks", async (_, locked) => {
+    const { browser, first } = await cutOff({ locked });
+
+    void first.desk.hear(soundingOf(2, 1));
+    await browser.pass(CLAIM_MS + BRIEFING_PAUSE_MS);
+    first.sounds.at(-1)?.fail();
+    expect([first.shown()?.key, first.queued()]).toEqual(["briefing:1", ["briefing:2"]]);
+
+    first.sounds.at(-1)!.fails = true;
+    await press(browser, first);
+    expect([first.shown()?.key, first.queued(), first.failures()]).toEqual(["briefing:2", ["briefing:1"], 1]);
+  });
+
+  test("plays ahead of what stands paused once its end is told after all", async () => {
+    const { browser, tab } = await endMissed(true);
+
+    tab.sounds.at(-1)!.fails = true;
+    await press(browser, tab);
+    expect(tab.shown()?.key).toBe("briefing:3");
+
+    tellEnd([tab], 2);
+    await settled();
+    expect(browser.aloud()).toEqual(["2"]);
+    expect(tab.queued()).toEqual(["briefing:3"]);
+  });
+
+  test("lets go of what waits behind it, with a notice, where it was paused, its end was told done and a press gives no sound", async () => {
+    const browser = standInBrowser(false);
+    const tab = browser.open();
+
+    void tab.desk.hear(soundingOf(1, 1));
+    await browser.pass(CLAIM_MS);
+    await browser.tell(2, 1);
+    tab.shown()?.pause();
+    await settled();
+    tellEnd([tab], 1);
+    tab.sounds[0]?.fail();
+    expect([tab.shown()?.phase, tab.failures()]).toEqual(["paused", 0]);
+
+    tab.at.coming = { flows: false, ready: false };
+    await press(browser, tab);
+    tab.at.coming = { flows: true, ready: true };
+    tab.sounds.at(-1)?.fail();
+    await browser.pass(BRIEFING_PAUSE_MS);
+    expect(tab.failures()).toBe(1);
+    expect(browser.aloud()).toEqual(["2"]);
+  });
+
+  test("tells a press that gives no sound once, though the sound and its play both tell the failure", async () => {
+    const { browser, first } = await cutOff();
+    const sound = first.sounds[0]!;
+
+    sound.fails = false;
+    sound.stall();
+    await press(browser, first);
+    sound.fail();
+    sound.fail();
+    await settled();
+    expect(first.failures()).toBe(1);
+  });
+
+  test("stays for a press where a pressed one was paused again before it sounded and its sound broke", async () => {
+    const browser = standInBrowser(false);
+    const tab = browser.open();
+
+    void tab.desk.hear(soundingOf(1, 1));
+    await browser.pass(CLAIM_MS);
+    tab.shown()?.pause();
+    await settled();
+    tellEnd([tab], 1);
+    tab.sounds[0]?.stall();
+    tab.shown()?.play();
+    await settled();
+    tab.shown()?.pause();
+    await settled();
+    tab.sounds[0]?.fail();
+    await browser.pass(BRIEFING_PAUSE_MS);
+    expect([tab.shown()?.phase, tab.failures(), browser.starts(1)]).toEqual(["paused", 0, 1]);
   });
 
   test("is ended by a stop of its room", async () => {

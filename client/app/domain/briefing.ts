@@ -439,6 +439,8 @@ interface Current {
   // stand in another tab by then.
   roomLeft: boolean;
   byItself: boolean;
+  // Whether it was pressed to play and has given no sound since.
+  pressed: boolean;
   // When a talk's line gave the browser's turn up; none once it has asked for it again.
   awayAt: number | null;
   // What was last told of a talk's line, none while it has not been heard.
@@ -746,10 +748,19 @@ export class BriefingDesk {
   // A shelved briefing standing paused gives its place to a newer one, and stands again behind it.
   private makeWay(): void {
     const { current } = this;
+    const [upcoming] = this.waiting;
+
+    if (current === null || upcoming === undefined) return;
+    if (!this.shelved.has(current.playable.key) || this.shelved.has(upcoming.playable.key)) return;
+
+    this.stepBehind(current);
+  }
+
+  // The shelved briefing standing goes behind all that waits here, other shelved ones among them.
+  private stepBehind(current: Current): void {
     const [upcoming, ...rest] = this.waiting;
 
-    if (current === null || upcoming === undefined || this.offering.length > 0) return;
-    if (!this.shelved.has(current.playable.key) || this.shelved.has(upcoming.playable.key)) return;
+    if (upcoming === undefined || this.offering.length > 0) return;
 
     this.putAway(current);
     this.queue([...rest, { playable: current.playable, byItself: current.byItself }]);
@@ -1113,6 +1124,7 @@ export class BriefingDesk {
       // Only a sound that is heard takes the sound from the page's other players.
       playing: () => {
         current.begun = true;
+        current.pressed = false;
         this.asked(current);
         this.move(current, "playing");
 
@@ -1123,7 +1135,10 @@ export class BriefingDesk {
 
         this.tell(current);
       },
-      paused: () => this.paused(current),
+      paused: () => {
+        current.pressed = false;
+        this.paused(current);
+      },
       waits: () => {
         current.held = true;
         this.asked(current);
@@ -1145,7 +1160,7 @@ export class BriefingDesk {
     });
 
     sound.muted = silent;
-    current = { playable, sound, over: false, begun: false, played: false, held, stopped: false, offered: false, roomLeft: false, byItself, awayAt: null, told: null };
+    current = { playable, sound, over: false, begun: false, played: false, held, stopped: false, offered: false, roomLeft: false, byItself, pressed: false, awayAt: null, told: null };
     this.current = current;
 
     if (playable.talkLine === null) this.show(current, held || shelved ? "paused" : "loading");
@@ -1170,6 +1185,7 @@ export class BriefingDesk {
       phase,
       play: () => {
         this.owed.delete(key);
+        current.pressed = true;
         void this.play(current);
       },
       pause: () => current.sound.pause(),
@@ -1363,35 +1379,41 @@ export class BriefingDesk {
   }
 
   // One failure may be told twice, by the sound and by its play. An owed one stays for a press, which loads it again, and
-  // so does one cut off before its end was told, behind what else waits.
+  // so does one cut off before its end was told, behind what else waits, with a notice where a press gave no sound.
   private fail(current: Current, error: unknown): void {
     if (current.over) {
       return;
     }
 
     const { key } = current.playable;
+    const { pressed } = current;
+    const mayBeCut = this.mayBeCut(current);
+    const cutNow = mayBeCut && !this.ends.has(key);
 
-    if (this.mayBeCut(current)) {
-      if (!this.ends.has(key)) {
-        this.cut.set(key, !current.stopped);
-        this.shelved.add(key);
-        // Heard anew from its start, it is for the other tabs where this one goes.
-        current.begun = false;
-      } else if (current.stopped) {
-        this.owed.add(key);
-      } else {
-        this.startOver(current);
+    current.pressed = false;
 
-        return;
-      }
+    if (cutNow) {
+      this.cut.set(key, !current.stopped);
+      this.shelved.add(key);
+      // Heard anew from its start, it is for the other tabs where this one goes.
+      current.begun = false;
+    } else if (mayBeCut && current.stopped && !pressed) {
+      this.owed.add(key);
+    } else if (mayBeCut) {
+      this.startOver(current);
+
+      return;
     }
 
     if (this.owed.has(key) || this.cut.has(key)) {
       current.held = false;
       current.sound.pause();
       this.move(current, "paused");
-      if (this.shelved.has(key)) this.makeWay();
-      else this.standStill(current);
+      if (pressed && this.cut.has(key)) this.tellFailed(error);
+      // One that breaks at every press keeps nothing behind it from being pressed.
+      if (!this.shelved.has(key)) this.standStill(current);
+      else if (cutNow || pressed) this.stepBehind(current);
+      else this.makeWay();
 
       return;
     }
