@@ -31,6 +31,9 @@
       },
       "error": {
         "play_failed": "Couldn't play the voice briefing."
+      },
+      "status": {
+        "waiting": "Waiting its turn to play"
       }
     }
   }

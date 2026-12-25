@@ -31,6 +31,9 @@
       },
       "error": {
         "play_failed": "无法播放语音简报。"
+      },
+      "status": {
+        "waiting": "等待轮到播放"
       }
     }
   }

@@ -2,11 +2,10 @@
   <!-- The voice briefing playing, as a small player floating over the page area like a picture-in-picture window,
        first at the bottom right on the content's gutter above whatever bar stands at the screen's foot, and dragged
        from there (docs/web.md, 「Messages」, the briefing's player). Its press pauses the sound or plays one waiting,
-       its title leads to the line it speaks over how far it has played, its mute keeps this device's briefings
-       silent, and its close mark stops the listening. Its
+       its title leads to the line it speaks over how far it has played, with a word before it while it waits its turn
+       behind another tab, its mute keeps this device's briefings silent, and its close mark stops the listening. Its
        surface swells with the sound, and its words, marks and the library's buttons take the dark theme the frame
-       stands in, so a ghost button's hover and press read on it. It is hidden while this
-       tab holds a live talk. -->
+       stands in, so a ghost button's hover and press read on it. It is hidden while this tab holds a live talk. -->
   <Transition name="bmo-briefing" type="animation">
     <!-- It stands over every sheet, so a press on it is outside none of them (bmo-ui's overlays, what floats over every
          layer): on a phone its close mark's tap closes it alone, and the panel or dialog under it stays. -->
@@ -30,7 +29,8 @@
       <!-- The library's square icon button, the visualiser drawn at the library's icon size in the play mark's place. -->
       <HintTip :text="pressLabel" press class="shrink-0">
         <UButton color="neutral" variant="ghost" square data-briefing-press :aria-label="pressLabel" @click="press">
-          <UIcon v-if="waitsForPress" name="i-material-symbols-play-arrow-rounded" class="size-5" />
+          <UIcon v-if="waitsForTurn" name="i-material-symbols-hourglass-top" class="size-5" />
+          <UIcon v-else-if="waitsForPress" name="i-material-symbols-play-arrow-rounded" class="size-5" />
           <span v-else aria-hidden="true" class="flex size-5 items-center justify-center gap-0.5">
             <span v-for="(bar, index) in bars" :key="index" class="w-0.5 rounded-full bg-inverted" :style="{ height: `${barHeight(bar)}px` }" />
           </span>
@@ -40,7 +40,7 @@
       <span class="flex min-w-0 flex-1 flex-col gap-1.5">
         <HintTip :text="$t('voice.briefing.action.open')" press class="min-w-0">
           <button type="button" data-briefing-title class="block w-full cursor-pointer truncate rounded-sm text-start text-sm text-highlighted hover:underline focus-inset" @click="go">
-            {{ title }}
+            <template v-if="waitsForTurn">{{ $t("voice.briefing.status.waiting") }} · </template>{{ title }}
           </button>
         </HintTip>
         <span
@@ -106,7 +106,10 @@ const talking = liveTalkingState();
 // A sound that stopped short of playing — paused by another player, or refused by a browser that
 // will not start one nobody pressed for — waits for a press, and the visualiser's place says so.
 const waitsForPress = computed(() => shown.value?.phase === "paused" || shown.value?.phase === "blocked");
-const pressLabel = computed(() => (waitsForPress.value ? t("voice.briefing.action.listen") : t("voice.briefing.action.pause")));
+// One waiting its turn plays by itself once it comes, and a press asks for it over the page's own sound as well.
+const waitsForTurn = computed(() => shown.value?.phase === "waiting");
+const plays = computed(() => waitsForPress.value || waitsForTurn.value);
+const pressLabel = computed(() => (plays.value ? t("voice.briefing.action.listen") : t("voice.briefing.action.pause")));
 const title = computed(() => shown.value?.title ?? t("voice.briefing.label.title"));
 
 // This device's mute (docs/web.md, 「Messages」, the briefing's player, 「Muted on this device」): the press names what
@@ -208,7 +211,7 @@ function press(): void {
 
   if (now === null) return;
 
-  if (waitsForPress.value) now.play();
+  if (plays.value) now.play();
   else now.pause();
 }
 
