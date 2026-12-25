@@ -21,7 +21,8 @@ one turn, a Web Lock, before it starts.
 - **One without the turn** shows that it waits, and starts as the turn comes. A muted one takes no turn and waits for
   none. The page's own sounds and a live talk take no turn.
 - **The turn goes on** 600 ms after a briefing ends, fails or is stopped, and at once where it is paused, muted or
-  refused by the browser.
+  refused by the browser. In its own tab one played to its end stands in the player a second and a half more, and
+  the next follows 600 ms after that.
 - **A sound that makes no progress for five seconds gives its turn up,** and so does one whose data comes but that has
   not played on for thirty. It asks again once it can play: one ready but standing still at once where it had played
   on in that turn, and otherwise once each time its tab is shown.
