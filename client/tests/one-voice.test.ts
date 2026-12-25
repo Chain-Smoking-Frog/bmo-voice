@@ -2790,6 +2790,53 @@ describe("a briefing cut off by an engine starting again before it told its end"
     expect(first.failures()).toBe(0);
   });
 
+  // A muted tab's briefings 1 and 2, both cut off. A few more sounds break where the tab goes on loading them.
+  async function mutedCuts(locked: boolean) {
+    const browser = standInBrowser(locked);
+    const tab = browser.open();
+
+    tab.at.muted = true;
+    for (const id of [1, 2]) void tab.desk.hear(soundingOf(id, 1));
+    await browser.pass(CLAIM_MS);
+    expect([tab.shown()?.key, tab.queued()]).toEqual(["briefing:1", ["briefing:2"]]);
+
+    for (let breaks = 0; breaks < 6; breaks += 1) {
+      const sound = tab.sounds.at(-1)!;
+
+      if (!sound.paused) sound.fail();
+      await browser.pass(BRIEFING_PAUSE_MS);
+    }
+
+    return { browser, tab };
+  }
+
+  test.each([["with", true], ["without", false]])("is not loaded again on a muted device before its end is told, where another one was cut off too, in a browser %s locks", async (_, locked) => {
+    const { browser, tab } = await mutedCuts(locked);
+
+    // Each played once until it was cut off, and briefing 1 stands again without having been played.
+    expect(tab.sounds.map(({ id, started }) => [id, started])).toEqual([["1", 1], ["2", 1], ["1", 0]]);
+    expect(tab.shown()).toMatchObject({ key: "briefing:1", phase: "paused" });
+    expect([tab.queued(), tab.failures()]).toEqual([["briefing:2"], 0]);
+
+    for (const id of [1, 2]) tellEnd([tab], id);
+    await settled();
+    for (const id of ["1", "2"]) {
+      expect(tab.sounds.filter(({ paused }) => !paused).map((sound) => [sound.id, sound.muted])).toEqual([[id, true]]);
+      tab.sounds.at(-1)!.end();
+      await browser.pass(BRIEFING_SETTLE_MS + BRIEFING_PAUSE_MS);
+    }
+    expect([tab.shown(), tab.failures(), browser.starts(1), browser.starts(2)]).toEqual([null, 0, 2, 2]);
+  });
+
+  test("plays by a press on a muted device, where another one was cut off too", async () => {
+    const { tab } = await mutedCuts(true);
+
+    tab.shown()?.play();
+    await settled();
+    expect(tab.shown()).toMatchObject({ key: "briefing:1", phase: "playing" });
+    expect(tab.sounds.at(-1)).toMatchObject({ id: "1", muted: true, started: 1 });
+  });
+
   test("stays for a press where a live talk is on or it has grown old as its end is told", async () => {
     for (const held of [async (_: Browser, tab: Tab) => talk(tab, true), async (browser: Browser) => await browser.pass(BRIEFING_SHOWN_MS)]) {
       const { browser, tabs, first } = await cutOff();

@@ -1111,10 +1111,11 @@ export class BriefingDesk {
 
     // A briefing that comes by itself to a device that muted the briefings plays without a sound, and one that comes
     // by itself while the page plays a sound of its own waits behind it (docs/web.md, 「Messages」, the briefing's
-    // player); one asked for at a press is neither. A silent one is heard by nobody, so it waits behind nothing.
+    // player); one asked for at a press is neither. A silent one is heard by nobody, so it waits behind nothing
+    // but, where its sound was cut off, its end.
     const silent = byItself && this.silenced(key, true);
 
-    if (silent) this.shelved.delete(key);
+    if (silent && !this.cut.has(key)) this.shelved.delete(key);
 
     const shelved = this.shelved.has(key);
     const held = byItself && !silent && !shelved && this.deps.pagePlaying();
