@@ -36,8 +36,10 @@ one turn, a Web Lock, before it starts.
   more than half an hour old by then stay for a press instead. Told failed it goes with a notice, told stopped without
   one, and where no end reaches the tab it stays for a press. Where such a press gives no sound, a notice says so and
   the briefing goes behind whatever else waits again, so each of those can be pressed.
-  A sound that breaks only after its end was told done
-  starts over once, or stays for a press where it was paused.
+- **A sound that breaks only after its briefing's end was told done** starts over once by itself, and ends with a
+  notice where it breaks again. It stays paused for a press instead where it was paused, refused by the browser or had
+  given its turn up, and where, with no press since, another tab or a player taken off its page handed it over, a
+  freeze stopped it or a live talk left it paused.
 - **Without Web Locks,** as on a page served without HTTPS, each tab orders its own briefings alone and the tabs may
   sound over each other. A sound a freeze stopped stands paused until it is pressed.
 
