@@ -1,10 +1,10 @@
 import { describe, expect, test } from "bun:test";
 
 import { BRIEFING_PAUSE_MS, BRIEFING_SETTLE_MS, BRIEFING_SHOWN_MS, BRIEFING_TRIAL_KEY, BriefingDesk, CLAIM_MS, claimWordOf, HEARD_KEPT, HEARD_KEPT_MS, keptHeard, TAKEN_MS, TALK_AWAY_MS, TALK_WAIT_MS } from "../app/domain/briefing";
-import { END_READ_MS, offerOf, oneVoice, STILL_MS, UNPLAYED_MS } from "../app/domain/one-voice";
+import { END_READ_MS, LEFT_KEPT_MS, offerOf, oneVoice, STILL_MS, UNPLAYED_MS } from "../app/domain/one-voice";
 
 import type { BriefingShown, BriefingSound, ClaimWord, DeskDeps, HeardBriefing, SoundHandlers } from "../app/domain/briefing";
-import type { SharedBrowser } from "../app/domain/one-voice";
+import type { LeftWaiting, Page, SharedBrowser } from "../app/domain/one-voice";
 
 // One voice at a time in one browser (docs/web.md, 「Messages」, the briefing's player): real desks stand as the tabs of
 // a stand-in browser that shares the lock, the channels, the heard log and a clock the test moves.
@@ -154,6 +154,8 @@ interface Tab {
   failures: () => number;
   at: { rank: number; muted: boolean; page: boolean; refuses: boolean; needsPress: boolean; pressing: boolean; talk: boolean; talking: boolean; answersIn: number; deaf: boolean; coming: Coming };
   leave: () => void;
+  // The console takes the player off the page, which stays.
+  unmount: () => void;
   // The tab ends without a word, as one that crashed does.
   vanish: () => void;
   // The browser freezes the tab: its page is told, and then nothing of it runs until it thaws. A deaf one never hears
@@ -162,6 +164,24 @@ interface Tab {
   thaw: () => void;
   // The reader comes to look at the tab.
   show: () => void;
+}
+
+// A console's page as its players find it, with who is signed in.
+function standInPage(): Page & { signIn: (reader: string | null) => void } {
+  let signed: string | null = "7";
+  let waiting: LeftWaiting | null = null;
+
+  return {
+    signIn: (reader) => (signed = reader),
+    reader: async () => signed,
+    leave: (left) => (waiting = left),
+    follow: (take) => {
+      const left = waiting;
+
+      waiting = null;
+      if (left !== null) take(left);
+    }
+  };
 }
 
 type Browser = ReturnType<typeof standInBrowser>;
@@ -209,7 +229,7 @@ function standInBrowser(locked = true) {
     }
   }
 
-  function open(talking = false): Tab {
+  function open(talking = false, page: Page | null = null): Tab {
     const index = tabs.length;
     const at = { rank: Math.min(index, 2), muted: false, page: false, refuses: false, needsPress: false, pressing: false, talk: false, talking, answersIn: 0, deaf: false, coming: { flows: true, ready: true } };
     const sounds: TabSound[] = [];
@@ -282,8 +302,8 @@ function standInBrowser(locked = true) {
         return () => undefined;
       }
     };
-    const { desk } = oneVoice((made) => new BriefingDesk(made), deps, locked ? shared : null);
-    const tab: Tab = { desk, sounds, shown: () => shown, queued: () => queued, failures: () => failures, at, leave: () => leave(), vanish, freeze, thaw, show: () => shows() };
+    const { desk, close } = oneVoice((made) => new BriefingDesk(made), deps, locked ? shared : null, page);
+    const tab: Tab = { desk, sounds, shown: () => shown, queued: () => queued, failures: () => failures, at, leave: () => leave(), unmount: close, vanish, freeze, thaw, show: () => shows() };
 
     function vanish(): void {
       frozen.set(index, []);
@@ -2665,6 +2685,102 @@ describe("a tab that closes", () => {
     expect(offerOf({ offer: "tab-0:1", left: [heard, { ...heard, id: "1" }, null] })).toEqual({ offer: "tab-0:1", left: [heard], stays: false });
     expect(offerOf({ offer: "tab-0:1", left: [], stays: true })).toEqual({ offer: "tab-0:1", left: [], stays: true });
     expect(offerOf([heard])).toBeNull();
+  });
+});
+
+describe("a player taken off its page and put back", () => {
+  // A player that plays briefing 1 with briefings 2 and 3 waiting is taken off its page.
+  async function takenOff(locked = true, between: (page: ReturnType<typeof standInPage>) => void = () => undefined) {
+    const browser = standInBrowser(locked);
+    const page = standInPage();
+    const player = browser.open(false, page);
+
+    await browser.tell(1, 1);
+    await browser.tell(2, 1);
+    await browser.tell(3, 1);
+    await settled();
+    between(page);
+
+    return { browser, page, player };
+  }
+
+  test.each([["with", true], ["without", false]])("plays on what waited, in order, in a browser %s locks", async (_, locked) => {
+    const { browser, page, player } = await takenOff(locked);
+
+    player.unmount();
+    await settled();
+    expect(browser.aloud()).toEqual([]);
+
+    browser.open(false, page);
+    await settled();
+    await browser.pass(CLAIM_MS + BRIEFING_PAUSE_MS);
+    expect(browser.aloud()).toEqual(["2"]);
+    await browser.end();
+    expect(browser.aloud()).toEqual(["3"]);
+    await browser.end();
+    expect([1, 2, 3].map(browser.starts)).toEqual([1, 1, 1]);
+  });
+
+  test("leaves what waited to another tab that took it meanwhile", async () => {
+    const { browser, page, player } = await takenOff();
+    const other = browser.open();
+
+    player.unmount();
+    await settled();
+    await browser.pass(CLAIM_MS + BRIEFING_PAUSE_MS);
+
+    const back = browser.open(false, page);
+
+    await settled();
+    await browser.pass(CLAIM_MS + BRIEFING_PAUSE_MS);
+    expect(browser.aloud()).toEqual(["2"]);
+    expect(other.queued()).toEqual(["briefing:3"]);
+    expect(back.shown()).toBeNull();
+  });
+
+  test("plays nothing that waited longer than it is kept", async () => {
+    const { browser, page, player } = await takenOff();
+
+    player.unmount();
+    await settled();
+    await browser.pass(LEFT_KEPT_MS + 1);
+
+    const back = browser.open(false, page);
+
+    await settled();
+    await browser.pass(CLAIM_MS + BRIEFING_PAUSE_MS);
+    expect(back.shown()).toBeNull();
+  });
+
+  test.each([
+    ["signed out", null],
+    ["signed in as another", "8"]
+  ])("hands nothing on, to this page or another tab, once the page is %s", async (_, reader) => {
+    const { browser, page, player } = await takenOff(true, ({ signIn }) => signIn(reader));
+    const other = browser.open();
+
+    player.unmount();
+    await settled();
+
+    const back = browser.open(false, page);
+
+    await settled();
+    await browser.pass(CLAIM_MS + BRIEFING_PAUSE_MS);
+    expect([other.shown(), back.shown()]).toEqual([null, null]);
+  });
+
+  test("plays nothing another reader left, who signed out after the player was taken off", async () => {
+    const { browser, page, player } = await takenOff();
+
+    player.unmount();
+    await settled();
+    page.signIn("8");
+
+    const back = browser.open(false, page);
+
+    await settled();
+    await browser.pass(CLAIM_MS + BRIEFING_PAUSE_MS);
+    expect(back.shown()).toBeNull();
   });
 });
 

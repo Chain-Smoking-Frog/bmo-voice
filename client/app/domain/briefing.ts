@@ -12,6 +12,7 @@ import type { Tap } from "bmo-ui/app/domain/sound-tap";
 import type { Translate } from "bmo-ui/shared/wording";
 import type { Ref } from "vue";
 import type { EngineBriefing, EngineEvent, ExactMessageId } from "./engine";
+import type { LeftWaiting, Page } from "./one-voice";
 
 export type LiveVoicePhase = "playing" | "paused" | "ended";
 
@@ -1516,6 +1517,32 @@ function tabRank(): number {
   return document.hasFocus() ? 0 : 1;
 }
 
+// The people directory a console offers a bundle (bmo-ui's `docs/console-bundles.md`), as far as it says who is signed in.
+interface PeopleOffer {
+  me: () => Promise<{ user: string } | null>;
+}
+
+// The console's page, which stays as it takes the player off and puts it back: it does so where it reads its list of
+// bundles again and finds a new release of this one.
+function consolePage(): Page {
+  const people = inject<PeopleOffer | null>("bmo-console-people", null);
+  const waiting = useState<LeftWaiting | null>("bmo-briefing-left", () => null);
+
+  return {
+    // A directory that does not answer leaves the account unknown.
+    reader: async () => (await people?.me().catch(() => null))?.user ?? null,
+    leave: (left) => (waiting.value = left),
+    follow: (take) => {
+      watch(waiting, (left) => {
+        if (left === null) return;
+
+        waiting.value = null;
+        take(left);
+      }, { immediate: true });
+    }
+  };
+}
+
 // The briefings, heard for as long as the piece that calls this stands.
 export function useBriefings(t: Translate): void {
   const state = briefingState();
@@ -1548,7 +1575,9 @@ export function useBriefings(t: Translate): void {
       now: Date.now,
       wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
       failed: (error, fallback) => void island.fail(error, fallback)
-    }
+    },
+    undefined,
+    consolePage()
   );
 
   const stopFollowingEngine = followEngine((event) => {

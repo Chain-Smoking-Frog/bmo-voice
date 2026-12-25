@@ -32,7 +32,29 @@ export interface SharedBrowser {
   showing: (shown: () => void) => () => void;
 }
 
+/** What a player taken off its page left waiting, for the one that comes back to the page to go on with. */
+export interface LeftWaiting {
+  // The offer the other tabs were made of it, by which the browser's log says what they took.
+  offer: string;
+  left: HeardBriefing[];
+  // The account it was heard for.
+  reader: string;
+  at: number;
+}
+
+/** The page a player stands on, which stays as the player is taken off it and put back. */
+export interface Page {
+  /** The account signed in now; null where none is known, for which nothing is handed on. */
+  reader: () => Promise<string | null>;
+  leave: (left: LeftWaiting) => void;
+  /** Calls back with what a player left here, once, whether it stands already or comes later. */
+  follow: (take: (left: LeftWaiting) => void) => void;
+}
+
 const TURN = "bmo-one-voice";
+
+// How long what a player left on its page is kept for the one that comes back.
+export const LEFT_KEPT_MS = 30_000;
 
 // How long a sound that has the turn may make no progress before it gives the turn up.
 export const STILL_MS = 5_000;
@@ -99,15 +121,23 @@ export interface OneVoice {
   close: () => void;
 }
 
-export function oneVoice(make: (deps: DeskDeps) => BriefingDesk, deps: DeskDeps, browser: SharedBrowser | null = sharedBrowser()): OneVoice {
+export function oneVoice(
+  make: (deps: DeskDeps) => BriefingDesk,
+  deps: DeskDeps,
+  browser: SharedBrowser | null = sharedBrowser(),
+  page: Page | null = null
+): OneVoice {
   if (browser === null) {
     const alone = make(deps);
+    const handOn = handingOn(page, alone, deps);
 
-    return { desk: alone, close: () => alone.close() };
+    return { desk: alone, close: () => void handOn(() => `${deps.tab}:0`) };
   }
 
   const turn = turnOf(browser, deps, () => desk.resume());
   let offers = 0;
+  // Taken off its page, it takes nothing more, though it may still offer what waited.
+  let closed = false;
 
   function offer(left: HeardBriefing[], stays: boolean): string {
     offers += 1;
@@ -126,6 +156,7 @@ export function oneVoice(make: (deps: DeskDeps) => BriefingDesk, deps: DeskDeps,
     others: { offer, free: () => relay.post({ free: true }), askedAt: turn.askedAt }
   });
   const relay = browser.relay((said) => {
+    if (closed) return;
     if (isFree(said)) desk.offerAgain();
 
     const offered = offerOf(said);
@@ -134,6 +165,8 @@ export function oneVoice(make: (deps: DeskDeps) => BriefingDesk, deps: DeskDeps,
       if (!(offered?.stays && isOld(heard, deps.now()))) void desk.hear(heard, offered?.offer);
     }
   });
+
+  const handOn = handingOn(page, desk, deps);
 
   sayFree();
 
@@ -168,11 +201,11 @@ export function oneVoice(make: (deps: DeskDeps) => BriefingDesk, deps: DeskDeps,
   }
 
   function close(): void {
+    closed = true;
     stay();
     stopFollowingFreeze();
     stopFollowingShown();
-    desk.close();
-    relay.close();
+    void handOn((left) => offer(left, false)).then(() => relay.close());
   }
 
   const stay = browser.leaving(() => {
@@ -187,6 +220,34 @@ export function oneVoice(make: (deps: DeskDeps) => BriefingDesk, deps: DeskDeps,
   });
 
   return { desk, close };
+}
+
+// Takes up what a player left on the page, and answers what closes the desk and hands on what waits there: to the other
+// tabs, by the offer `offered` makes, and to the next player on this page. Both only where the account the desk was made
+// for is signed in still, as a page changes its login without loading again.
+function handingOn(page: Page | null, desk: BriefingDesk, { now }: Pick<DeskDeps, "now">): (offered: (left: HeardBriefing[]) => string) => Promise<void> {
+  const mine = page?.reader() ?? Promise.resolve(null);
+  let closed = false;
+
+  page?.follow(async ({ offer, left, reader, at }) => {
+    if (reader !== (await mine) || closed || now() - at > LEFT_KEPT_MS) return;
+
+    for (const heard of left) void desk.hear(heard, offer);
+  });
+
+  return async (offered) => {
+    const left = desk.left();
+
+    closed = true;
+    desk.close();
+
+    if (page === null || left.length === 0) return;
+
+    const at = now();
+    const reader = await mine;
+
+    if (reader !== null && reader === (await page.reader())) page.leave({ offer: offered(left), left, reader, at });
+  };
 }
 
 /** The briefings another tab offers; what does not read as one, as a tab of another build may say, is none. */
