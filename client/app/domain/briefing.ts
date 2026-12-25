@@ -16,8 +16,8 @@ import type { LeftWaiting, Page } from "./one-voice";
 
 export type LiveVoicePhase = "playing" | "paused" | "ended";
 
-// How long after it ended a summary the tab hears of late still stands in the player waiting for a press; one older
-// still is left to its line, so a stream handing back what it kept does not queue the day's briefings.
+// How long after its first sound, or its end where none is told, a briefing the tab hears of late still comes to the
+// player; one older is left to its line, so a stream handing back what it kept does not queue the day's briefings.
 export const BRIEFING_SHOWN_MS = 30 * 60_000;
 
 // A voice briefing heard on the voice engine's stream and played in the console (docs/briefing-player.md): a summary
@@ -66,7 +66,7 @@ export function briefingStopOfEvent(event: EngineEvent): BriefingStop | null {
   return event.kind === "briefings.stopped" ? { chatId: (event.data as { chatId: number | null }).chatId, at: event.at } : null;
 }
 
-/** Whether a briefing ended too long ago to come to the player by itself with a sound. */
+/** Whether a briefing's `at` is too long ago for it to come to the player by itself with a sound. */
 export function isOld(heard: HeardBriefing, now: number): boolean {
   return now - heard.at > BRIEFING_SHOWN_MS;
 }
@@ -464,8 +464,8 @@ export class BriefingDesk {
   // alone while the other decided on both.
   private readonly early = new Map<string, Claim[]>();
   private readonly channel: ClaimChannel | null;
-  // The latest stop of every room's briefings, and of each room's, by the engine's moment: a briefing that ended at
-  // or before the stop covering its room never comes to the player, however old another tab offers it.
+  // The latest stop of every room's briefings, and of each room's, by the engine's moment: a briefing whose `at` is
+  // at or before the stop covering its room never comes to the player, however old another tab offers it.
   private everyRoomStoppedAt = Number.NEGATIVE_INFINITY;
   private readonly roomStoppedAt = new Map<number, number>();
   // The latest answer of whether a talk is held, which the next one comes after.
@@ -543,7 +543,7 @@ export class BriefingDesk {
     const claimed = offer === null ? key : `${key}@${offer}`;
     const spent = (): boolean => this.taken.has(claimed) || this.deps.log.has(claimed);
 
-    // One that ended long before the tab heard of it — handed back by a stream opening again — is left to its line.
+    // One whose `at` is long before the tab heard of it — handed back by a stream opening again — is left to its line.
     if (offer === null && isOld(heard, this.deps.now())) return null;
 
     if (this.stopped(heard) || spent() || this.current?.playable.key === key || this.pending.has(claimed) || this.waiting.some((one) => one.playable.key === key)) {
@@ -613,9 +613,9 @@ export class BriefingDesk {
   }
 
   // The engine stopped a room's briefings, or every room's (docs/briefing-player.md, 「A stop」): the one
-  // of that room standing in the player ends, those of it waiting go, and none of it that ended at or before the stop
-  // comes afterwards. One that ended after the stop, which a stream opening again may tell late, is left alone. What
-  // else waits plays on after the breath it would have taken anyway.
+  // of that room standing in the player ends, those of it waiting go, and none of it whose `at` is at or before the
+  // stop comes afterwards. One that began to sound after the stop, which a stream opening again may tell late, is left
+  // alone. What else waits plays on after the breath it would have taken anyway.
   silence(stop: BriefingStop): void {
     if (stop.chatId === null) {
       this.everyRoomStoppedAt = Math.max(this.everyRoomStoppedAt, stop.at);
@@ -639,7 +639,7 @@ export class BriefingDesk {
     return (this.heldAnswered = this.heldAnswered.then(() => asked));
   }
 
-  // Whether a stop of its room or of every room came at or after it ended.
+  // Whether a stop of its room or of every room came at or after its `at`.
   private stopped(heard: HeardBriefing): boolean {
     return heard.at <= Math.max(this.everyRoomStoppedAt, this.roomStoppedAt.get(heard.chatId) ?? Number.NEGATIVE_INFINITY);
   }

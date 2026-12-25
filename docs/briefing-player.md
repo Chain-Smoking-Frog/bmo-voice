@@ -7,7 +7,8 @@ states how the tabs of one browser share one voice, and what becomes of a briefi
 
 - **A briefing plays by itself** where it is a `summary` or a `speech` whose `plays` holds: from its first sound, or
   once it has ended done where the tab hears of it only then.
-- **One that ended more than half an hour before** does not come from the stream.
+- **One more than half an hour old** does not come from the stream. Its age counts from its first sound, or from its end
+  where the engine tells no first sound.
 - **It is heard once in a browser.** The tabs agree which of them plays it, and the browser remembers for seven days,
   the newest 2,000, what it has played.
 - **The stream resumes after the last event read.** Where the engine no longer keeps that place, it goes on from what
@@ -45,15 +46,18 @@ one turn, a Web Lock, before it starts.
 - **A tab that freezes** gives up its turn and offers what nobody has heard. Once it thaws, what it had begun goes on
   in its turn and what no tab took plays there.
 - **A tab that closes** offers what nobody has heard to the tabs left.
-- **A briefing older than half an hour** plays by itself in no tab it is handed to: it stands paused behind every newer
-  one.
+- **A briefing more than half an hour old,** counted the same way, is not heard by itself in a tab it is handed to: it
+  stands paused behind every newer one. On a device that muted the briefings it goes by there without a sound instead,
+  as its place comes up.
 
 ## The player taken off its page
 
 The console takes the player off its page and puts it back where it finds a new release of the bundle.
 
-- **What nobody has heard is offered to the other tabs** and kept on the page for thirty seconds, where the next player
-  claims it under the same offer. The one playing ends.
+- **What nobody has heard is kept on the page** for thirty seconds, where the next player claims it. The one playing
+  ends.
+- **With Web Locks it is offered to the other tabs as well,** and the next player claims it under the same offer.
+  Without them it is kept on the page alone.
 - **Both are done only for the account the player was made for,** as `bmo-console-people` names it: a console changes
   its login without loading its page again.
 
@@ -68,9 +72,11 @@ The console takes the player off its page and puts it back where it finds a new 
 
 ## A stop
 
-`briefings.stopped` ends every briefing of its room, or of every room, that ended at or before it by the engine's
-clock, wherever it stands, and none of those comes afterwards. One that ended after the stop is left alone, also where
-the stop is heard late. The `kind` a stop names is not read: a stop of one kind silences the room's others too.
+`briefings.stopped` ends every briefing of its room, or of every room, that began to sound at or before it by the
+engine's clock, wherever it stands, and none of those comes afterwards. Where the engine tells no first sound, the
+briefing's end counts instead. One that began to sound after the stop is left alone, also where the stop is heard late;
+one that began before it and ended after it is not. The `kind` a stop names is not read: a stop of one kind silences
+the room's others too.
 
 ## The names the tabs share
 
